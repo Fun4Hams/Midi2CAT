@@ -12,6 +12,8 @@ use crate::config::{
     Profile, Surface, Surfaces,
 };
 use crate::curve::{Takeover, TakeoverState};
+#[cfg(test)]
+use crate::encoder::StepRange;
 use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
 use crate::expr::{eval_condition, format_value, render_template, template_keys};
 use crate::midi::MidiMessage;
@@ -597,9 +599,12 @@ impl Engine {
                     Some(a) => a.update(ctx.ticks, ctx.now),
                     None => 0.0,
                 };
-                let mut new = cur + ctx.ticks as f64 * range.step_at(level);
+                let step = range.step_at(level);
+                let mut new = cur + ctx.ticks as f64 * step;
                 if *do_snap {
-                    new = snap(new, range.grid());
+                    // A grid coarser than the current step would round slow
+                    // turns back to where they started; snap to the step then.
+                    new = snap(new, range.grid().min(step));
                 }
                 if let Some(lo) = min {
                     new = new.max(*lo);
@@ -1295,6 +1300,19 @@ feedback:
         t += 50.0;
         let fx = e.handle_midi("x1", &cc(88, 65), t);
         assert_eq!(sets(&fx)[0].1.as_f64().unwrap() - prev, 1000.0); // max step
+    }
+
+    #[test]
+    fn slow_steps_finer_than_snap_grid_still_move() {
+        let r = StepRange {
+            min: 100.0,
+            max: Some(10_000.0),
+            snap: Some(1000.0),
+        };
+        let step = r.step_at(0.0);
+        assert_eq!(snap(7_100_000.0 + step, r.grid().min(step)), 7_100_100.0);
+        let fast = r.step_at(1.0);
+        assert_eq!(snap(7_100_100.0 + fast, r.grid().min(fast)), 7_110_000.0);
     }
 
     #[test]
