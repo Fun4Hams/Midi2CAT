@@ -73,6 +73,7 @@ KEYS = [
     ("tx.tune", "Tune carrier", "true/false", ["tci", "kenwood"]),
     ("tx.drive", "TX drive / power", "0..100", ALL),
     ("tx.power", "TX power in watts (Yaesu)", "W", ["kenwood"]),
+    ("tune_step", "Tune step chosen in Thetis (ZZ CAT); use with min_from in a step action", "Hz", ["kenwood"]),
     ("rx1.rf_gain", "RF gain (Yaesu)", "0..1", ["kenwood"]),
     ("tx.tune_drive", "Drive while tuning", "0..100", TCI),
     ("tx.freq", "TX frequency (read only)", "Hz", TCI),

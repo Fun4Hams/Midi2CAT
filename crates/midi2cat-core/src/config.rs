@@ -520,6 +520,10 @@ pub enum Action {
         /// Key holding the radio mode used for `base`, e.g. `radio.x.rx1.mode`.
         #[serde(default)]
         mode_key: Option<String>,
+        /// Key whose number replaces the slow (minimum) step of every mode,
+        /// e.g. `radio.thetis_cat.tune_step` = the tune step set in Thetis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_from: Option<String>,
         #[serde(default)]
         snap: bool,
         #[serde(default)]

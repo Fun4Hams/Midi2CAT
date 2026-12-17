@@ -107,6 +107,11 @@ Unknown answers are kept as `cat.<COMMAND>` (e.g. `ZZAP1;` →
 `cat.ZZAP = 1`), and setting `cat.ZZAP` sends `ZZAP<value>;` (switches as
 1/0). Use `query:` in your own commands to have a value polled.
 
+Thetis also reports `tune_step` (Hz, the tune step chosen in Thetis, from
+`ZZAC`) over ZZ CAT. A tuning mapping can use it as its slow step:
+`step: { key: …, min_from: "radio.thetis_cat.tune_step", base: … }`; fast
+turns still grow to the mode's `max`.
+
 ## Yaesu CAT (`dialect: yaesu`)
 
 For the FTX-1 and other Yaesu radios with the "new CAT" command set

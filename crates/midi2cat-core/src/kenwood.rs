@@ -37,6 +37,12 @@ const ZZ_MODES: &[(&str, &str)] = &[
     ("11", "DRM"),
 ];
 
+/// Thetis tune steps in Hz, by `ZZAC` index.
+const THETIS_TUNE_STEPS: &[f64] = &[
+    1.0, 2.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1e3, 2e3, 2.5e3, 5e3, 6.25e3, 9e3, 10e3,
+    12.5e3, 15e3, 20e3, 25e3, 30e3, 50e3, 100e3, 250e3, 500e3, 1e6, 10e6,
+];
+
 /// Yaesu new-CAT mode codes (`MD0x;`), as on the FTX-1, FT-710, FTDX10/101.
 const YAESU_MODES: &[(&str, &str)] = &[
     ("1", "LSB"),
@@ -144,7 +150,7 @@ impl KenwoodCodec {
             (KenwoodDialect::Zz, true) => vec!["ZZFA;", "ZZSM0;", "ZZTX;"],
             (KenwoodDialect::Zz, false) => vec![
                 "ZZFB;", "ZZMD;", "ZZAG;", "ZZNA;", "ZZNR;", "ZZPC;", "ZZSP;", "ZZMA;", "ZZTU;",
-                "ZZRM5;",
+                "ZZRM5;", "ZZAC;",
             ],
             (KenwoodDialect::Yaesu, true) => vec!["FA;", "SM0;", "TX;"],
             (KenwoodDialect::Yaesu, false) => vec![
@@ -251,6 +257,14 @@ impl KenwoodCodec {
                     "ZZTU" => push("tx.tune", Value::Bool(flag(arg))),
                     "ZZSP" => push("rx1.split", Value::Bool(flag(arg))),
                     "ZZMA" => push("mute", Value::Bool(flag(arg))),
+                    // ZZACnn: index of the tune step chosen in Thetis
+                    "ZZAC" => {
+                        if let Some(hz) =
+                            num(arg).and_then(|i| THETIS_TUNE_STEPS.get(i as usize).copied())
+                        {
+                            push("tune_step", Value::Number(hz))
+                        }
+                    }
                     // ZZSM0nnn: 0..260 → dBm = n/2 − 140
                     "ZZSM" if arg.len() >= 4 => num(&arg[1..])
                         .into_iter()
@@ -423,6 +437,17 @@ impl KenwoodCodec {
                 "tx.tune" => format!("ZZTU{};", b as u8),
                 "rx1.split" => format!("ZZSP{};", b as u8),
                 "mute" => format!("ZZMA{};", b as u8),
+                "tune_step" => {
+                    let hz = n?;
+                    let i = (0..THETIS_TUNE_STEPS.len())
+                        .min_by(|a, b| {
+                            (THETIS_TUNE_STEPS[*a] - hz)
+                                .abs()
+                                .total_cmp(&(THETIS_TUNE_STEPS[*b] - hz).abs())
+                        })
+                        .unwrap_or(0);
+                    format!("ZZAC{i:02};")
+                }
                 _ => return None,
             },
             KenwoodDialect::Yaesu => match suffix {
@@ -495,6 +520,20 @@ fn ts2000_smeter_dbm(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thetis_tune_step() {
+        let c = KenwoodCodec::new(KenwoodDialect::Zz);
+        assert_eq!(
+            c.decode("ZZAC05"),
+            vec![("tune_step".into(), Value::Number(100.0))]
+        );
+        assert_eq!(
+            c.encode("tune_step", &Value::Number(1000.0)).unwrap(),
+            "ZZAC08;"
+        );
+        assert!(c.polls(false).contains(&"ZZAC;".to_string()));
+    }
 
     #[test]
     fn yaesu_ftx1() {

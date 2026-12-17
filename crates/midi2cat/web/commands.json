@@ -468,6 +468,14 @@
 ]
 },
 {
+"key": "tune_step",
+"desc": "Tune step chosen in Thetis (ZZ CAT); use with min_from in a step action",
+"values": "Hz",
+"kinds": [
+"kenwood"
+]
+},
+{
 "key": "rx1.rf_gain",
 "desc": "RF gain (Yaesu)",
 "values": "0..1",

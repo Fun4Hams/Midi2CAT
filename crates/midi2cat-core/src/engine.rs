@@ -582,6 +582,7 @@ impl Engine {
                 key,
                 base,
                 mode_key,
+                min_from,
                 snap: do_snap,
                 min,
                 max,
@@ -597,7 +598,19 @@ impl Engine {
                     .as_ref()
                     .and_then(|k| self.state.get(k))
                     .map(|v| v.to_string());
-                let range = base.for_mode(mode.as_deref());
+                let mut range = base.for_mode(mode.as_deref());
+                if let Some(m) = min_from
+                    .as_ref()
+                    .and_then(|k| self.state.get(k))
+                    .and_then(Value::as_f64)
+                    .filter(|m| *m > 0.0)
+                {
+                    // e.g. the tune step chosen in the SDR program: slow
+                    // turns use it, fast ones still grow to the mode's max.
+                    range.max = Some(range.max.unwrap_or(range.min).max(m));
+                    range.min = m;
+                    range.snap = None;
+                }
                 let level = match self.rt[idx].accel.as_mut() {
                     Some(a) => a.update(ctx.ticks, ctx.now),
                     None => 0.0,
@@ -1188,6 +1201,46 @@ feedback:
   - key: radio.sdr.tx.swr
     output: { surface: x1, led: { cc: 5, blink_when: "radio.sdr.tx.swr > 2" } }
 "#;
+
+    #[test]
+    fn min_step_from_a_key() {
+        let p = Profile::from_yaml(
+            r#"
+surfaces:
+  x: { kind: midi, port: X }
+mappings:
+  - input: { surface: x, cc: 88 }
+    control: { kind: relative, encoding: twos_complement }
+    action:
+      step:
+        key: radio.r.rx1.vfo.a.freq
+        min_from: radio.cat.tune_step
+        base: { default: { min: 10, max: 5000 } }
+        snap: true
+"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(p);
+        e.seed_state("radio.r.rx1.vfo.a.freq", Value::Number(7_100_000.0));
+        let turn = |e: &mut Engine, t: f64| {
+            e.handle_midi(
+                "x",
+                &MidiMessage::ControlChange {
+                    channel: 1,
+                    cc: 88,
+                    value: 1,
+                },
+                t,
+            );
+            e.state()
+                .get("radio.r.rx1.vfo.a.freq")
+                .and_then(Value::as_f64)
+                .unwrap()
+        };
+        assert_eq!(turn(&mut e, 0.0), 7_100_010.0);
+        e.seed_state("radio.cat.tune_step", Value::Number(1000.0));
+        assert_eq!(turn(&mut e, 5000.0), 7_101_000.0);
+    }
 
     #[test]
     fn feedback_when_switches_the_display() {
