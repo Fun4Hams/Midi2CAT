@@ -146,8 +146,11 @@ const isOn = (v) => v === true || v === "ON" || v === 1;
 
 let radioTimer = null;
 function renderRadio() {
-  clearTimeout(radioTimer);
+  // Throttle, not debounce: meters update constantly, and a debounce that
+  // restarts on every event would hold back the frequency display.
+  if (radioTimer) return;
   radioTimer = setTimeout(() => {
+    radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
       .filter(([, e]) => ["tci", "rigctld", "kenwood"].includes(e.kind))
       .map(([n]) => n);
