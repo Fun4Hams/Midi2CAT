@@ -502,12 +502,17 @@ fn dispatch(
             endpoint,
             key,
             value,
-        } => match endpoints.get(&endpoint) {
-            Some(tx) => {
-                let _ = tx.send(EndpointCmd::Set { key, value });
+        } => {
+            // Values set from a control are stored before the radio echoes
+            // them, so the echo looks unchanged: tell the web UI here.
+            hub.state(&key, &value);
+            match endpoints.get(&endpoint) {
+                Some(tx) => {
+                    let _ = tx.send(EndpointCmd::Set { key, value });
+                }
+                None => println!("no endpoint '{endpoint}' for {key}"),
             }
-            None => println!("no endpoint '{endpoint}' for {key}"),
-        },
+        }
         Effect::Raw { endpoint, command } => {
             if let Some(tx) = endpoints.get(&endpoint) {
                 let _ = tx.send(EndpointCmd::Raw(command));
