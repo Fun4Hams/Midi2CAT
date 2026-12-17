@@ -1,0 +1,30 @@
+# Surface profile: Akai Professional APC mini (MK1) and APC mini mk2.
+# Sources: APC mini communication protocol; Bome forum summary of the
+# APC mini mk2 LED protocol. UNTESTED on hardware.
+
+name: Akai APC mini / APC mini mk2
+port_match: "APC MINI"
+
+controls:
+  channel: 1
+  pads:      { notes: [0, 63], layout: "row 1 (bottom) = 0..7 … row 8 (top) = 56..63" }
+  faders:    { cc: [48, 56] }        # 56 = master fader
+  mk1:
+    track_buttons: { notes: [64, 71] }
+    scene_buttons: { notes: [82, 89] }
+    shift:         98
+  mk2:
+    track_buttons: { notes: [100, 107] }
+    scene_buttons: { notes: [112, 119] }
+    shift:         122
+
+outputs:
+  mk1:
+    pad_led:    { channel: 1, off: 0, green: 1, green_blink: 2, red: 3, red_blink: 4, yellow: 5, yellow_blink: 6 }
+    button_led: { channel: 1, off: 0, on: 1, blink: 2 }   # track = red, scene = green
+  mk2:
+    # Pad colour = velocity (palette), MIDI channel = brightness / behaviour:
+    # 1..7 = 10..100 % brightness, 8..11 = pulsing, 12..16 = blinking.
+    pad_led:    { full_brightness_channel: 7, blink_channel: 15 }
+    palette:    { off: 0, white: 3, turquoise: 33, blue: 41, orange: 61, purple: 67, red: 72, yellow: 74, cyan: 78, brown: 83, green: 87, pink: 95, amber: 96 }
+    button_led: { channel: 1, off: 0, on: 1, blink: 2 }   # track = red, scene = green

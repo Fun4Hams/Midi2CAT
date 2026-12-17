@@ -70,6 +70,10 @@ A *surface* is a controller the bridge talks to.
   mode, which the bridge translates into the same MIDI message model, so
   mappings are identical for USB and Ethernet. *(Protocol details to be
   verified on the real device.)*
+- `streamdeck`: Elgato Stream Deck over USB HID. Keys, dials and touch
+  strip become notes and CCs on channel 1; LED feedback colours a key and
+  `display: keyN` / `dialN` draws text into the key or touch-strip images
+  (private sysex between engine and adapter, see `streamdeck.rs`).
 - Later: RTP-MIDI, OSC, virtual controller in the browser.
 
 ### 3.2 Endpoints
@@ -188,8 +192,12 @@ acceleration: { slow: 4, fast: 16, curve: 1.5 }
 A feedback rule binds a state key (or expression) to a MIDI output:
 
 - `led`: on/off/blink from a bool or a comparison (`swr > 2.0` → blink).
+  `on_value`, `off_value`, `blink_value` and `blink_channel` set the values
+  sent, for colour pads (Launchpad, APC mini) and devices with other LED
+  values (X-Touch Mini: 1 on, 2 blink).
 - `bar`: a number mapped onto an LED ring/bar or a meter value
-  (Mackie channel meter, X-Touch LED rings with their ring modes).
+  (Mackie channel meter, X-Touch LED rings with their ring modes);
+  `out_range` sets the raw values, e.g. `[1, 13]` for 13-LED rings.
 - `fader`: motor fader position (with the inverse of the input curve,
   so a log fader moves to the right place).
 - `text`: a template such as `"{freq:MHz.3} {mode}"`, rendered to a
@@ -203,7 +211,9 @@ sends changes. Motor faders are not moved back while the user touches them
 
 Device specifics (sysex headers, LED ring encodings, display layouts) live in
 **surface profiles** (data files), not in code. Profiles for the X-Touch One
-and the X-Touch Universal ship with the bridge.
+and the X-Touch Universal ship with the bridge, plus untested profiles for
+more controllers (see [CONTROLLERS.md](CONTROLLERS.md)). `profile: mackie`
+gives any Mackie Control surface the X-Touch Universal's Mackie behaviour.
 
 ### 3.7 MQTT bridge (state ↔ MQTT)
 
