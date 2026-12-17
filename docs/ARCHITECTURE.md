@@ -1,0 +1,329 @@
+# Midi2CAT – Architecture
+
+Status: draft for review (step 1 of the project plan).
+
+Midi2CAT is a standalone bridge that maps physical MIDI controllers to
+radios (SDR software and real transceivers) and to other station equipment
+(MQTT, HTTP/REST). It runs as a headless service on a host computer
+(macOS, Windows, Linux, Raspberry Pi) and is configured through a web
+frontend.
+
+## 1. Goals and non-goals
+
+Goals
+
+- Map *any* MIDI input to *any* radio/MQTT/REST action, and *any* state
+  back to MIDI output (LEDs, LED rings and bars, motor faders, scribble strips,
+  7-segment displays).
+- Network CAT first (TCI, rigctld, Kenwood/Thetis-style TCP CAT), serial
+  CAT (USB/RS232) as a second transport.
+- Real-time feel: input-to-command latency well below what a human notices
+  (target < 5 ms inside the bridge), and no command backlog when a jog
+  wheel is spun quickly.
+- Two-way state: the controller always shows what the radio actually does,
+  even when a setting is changed in the SDR software.
+- Generic enough that a new controller or radio needs only configuration,
+  not code.
+
+Non-goals (for now)
+
+- Audio routing, panadapter display, logging. Midi2CAT only controls and
+  reflects state.
+- Running on a microcontroller. A small embedded box can be a later target
+  for the core crate, which stays free of OS-specific I/O.
+
+## 2. Big picture
+
+```
+ MIDI devices                  Engine (single task)                 Endpoints
+ ┌──────────┐  events   ┌───────────────────────────────┐  cmds  ┌──────────────┐
+ │ X-Touch  │──────────▶│ Input matcher                 │───────▶│ TCI (WS)     │
+ │ One      │           │   → control interpreter       │        │ rigctld (TCP)│
+ │          │◀──────────│   → action                    │        │ Kenwood/ZZ   │
+ └──────────┘  MIDI out │                               │        │  TCP/serial  │
+ ┌──────────┐           │ State store (key → value)     │◀───────│ MQTT         │
+ │ X-Touch  │◀─────────▶│                               │ state  │ HTTP/REST    │
+ │ Universal│ (USB or   │ Feedback renderer             │        │ Script (Rhai)│
+ └──────────┘  Xctl UDP)│   state change → MIDI out     │        └──────────────┘
+                        └───────────────┬───────────────┘
+                                        │ REST + WebSocket
+                                 ┌──────┴──────┐
+                                 │ Web frontend│  config, MIDI-learn,
+                                 └─────────────┘  live monitor
+```
+
+Everything is an **event** flowing through one engine task. The engine owns
+the state store and the mapping tables, so no locking is needed and the
+order of events is deterministic. I/O lives in separate tasks (one per MIDI
+device, one per endpoint, one for the web server) that talk to the engine
+through channels.
+
+## 3. Core concepts
+
+### 3.1 Surfaces (controllers)
+
+A *surface* is a controller the bridge talks to.
+
+- `midi`: a MIDI input/output port pair, matched by a name pattern so that
+  hot-plugging and changing port numbers work (e.g. `"X-Touch One"`).
+- `xctl`: Behringer X-Touch (Universal / Extender) over Ethernet in Xctl
+  mode, which the bridge translates into the same MIDI message model, so
+  mappings are identical for USB and Ethernet. *(Protocol details to be
+  verified on the real device.)*
+- Later: RTP-MIDI, OSC, virtual controller in the browser.
+
+### 3.2 Endpoints
+
+An *endpoint* is anything that receives commands and/or provides state.
+
+| Kind         | Transport              | State updates           | Notes |
+|--------------|------------------------|-------------------------|-------|
+| `tci`        | WebSocket              | pushed by the server    | ExpertSDR, Thetis and other TCI servers |
+| `rigctld`    | TCP                    | polled (adaptive rate)  | Hamlib covers most real transceivers |
+| `kenwood`    | TCP or serial          | polled, plus AI mode where available | Thetis `ZZ` CAT, Kenwood-style rigs |
+| `serial_raw` | serial                 | polled                  | template-based, also for binary protocols (Icom CI-V) |
+| `mqtt`       | MQTT 3.1.1/5           | subscriptions           | antenna switch, rotator, amp, power |
+| `http`       | HTTP(S)                | optional polling, JSON pointer | REST devices and services |
+| `internal`   | –                      | –                       | variables, layers, timers |
+
+Each radio endpoint translates between the **canonical radio parameters**
+(below) and its protocol. For everything the canonical model does not cover,
+mappings can send **raw templated commands** (e.g. `"ZZFA{freq:011}"`) and
+parse raw replies with a pattern, so "any CAT command" stays possible.
+
+### 3.3 State store and canonical parameters
+
+All state lives in one key/value store. Keys are dotted paths; values are
+`number`, `bool`, `text` or `none`.
+
+```
+radio.<id>.rx<n>.vfo.<a|b>.freq      Hz (integer)
+radio.<id>.rx<n>.mode                 text: LSB, USB, CW, AM, FM, DIGU, …
+radio.<id>.rx<n>.filter.low|high      Hz
+radio.<id>.rx<n>.volume               0.0 … 1.0
+radio.<id>.rx<n>.mute                 bool
+radio.<id>.rx<n>.agc / nr / nb / anf  …
+radio.<id>.tx.ptt | tune | power | drive
+radio.<id>.meter.s | swr | alc | power
+mqtt.<endpoint>.<topic path>          whatever the topic carries
+http.<endpoint>.<name>                polled values
+var.<name>                            internal variables (layers, latches, target selection)
+```
+
+The `<id>`, receiver and VFO parts can be *indirect*: a mapping targets
+`$radio.$rx.vfo.$vfo.freq`, where `$radio`, `$rx` and `$vfo` are variables
+that "target select" buttons change. That is how one jog wheel can tune
+RX1, RX2 or another radio.
+
+Every change produces a `StateChanged` event that drives feedback.
+
+### 3.4 Mappings
+
+A mapping is: **input matcher → control interpreter → action(s)**, with an
+optional **condition**.
+
+**Input matcher**: surface, MIDI message type (note, CC, pitch bend,
+program change, sysex prefix), channel, number. MIDI-learn fills this in.
+
+**Control interpreters**
+
+- `button`: `momentary` or `latching` (toggle). Press types: `press`,
+  `release`, `short`, `long` (configurable time), `double`. A latching
+  button's state comes *from the state store*, so it never goes out of sync
+  with the radio.
+- `absolute` (faders, knobs, pitch-bend faders): input range → output range,
+  `curve` (`linear`, `log`/audio taper with configurable dB range,
+  `exp`, or a custom point table), `invert`, `deadzone`, and `takeover`
+  (`jump`, `pickup`, `scale`) for knobs without motors.
+- `relative` (encoders, jog wheels), see 3.5.
+
+**Actions**
+
+- `set` a key to a value (with templates: `{value}`, arithmetic).
+- `step` a numeric key by a (possibly accelerated) amount, with snapping.
+- `toggle` a bool key, `cycle` through a list (modes, filters, antennas).
+- `raw`: send a raw templated command to a radio endpoint.
+- `mqtt_publish`, `http_request` (method, URL, body templates).
+- `macro`: a list of actions, optionally with delays.
+- `script`: call a Rhai function (sandboxed, time-limited).
+- `layer`: set, toggle or hold (shift) a layer variable.
+
+**Conditions** are simple expressions over state
+(`var.layer == "shift"`, `radio.main.rx1.mode in [CW, CWR]`), which gives
+layers, mode-dependent behaviour and press-and-turn combinations.
+
+### 3.5 Jog wheels and encoders
+
+Controllers encode relative movement in different ways; the decoder is a
+per-mapping setting:
+
+| `encoding`        | Meaning | Example |
+|-------------------|---------|---------|
+| `twos_complement` | 1…63 = +1…+63, 127…65 = −1…−63 | many DAW controllers |
+| `sign_magnitude`  | 1…63 = +n, 65…127 = −(n−64) | Mackie Control, X-Touch jog (CC 60) |
+| `binary_offset`   | 64 = 0, 65 = +1, 63 = −1 | Behringer "relative 2" |
+| `inc_dec`         | one value (or note) = +1, another = −1 | simple jog shuttles |
+| `absolute_delta`  | absolute 0…127; the bridge computes the difference, with wrap-around | knobs in absolute mode |
+
+**Acceleration**: the engine measures the tick rate (exponentially
+smoothed ticks per second) and maps it through a configurable table to a
+multiplier, e.g.
+
+```
+rate (ticks/s):   < 5   5–15   15–40   > 40
+multiplier:        1     2      10     50
+```
+
+The final step is `ticks × multiplier × base_step`, where `base_step`
+can depend on mode (e.g. 10 Hz in CW, 100 Hz in SSB, 1 kHz in AM/FM),
+and the result is optionally snapped to the step grid. A
+"speed hold" time keeps the multiplier for a moment between ticks so a
+fast spin does not drop back to fine steps at every gap.
+
+### 3.6 Feedback (state → MIDI)
+
+A feedback rule binds a state key (or expression) to a MIDI output:
+
+- `led`: on/off/blink from a bool or a comparison (`swr > 2.0` → blink).
+- `bar`: a number mapped onto an LED ring/bar or a meter value
+  (Mackie channel meter, X-Touch LED rings with their ring modes).
+- `fader`: motor fader position (with the inverse of the input curve,
+  so a log fader moves to the right place).
+- `text`: a template such as `"{freq:MHz.3} {mode}"`, rendered to a
+  device-specific sysex (scribble strip, with colour where supported).
+- `segments`: the 7-segment "timecode" display of the X-Touch, e.g. for
+  the frequency.
+
+The renderer keeps the last value it sent per output address and only
+sends changes. Motor faders are not moved back while the user touches them
+(touch sense notes), so a fader never fights the hand.
+
+Device specifics (sysex headers, LED ring encodings, display layouts) live in
+**surface profiles** (data files), not in code. Profiles for the X-Touch One
+and the X-Touch Universal ship with the bridge.
+
+## 4. Real-time behaviour
+
+- MIDI input threads (`midir` callbacks) timestamp each message and push it
+  into a bounded channel; the engine processes it immediately.
+- **Coalescing**: every endpoint keeps a "latest wanted value" slot per
+  parameter. If a command for `freq` is still in flight, newer values replace
+  the pending one instead of queueing. A fast jog spin therefore produces
+  as many CAT commands as the link can carry, always with the newest
+  frequency, and never a backlog.
+- **Echo suppression**: after the bridge sets a value it ignores stale
+  read-backs for a short window, so faders and frequency do not jump back.
+- **Adaptive polling** for endpoints without push: fast while the user
+  interacts or while transmitting (meters), slow when idle.
+- The web frontend and logging never sit on the engine's hot path; they
+  receive copies of events through a broadcast channel that may drop
+  messages when a client is slow.
+
+## 5. Safety
+
+- PTT/tune actions can be restricted to `momentary` (only while held).
+- Optional TX timeout per endpoint.
+- Power/drive ceiling per radio; any action that would exceed it is clamped.
+- On loss of a MIDI device while PTT is held, the bridge releases PTT.
+
+## 6. Configuration
+
+- One YAML file per *profile* (e.g. "Thetis + X-Touch One"), plus surface
+  profiles for the controllers. The web UI edits the same model through the
+  REST API and writes it back; changes are applied without restart
+  (hot reload).
+- Profiles can be exported/imported to share them with other hams.
+
+Sketch (a complete, validated example is in `examples/thetis-xtouch-one.yaml`):
+
+```yaml
+surfaces:
+  xtouch1: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+
+endpoints:
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  antenna: { kind: mqtt, url: "mqtt://192.168.1.10", prefix: "shack/antenna" }
+
+mappings:
+  - name: Tune VFO A
+    input: { surface: xtouch1, cc: 60, channel: 1 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action:
+      step:
+        key: "radio.thetis.rx1.vfo.a.freq"
+        mode_key: "radio.thetis.rx1.mode"
+        base: { default: 100, CW: 10, AM: 1000 }
+        snap: true
+        acceleration: { table: [[0, 1], [5, 2], [15, 10], [40, 50]], hold_ms: 150 }
+
+  - name: Volume
+    input: { surface: xtouch1, pitch_bend: true, channel: 1 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.thetis.rx1.volume" } }
+
+  - name: NR
+    input: { surface: xtouch1, note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.nr" }
+
+feedback:
+  - { key: "radio.thetis.rx1.nr", output: { surface: xtouch1, led: { note: 16 } } }
+  - { key: "radio.thetis.meter.power", output: { surface: xtouch1, bar: { cc: 48, max: 100 } } }
+  - { text: "{radio.thetis.rx1.vfo.a.freq:MHz.3} {radio.thetis.rx1.mode}",
+      output: { surface: xtouch1, display: scribble } }
+```
+
+## 7. Web frontend and API
+
+- `axum` HTTP server, frontend files embedded in the binary.
+- REST API: state (read/write), endpoints and surfaces (status), profiles
+  (CRUD, activate), actions (trigger by name). The same API is available to
+  home automation and scripts.
+- WebSocket: live monitor of MIDI in/out and endpoint traffic, live state,
+  MIDI-learn ("move a control now").
+- Binds to localhost by default; LAN access and a password are optional.
+
+## 8. Code layout (Rust workspace)
+
+```
+crates/
+  midi2cat-core/     pure logic, no I/O: config model, state store,
+                     control interpreters (jog decoding, acceleration,
+                     curves, takeover), mapping engine, feedback renderer
+  midi2cat/          the service: tokio runtime, MIDI I/O (midir),
+                     endpoint adapters, web server, CLI
+  (later) midi2cat-web/  frontend sources
+profiles/            surface profiles (X-Touch One, X-Touch Universal)
+examples/            example configurations
+docs/                this document and protocol notes
+```
+
+The core crate has no OS dependencies so it is fully unit-testable and could
+later run on other platforms.
+
+Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
+`tokio-tungstenite` (TCI), `rumqttc` (MQTT), `reqwest` (HTTP out),
+`axum` (web/REST), `rhai` (scripting), `serde` + YAML.
+
+## 9. Delivery steps
+
+1. Architecture (this document) and workspace skeleton with the core
+   control logic and tests.
+2. First working slice: X-Touch One + one network SDR over TCI: jog with
+   acceleration, log fader, latching/momentary buttons with LED sync,
+   scribble strip text, live monitor on the console.
+3. Breadth: rigctld and Kenwood/ZZ CAT (TCP and serial), MQTT, REST in/out,
+   X-Touch Universal incl. Ethernet, meters and alarms, macros, Rhai
+   scripts, CAT proxy server for loggers and digimode software.
+4. Web UI with MIDI-learn, bundled profile templates, packaging for macOS,
+   Windows, Linux and Raspberry Pi.
+
+## 10. Open questions
+
+- Which SDR applications offer TCI, and which only TCP CAT? (Thetis: TCI and
+  ZZ CAT over TCP; to be checked for Aether and Zeus.)
+- Exact sysex formats of the X-Touch One display and the Universal's
+  scribble strips and 7-segment display, and the Xctl Ethernet protocol:
+  to be verified with the real hardware.
+- CAT proxy (step 3): which protocols should the bridge *serve* to other
+  programs (rigctld, Kenwood TCP, virtual serial port)?

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Platform-independent core of Midi2CAT.
+//!
+//! No I/O lives here: the crate holds the configuration model, the state
+//! store and the control logic (jog decoding, acceleration, curves,
+//! takeover), so it can be unit-tested and reused on other platforms.
+
+pub mod config;
+pub mod curve;
+pub mod encoder;
+pub mod midi;
+pub mod state;

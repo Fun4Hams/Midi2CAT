@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Configuration model (one profile = one YAML file).
+//!
+//! This is a first version of the model described in
+//! `docs/ARCHITECTURE.md`; it will grow with the engine.
+
+use crate::curve::{Curve, Takeover};
+use crate::encoder::{AccelerationConfig, RelativeEncoding};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("YAML: {0}")]
+    Yaml(#[from] serde_yaml_ng::Error),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub surfaces: BTreeMap<String, Surface>,
+    #[serde(default)]
+    pub endpoints: BTreeMap<String, Endpoint>,
+    #[serde(default)]
+    pub mappings: Vec<Mapping>,
+    #[serde(default)]
+    pub feedback: Vec<Feedback>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Surface {
+    /// MIDI port pair, matched by a substring of the port name.
+    Midi {
+        port: String,
+        #[serde(default)]
+        output_port: Option<String>,
+        #[serde(default)]
+        profile: Option<String>,
+    },
+    /// Behringer X-Touch over Ethernet (Xctl mode).
+    Xctl {
+        address: String,
+        #[serde(default)]
+        profile: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Endpoint {
+    Tci {
+        url: String,
+    },
+    Rigctld {
+        address: String,
+    },
+    Kenwood {
+        #[serde(default)]
+        address: Option<String>,
+        #[serde(default)]
+        serial: Option<SerialPort>,
+    },
+    SerialRaw {
+        serial: SerialPort,
+    },
+    Mqtt {
+        url: String,
+        #[serde(default)]
+        prefix: Option<String>,
+    },
+    Http {
+        base_url: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SerialPort {
+    pub port: String,
+    pub baud: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mapping {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Condition over state, e.g. `var.layer == "shift"` (parsed later).
+    #[serde(default)]
+    pub when: Option<String>,
+    pub input: Input,
+    pub control: Control,
+    pub action: Action,
+}
+
+/// MIDI input matcher. Exactly one of `note`, `cc`, `pitch_bend`, `program`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub surface: String,
+    /// MIDI channel 1..=16; `None` matches any channel.
+    #[serde(default)]
+    pub channel: Option<u8>,
+    #[serde(default)]
+    pub note: Option<u8>,
+    #[serde(default)]
+    pub cc: Option<u8>,
+    #[serde(default)]
+    pub pitch_bend: bool,
+    #[serde(default)]
+    pub program: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonMode {
+    #[default]
+    Momentary,
+    Latching,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PressType {
+    #[default]
+    Press,
+    Release,
+    Short,
+    Long,
+    Double,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Control {
+    Button {
+        #[serde(default)]
+        mode: ButtonMode,
+        #[serde(default)]
+        on: PressType,
+        #[serde(default = "default_long_ms")]
+        long_ms: u32,
+    },
+    Absolute {
+        #[serde(default)]
+        curve: Curve,
+        #[serde(default)]
+        takeover: Takeover,
+        #[serde(default)]
+        invert: bool,
+        /// Output range; defaults to 0..1.
+        #[serde(default)]
+        range: Option<(f64, f64)>,
+    },
+    Relative {
+        encoding: RelativeEncoding,
+    },
+}
+
+fn default_long_ms() -> u32 {
+    500
+}
+
+/// Step size: a default plus optional overrides per radio mode.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StepBase {
+    Fixed(f64),
+    PerMode(BTreeMap<String, f64>),
+}
+
+impl StepBase {
+    pub fn for_mode(&self, mode: Option<&str>) -> f64 {
+        match self {
+            StepBase::Fixed(v) => *v,
+            StepBase::PerMode(m) => mode
+                .and_then(|md| m.get(md))
+                .or_else(|| m.get("default"))
+                .copied()
+                .unwrap_or(1.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Set {
+        key: String,
+        #[serde(default)]
+        value: Option<String>,
+    },
+    Step {
+        key: String,
+        base: StepBase,
+        /// Key holding the radio mode used for `base`, e.g. `radio.x.rx1.mode`.
+        #[serde(default)]
+        mode_key: Option<String>,
+        #[serde(default)]
+        snap: bool,
+        #[serde(default)]
+        acceleration: Option<AccelerationConfig>,
+    },
+    Toggle(String),
+    Cycle {
+        key: String,
+        values: Vec<String>,
+    },
+    Raw {
+        endpoint: String,
+        command: String,
+    },
+    MqttPublish {
+        endpoint: String,
+        topic: String,
+        payload: String,
+        #[serde(default)]
+        retain: bool,
+    },
+    HttpRequest {
+        endpoint: String,
+        #[serde(default = "default_method")]
+        method: String,
+        path: String,
+        #[serde(default)]
+        body: Option<String>,
+    },
+    Macro(Vec<Action>),
+    Script(String),
+    Layer {
+        set: String,
+    },
+}
+
+fn default_method() -> String {
+    "POST".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Feedback {
+    /// State key to watch (or use `text` for a template).
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    pub output: FeedbackOutput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackOutput {
+    pub surface: String,
+    #[serde(default)]
+    pub channel: Option<u8>,
+    #[serde(default)]
+    pub led: Option<LedOutput>,
+    #[serde(default)]
+    pub bar: Option<BarOutput>,
+    #[serde(default)]
+    pub fader: Option<FaderOutput>,
+    /// Named display of the surface profile, e.g. `scribble` or `segments`.
+    #[serde(default)]
+    pub display: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedOutput {
+    pub note: u8,
+    /// Blink while this condition holds (parsed later).
+    #[serde(default)]
+    pub blink_when: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarOutput {
+    pub cc: u8,
+    #[serde(default)]
+    pub min: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaderOutput {
+    #[serde(default)]
+    pub curve: Curve,
+}
+
+impl Profile {
+    pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
+        // Single-key maps (`{ step: {...} }`) select enum variants, which
+        // reads more naturally than YAML tags.
+        let de = serde_yaml_ng::Deserializer::from_str(text);
+        let p: Profile = serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?;
+        p.validate()?;
+        Ok(p)
+    }
+
+    /// Cross-checks references between sections.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let mut errors = Vec::new();
+        for (i, m) in self.mappings.iter().enumerate() {
+            let label = m
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("mapping #{}", i + 1));
+            if !self.surfaces.contains_key(&m.input.surface) {
+                errors.push(format!("{label}: unknown surface '{}'", m.input.surface));
+            }
+            let kinds = [
+                m.input.note.is_some(),
+                m.input.cc.is_some(),
+                m.input.pitch_bend,
+                m.input.program.is_some(),
+            ]
+            .iter()
+            .filter(|b| **b)
+            .count();
+            if kinds != 1 {
+                errors.push(format!(
+                    "{label}: input needs exactly one of note, cc, pitch_bend, program"
+                ));
+            }
+            if let Some(ch) = m.input.channel {
+                if !(1..=16).contains(&ch) {
+                    errors.push(format!("{label}: channel must be 1..16"));
+                }
+            }
+            self.check_action(&label, &m.action, &mut errors);
+        }
+        for f in &self.feedback {
+            if !self.surfaces.contains_key(&f.output.surface) {
+                errors.push(format!("feedback: unknown surface '{}'", f.output.surface));
+            }
+            if f.key.is_none() == f.text.is_none() {
+                errors.push("feedback: needs exactly one of key or text".into());
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::Invalid(errors.join("\n")))
+        }
+    }
+
+    fn check_action(&self, label: &str, a: &Action, errors: &mut Vec<String>) {
+        let ep = match a {
+            Action::Raw { endpoint, .. }
+            | Action::MqttPublish { endpoint, .. }
+            | Action::HttpRequest { endpoint, .. } => Some(endpoint),
+            Action::Macro(list) => {
+                for inner in list {
+                    self.check_action(label, inner, errors);
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(ep) = ep {
+            if !self.endpoints.contains_key(ep) {
+                errors.push(format!("{label}: unknown endpoint '{ep}'"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_profile_parses() {
+        let text = include_str!("../../../examples/thetis-xtouch-one.yaml");
+        let p = Profile::from_yaml(text).expect("example must be valid");
+        assert!(!p.mappings.is_empty());
+    }
+
+    #[test]
+    fn unknown_surface_is_reported() {
+        let text = r#"
+surfaces: {}
+mappings:
+  - input: { surface: nope, cc: 1 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { toggle: "var.x" }
+"#;
+        let err = Profile::from_yaml(text).unwrap_err().to_string();
+        assert!(err.contains("unknown surface 'nope'"), "{err}");
+    }
+
+    #[test]
+    fn step_base_per_mode() {
+        let mut m = BTreeMap::new();
+        m.insert("default".to_string(), 100.0);
+        m.insert("CW".to_string(), 10.0);
+        let b = StepBase::PerMode(m);
+        assert_eq!(b.for_mode(Some("CW")), 10.0);
+        assert_eq!(b.for_mode(Some("USB")), 100.0);
+        assert_eq!(b.for_mode(None), 100.0);
+    }
+}

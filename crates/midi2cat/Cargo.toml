@@ -1,0 +1,14 @@
+[package]
+name = "midi2cat"
+description = "Bridge between MIDI controllers and radios (TCI, rigctld, CAT), MQTT and REST"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+midi2cat-core = { path = "../midi2cat-core" }
+midir = "0.11"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"

@@ -1,0 +1,13 @@
+[package]
+name = "midi2cat-core"
+description = "Platform-independent core of the Midi2CAT bridge: config model, state store and control logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true

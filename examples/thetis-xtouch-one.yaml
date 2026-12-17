@@ -1,0 +1,74 @@
+# Example profile: X-Touch One (Mackie Control mode) + an SDR via TCI.
+#
+# Note numbers are the usual Mackie Control assignments and still need to be
+# checked against the real device with `midi2cat monitor`.
+
+name: Thetis + X-Touch One
+
+surfaces:
+  xtouch1:
+    kind: midi
+    port: "X-Touch One"
+    profile: xtouch-one
+
+endpoints:
+  sdr:
+    kind: tci
+    url: "ws://127.0.0.1:40001"   # adjust to the TCI port of your SDR software
+  shack:
+    kind: mqtt
+    url: "mqtt://192.168.1.10:1883"
+    prefix: "shack"
+
+mappings:
+  - name: Tune VFO A
+    input: { surface: xtouch1, channel: 1, cc: 60 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base: { default: 100, CW: 10, AM: 1000, FM: 2500 }
+        snap: true
+        acceleration:
+          table: [[0, 1], [5, 2], [15, 10], [40, 50]]
+          hold_ms: 150
+
+  - name: Volume (audio taper)
+    input: { surface: xtouch1, channel: 1, pitch_bend: true }
+    control:
+      kind: absolute
+      curve: { log: { range_db: 60 } }
+    action: { set: { key: "radio.sdr.rx1.volume" } }
+
+  - name: Noise reduction on/off
+    input: { surface: xtouch1, note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+
+  - name: Mode cycle
+    input: { surface: xtouch1, note: 0 }
+    control: { kind: button, mode: momentary }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CW, AM, DIGU] } }
+
+  - name: Tune (only while held)
+    input: { surface: xtouch1, note: 8 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+  - name: Next antenna (MQTT)
+    input: { surface: xtouch1, note: 24 }
+    control: { kind: button, on: short }
+    action: { mqtt_publish: { endpoint: shack, topic: "antenna/next", payload: "1" } }
+
+feedback:
+  - key: "radio.sdr.rx1.nr"
+    output: { surface: xtouch1, led: { note: 16 } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: xtouch1, led: { note: 8 } }
+  - key: "radio.sdr.rx1.volume"
+    output: { surface: xtouch1, channel: 1, fader: { curve: { log: { range_db: 60 } } } }
+  - key: "radio.sdr.meter.power"
+    output: { surface: xtouch1, bar: { cc: 48, max: 100 } }
+  - text: "{radio.sdr.rx1.vfo.a.freq:MHz.3} {radio.sdr.rx1.mode}"
+    output: { surface: xtouch1, display: scribble }
