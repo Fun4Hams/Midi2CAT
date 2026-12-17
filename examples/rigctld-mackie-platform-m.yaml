@@ -1,0 +1,93 @@
+# Example: Icon Platform M+ (or Mackie Control Universal Pro, or any other
+# Mackie Control surface) + a transceiver via Hamlib rigctld.
+# UNTESTED on Platform M+ / MCU Pro hardware: the numbers are the standard
+# Mackie Control assignments (see profiles/mackie-control.yaml), the same
+# as the X-Touch Universal in MC mode, which was tested.
+#
+# Platform M+: select its Mackie Control mode as described in the Icon
+# manual. Start rigctld first, e.g. rigctld -m 2036 -r /dev/ttyUSB0
+
+name: rigctld + Mackie Control surface
+
+surfaces:
+  mcu:
+    kind: midi
+    port: "Platform M+"       # "MCU Pro", "MackieControl", …
+    profile: mackie           # Mackie blink value, LCD and timecode output
+
+endpoints:
+  rig: { kind: rigctld, address: "127.0.0.1:4532" }
+
+mappings:
+  # Jog wheel
+  - name: Tune VFO A
+    input: { surface: mcu, cc: 60 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action:
+      step:
+        key: "radio.rig.rx1.vfo.a.freq"
+        mode_key: "radio.rig.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 5,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }   # PKTUSB / PKTLSB
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 30 }
+  # V-pot 1: VFO B
+  - name: Tune VFO B
+    input: { surface: mcu, cc: 16 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action: { step: { key: "radio.rig.rx1.vfo.b.freq", base: { min: 10, max: 2000 }, snap: true, acceleration: { slow: 4, fast: 30 } } }
+
+  # Fader 1: AF volume, fader 2: RF power (motor faders)
+  - name: Volume
+    input: { surface: mcu, channel: 1, pitch_bend: true }
+    control: { kind: absolute, curve: { log: { range_db: 50 } } }
+    action: { set: { key: "radio.rig.volume" } }
+  - name: RF power
+    input: { surface: mcu, channel: 2, pitch_bend: true }
+    control: { kind: absolute }
+    action: { set: { key: "radio.rig.tx.power" } }
+
+  # SELECT 1..4: modes
+  - name: USB
+    input: { surface: mcu, note: 24 }
+    control: { kind: button }
+    action: { set: { key: "radio.rig.rx1.mode", value: "USB" } }
+  - name: LSB
+    input: { surface: mcu, note: 25 }
+    control: { kind: button }
+    action: { set: { key: "radio.rig.rx1.mode", value: "LSB" } }
+  - name: CW
+    input: { surface: mcu, note: 26 }
+    control: { kind: button }
+    action: { set: { key: "radio.rig.rx1.mode", value: "CW" } }
+  - name: Data
+    input: { surface: mcu, note: 27 }
+    control: { kind: button }
+    action: { set: { key: "radio.rig.rx1.mode", value: "PKTUSB" } }
+
+  # Transport REC: PTT while held
+  - name: PTT (hold)
+    input: { surface: mcu, note: 95 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.rig.tx.ptt", value: "{pressed}" } }
+
+feedback:
+  - key: "radio.rig.volume"
+    output: { surface: mcu, channel: 1, fader: { touch_note: 104, curve: { log: { range_db: 50 } } } }
+  - key: "radio.rig.tx.power"
+    output: { surface: mcu, channel: 2, fader: { touch_note: 105 } }
+  - { key: "radio.rig.rx1.mode", output: { surface: mcu, led: { note: 24, on_when: "radio.rig.rx1.mode == USB" } } }
+  - { key: "radio.rig.rx1.mode", output: { surface: mcu, led: { note: 25, on_when: "radio.rig.rx1.mode == LSB" } } }
+  - { key: "radio.rig.rx1.mode", output: { surface: mcu, led: { note: 26, on_when: "radio.rig.rx1.mode == CW" } } }
+  - { key: "radio.rig.rx1.mode", output: { surface: mcu, led: { note: 27, on_when: "radio.rig.rx1.mode == PKTUSB" } } }
+  - { key: "radio.rig.tx.ptt",   output: { surface: mcu, led: { note: 95 } } }
+  - key: "radio.rig.rx1.meter.s"
+    output: { surface: mcu, meter: { strip: 1, min: -121, max: -13 } }
+  # MCU Pro only (the Platform M+ has no displays; the D2 add-on may work):
+  - key: "radio.rig.rx1.vfo.a.freq"
+    output: { surface: mcu, display: timecode }
+  - text: "VFO A|{radio.rig.rx1.mode}"
+    output: { surface: mcu, display: scribble1 }

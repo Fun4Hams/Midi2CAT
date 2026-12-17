@@ -600,17 +600,21 @@ impl Engine {
                 None => None,
             };
             // Mackie Control / Xctl: 0 off, 1 blink, 127 on.
-            let blink_value = if profile == Some("xtouch-universal") {
+            let blink_value = led.blink_value.unwrap_or(if is_mackie(profile) {
                 1
             } else {
                 xtouch::LED_BLINK
-            };
+            });
             let v = if blink {
                 blink_value
             } else if on {
-                xtouch::LED_ON
+                led.on_value.unwrap_or(xtouch::LED_ON)
             } else {
-                xtouch::LED_OFF
+                led.off_value.unwrap_or(xtouch::LED_OFF)
+            };
+            let ch = match led.blink_channel {
+                Some(c) if blink => c.clamp(1, 16) - 1,
+                _ => ch,
             };
             match (led.cc, led.note) {
                 (Some(cc), _) => (format!("cc{ch}/{cc}"), vec![0xB0 | ch, cc, v]),
@@ -620,9 +624,11 @@ impl Engine {
         } else if let Some(bar) = &o.bar {
             let n = value.and_then(Value::as_f64).unwrap_or(bar.min);
             let norm = ((n - bar.min) / (bar.max - bar.min)).clamp(0.0, 1.0);
+            let (lo, hi) = bar.out_range.unwrap_or((0, 127));
+            let raw = f64::from(lo) + norm * (f64::from(hi) - f64::from(lo));
             (
                 format!("cc{ch}/{}", bar.cc),
-                vec![0xB0 | ch, bar.cc, (norm * 127.0).round() as u8],
+                vec![0xB0 | ch, bar.cc, (raw.round() as u8) & 0x7F],
             )
         } else if let Some(meter) = &o.meter {
             let n = value.and_then(Value::as_f64).unwrap_or(meter.min);
@@ -730,13 +736,9 @@ impl Engine {
                 false,
                 false,
             )]),
-            (Some("xtouch-universal"), "timecode") => {
-                Some(xtouch::universal::timecode_messages(text))
-            }
-            (Some("xtouch-universal"), "assignment") => {
-                Some(xtouch::universal::assignment_messages(text))
-            }
-            (Some("xtouch-universal"), d) if d.starts_with("scribble") => {
+            (p, "timecode") if is_mackie(p) => Some(xtouch::universal::timecode_messages(text)),
+            (p, "assignment") if is_mackie(p) => Some(xtouch::universal::assignment_messages(text)),
+            (p, d) if is_mackie(p) && d.starts_with("scribble") => {
                 let strip: u8 = d
                     .trim_start_matches("scribble")
                     .parse()
@@ -766,6 +768,12 @@ impl Engine {
 }
 
 /// Split concatenated MIDI messages.
+/// Surface profiles that speak Mackie Control (LED blink value 1, scribble
+/// strips, timecode display).
+fn is_mackie(profile: Option<&str>) -> bool {
+    matches!(profile, Some("xtouch-universal" | "mackie"))
+}
+
 fn split_midi(data: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -1200,5 +1208,29 @@ feedback:
         let mut e = engine();
         let fx = e.handle_state("radio.sdr.tx.swr", Value::Number(3.0), 0.0);
         assert_eq!(midi(&fx), vec![vec![0xB0, 5, xtouch::LED_BLINK]]);
+    }
+
+    #[test]
+    fn custom_led_values_and_bar_range() {
+        let yaml = r#"
+surfaces:
+  lp: { kind: midi, port: "LPMiniMK3 MIDI", profile: launchpad-mini-mk3 }
+feedback:
+  - key: radio.sdr.rx1.nr
+    output: { surface: lp, led: { note: 11, on_value: 21, off_value: 1, blink_value: 5, blink_channel: 2, blink_when: "radio.sdr.tx.swr > 2" } }
+  - key: radio.sdr.rx1.volume
+    output: { surface: lp, channel: 1, bar: { cc: 9, min: 0, max: 1, out_range: [1, 13] } }
+"#;
+        let mut e = Engine::new(Profile::from_yaml(yaml).unwrap());
+        let fx = e.handle_state("radio.sdr.rx1.nr", Value::Bool(true), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0x90, 11, 21]]);
+        let fx = e.handle_state("radio.sdr.rx1.nr", Value::Bool(false), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0x90, 11, 1]]);
+        let fx = e.handle_state("radio.sdr.tx.swr", Value::Number(3.0), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0x91, 11, 5]]);
+        let fx = e.handle_state("radio.sdr.rx1.volume", Value::Number(1.0), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0xB0, 9, 13]]);
+        let fx = e.handle_state("radio.sdr.rx1.volume", Value::Number(0.5), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0xB0, 9, 7]]);
     }
 }

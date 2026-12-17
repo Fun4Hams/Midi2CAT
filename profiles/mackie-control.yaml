@@ -1,0 +1,28 @@
+# Surface profile: generic Mackie Control (MCU) surfaces, e.g. Mackie
+# Control Universal Pro, Icon Platform M+, Behringer X-Touch in MC mode,
+# PreSonus FaderPort 8/16 in MCU mode.
+# Source: Mackie Control protocol (as used by the X-Touch Universal profile).
+# Use `profile: mackie` (or `xtouch-universal` for the X-Touch): LEDs blink
+# with value 1, `display: scribble1..8` writes the LCD, `display: timecode`
+# the 7-segment display, `meter:` drives the channel meters.
+# UNTESTED on MCU Pro and Platform M+ hardware.
+
+name: Mackie Control
+port_match: "Platform M+"     # or "MCU Pro", "X-Touch", …
+
+controls:
+  faders:       { pitch_bend_channels: [1, 9], touch_notes: [104, 112] }   # 9 = master
+  vpots:        { cc: [16, 23], encoding: sign_magnitude, push_notes: [32, 39] }
+  jog:          { cc: 60, encoding: sign_magnitude }
+  buttons:      { rec: [0, 7], solo: [8, 15], mute: [16, 23], select: [24, 31] }
+  navigation:   { bank_left: 46, bank_right: 47, channel_left: 48, channel_right: 49,
+                  up: 96, down: 97, left: 98, right: 99, zoom: 100, scrub: 101 }
+  function:     { f1_f8: [54, 61] }
+  transport:    { rewind: 91, forward: 92, stop: 93, play: 94, record: 95 }
+
+outputs:
+  button_led:   { note: same as button, off: 0, blink: 1, on: 127 }
+  fader_motor:  { pitch_bend_channels: [1, 9] }
+  meter:        { channel_pressure: "(strip << 4) | level(0..13)" }
+  lcd:          { sysex: "F0 00 00 66 14 12 <offset> <text> F7", chars: "2 × 56" }   # MCU Pro only
+  timecode:     { cc: [64, 73] }                                                   # MCU Pro only

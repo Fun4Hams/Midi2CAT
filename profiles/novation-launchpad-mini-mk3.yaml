@@ -1,0 +1,22 @@
+# Surface profile: Novation Launchpad Mini MK3 in Programmer mode.
+# Source: Launchpad Mini MK3 Programmer's Reference Manual.
+# UNTESTED on hardware.
+#
+# Enter Programmer mode on the device: hold Session briefly to open the
+# settings menu, then press the orange Scene Launch button. Use the
+# "LPMiniMK3 MIDI" port (the second port), not "DAW".
+
+name: Novation Launchpad Mini MK3 (Programmer mode)
+port_match: "LPMiniMK3 MIDI"
+
+controls:
+  channel: 1
+  grid:      { notes: "10 × row + column, row 1 = bottom, column 1 = left: 11..18 … 81..88", press: velocity, release: 0 }
+  top_row:   { cc: [91, 98] }                       # arrows, Session, Drums, Keys, User
+  right_col: { cc: [89, 79, 69, 59, 49, 39, 29, 19] }   # scene buttons, top to bottom
+
+outputs:
+  # Note on (CC for top row / right column), velocity = palette colour.
+  led: { static_channel: 1, flash_channel: 2, pulse_channel: 3 }
+  palette: { off: 0, white: 3, red: 5, orange: 9, yellow: 13, green: 21, cyan: 37, blue: 45, magenta: 53 }
+  programmer_mode_sysex: "F0 00 20 29 02 0D 0E 01 F7"

@@ -1,0 +1,110 @@
+# Example: Hercules DJControl Starlight or Inpulse 200 + an SDR via TCI.
+# Two big jog wheels: deck A tunes VFO A, deck B tunes VFO B.
+# UNTESTED with Midi2CAT: numbers come from the Mixxx mappings for these
+# controllers (see profiles/hercules-djcontrol.yaml). Check them with
+# `midi2cat monitor --port DJControl`.
+#
+# Each jog wheel sends CC 9 when turned at the edge and CC 10 when turned
+# with a hand on top. Here the edge tunes with acceleration and the top
+# tunes in fine steps. Press "Vinyl" on the controller if the top does not
+# react.
+
+name: SDR + Hercules DJControl
+
+surfaces:
+  dj:
+    kind: midi
+    port: "DJControl"
+    profile: hercules-djcontrol
+
+endpoints:
+  sdr:
+    kind: tci
+    url: "ws://127.0.0.1:50001"
+
+mappings:
+  # --- Deck A (channel 2): VFO A ------------------------------------------
+  - name: Tune VFO A (jog edge)
+    input: { surface: dj, channel: 2, cc: 9 }
+    control: { kind: relative, encoding: twos_complement }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 5,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 8, fast: 60 }   # DJ jogs send many ticks per turn
+  - name: Fine tune VFO A (jog top)
+    input: { surface: dj, channel: 2, cc: 10 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { key: "radio.sdr.rx1.vfo.a.freq", base: 1 } }
+  - name: RX1 volume (deck A fader)
+    input: { surface: dj, channel: 2, cc: 0 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.sdr.rx1.volume" } }
+  - name: Filter width (deck A filter knob)
+    input: { surface: dj, channel: 2, cc: 1 }
+    control: { kind: absolute, takeover: pickup, range: [100, 4000] }
+    action: { set: { key: "radio.sdr.rx1.filter.width" } }
+  - name: Mode (deck A cue)
+    input: { surface: dj, channel: 2, note: 6 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: NR (deck A play)
+    input: { surface: dj, channel: 2, note: 7 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: Split (deck A sync)
+    input: { surface: dj, channel: 2, note: 5 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+
+  # --- Deck B (channel 3): VFO B ------------------------------------------
+  - name: Tune VFO B (jog edge)
+    input: { surface: dj, channel: 3, cc: 9 }
+    control: { kind: relative, encoding: twos_complement }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.b.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base: { default: { min: 10, max: 5000 }, CW: { min: 5, max: 500 } }
+        snap: true
+        acceleration: { slow: 8, fast: 60 }
+  - name: Fine tune VFO B (jog top)
+    input: { surface: dj, channel: 3, cc: 10 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { key: "radio.sdr.rx1.vfo.b.freq", base: 1 } }
+  - name: Drive (deck B fader)
+    input: { surface: dj, channel: 3, cc: 0 }
+    control: { kind: absolute, range: [0, 100] }
+    action: { set: { key: "radio.sdr.tx.drive" } }
+
+  # --- Pads (deck A pads: channel 7, hot-cue mode = notes 0..3) -----------
+  - name: Tune (pad 1, hold)
+    input: { surface: dj, channel: 7, note: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+  - name: 40 m FT8 (pad 2)
+    input: { surface: dj, channel: 7, note: 1 }
+    control: { kind: button }
+    action: { macro: [ { set: { key: "radio.sdr.rx1.mode", value: "DIGU" } }, { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "7074000" } } ] }
+  - name: 20 m FT8 (pad 3)
+    input: { surface: dj, channel: 7, note: 2 }
+    control: { kind: button }
+    action: { macro: [ { set: { key: "radio.sdr.rx1.mode", value: "DIGU" } }, { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "14074000" } } ] }
+
+  - name: Master volume (crossfader)
+    input: { surface: dj, channel: 1, cc: 0 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.sdr.volume" } }
+
+feedback:
+  - { key: "radio.sdr.rx1.nr",    output: { surface: dj, channel: 2, led: { note: 7 } } }
+  - { key: "radio.sdr.rx1.split", output: { surface: dj, channel: 2, led: { note: 5 } } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: dj, channel: 7, led: { note: 0 } }

@@ -339,14 +339,17 @@ feedback: []
 
     #[test]
     fn roundtrips_every_example_mapping() {
-        for f in [
-            "../../examples/thetis-xtouch-one.yaml",
-            "../../examples/thetis-xtouch-universal.yaml",
-            "../../examples/rigctld-station.yaml",
-        ] {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f);
-            let text = std::fs::read_to_string(path).unwrap();
-            let p = Profile::from_yaml(&text).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "yaml"))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 3);
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let p = Profile::from_yaml(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             for m in &p.mappings {
                 let y = format!("mappings:\n{}", mapping_yaml(m, "  "));
                 let back: serde_yaml_ng::Value = serde_yaml_ng::from_str(&y).unwrap();

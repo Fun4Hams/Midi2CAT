@@ -37,6 +37,11 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 - Tray icon, installers.
 
 Test hardware: Behringer X-Touch One and X-Touch Universal (USB and Ethernet).
+Profiles and examples for more controllers (X-Touch Mini, Hercules
+DJControl, Arturia BeatStep, Akai MIDImix and APC mini, Novation Launch
+Control XL and Launchpad Mini, Mackie Control surfaces, PreSonus FaderPort)
+are listed in [docs/CONTROLLERS.md](docs/CONTROLLERS.md); those are not
+tested on hardware yet.
 
 ## Download
 
@@ -72,7 +77,7 @@ cargo run -- demo-xtouch-one
 # then open http://127.0.0.1:8737/
 cargo run -- run examples/thetis-xtouch-one.yaml --verbose
 
-# more examples: examples/rigctld-station.yaml, examples/thetis-xtouch-universal.yaml
+# more examples in examples/, one per controller (see docs/CONTROLLERS.md)
 
 # several controllers: give each surface its own name and use
 # `surface: [usb_unit, eth_unit]` in mappings and feedback to drive both

@@ -1,0 +1,46 @@
+# Surface profile: PreSonus FaderPort (2018, single fader) in native
+# ("Studio One") mode. Not the FaderPort Classic (2008).
+# Sources: Ardour's faderport8 surface (FADERPORT2 build), PreSonus
+# "FaderPort Family" knowledge-base article on operating modes.
+# UNTESTED on hardware.
+#
+# Start the FaderPort in native mode (default). In MCU mode it behaves like
+# any Mackie surface: use mackie-control.yaml instead.
+
+name: PreSonus FaderPort (2018)
+port_match: "PreSonus FP2"
+
+controls:
+  fader:     { pitch_bend_channel: 1, touch_note: 104 }
+  encoder:   { cc: 16, encoding: sign_magnitude, push_note: 32 }
+  buttons:
+    arm: 0
+    solo: 8
+    mute: 16
+    bypass: 3
+    link: 5
+    pan: 42
+    channel: 54
+    scroll: 56
+    master: 58
+    click: 59
+    section: 60
+    marker: 61
+    prev: 46
+    next: 47
+    read: 74
+    write: 75
+    touch: 77
+    shift: 70
+    loop: 86
+    rewind: 91
+    forward: 92
+    stop: 93
+    play: 94
+    record: 95
+    footswitch: 102
+
+outputs:
+  button_led:   { note: same as button, off: 0, on: 127 }
+  rgb_buttons:  "Link, Pan, Channel, Scroll, Bypass…: colour by note on channel 2/3/4 = red/green/blue (0..127)"
+  fader_motor:  { pitch_bend_channel: 1 }

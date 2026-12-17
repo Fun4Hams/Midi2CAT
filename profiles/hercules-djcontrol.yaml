@@ -1,0 +1,36 @@
+# Surface profile: Hercules DJControl Starlight and DJControl Inpulse 200
+# (MK1). Both use the same message scheme.
+# Source: Mixxx controller mappings (mixxxdj/mixxx, res/controllers:
+# "Hercules DJControl Starlight.midi.xml",
+# "Hercules_DJControl_Inpulse_200.midi.xml" and their scripts).
+# UNTESTED with Midi2CAT: check the numbers with `midi2cat monitor`.
+
+name: Hercules DJControl Starlight / Inpulse 200
+port_match: "DJControl"
+
+controls:
+  # Deck A on channel 2, deck B on channel 3. With SHIFT held, the same
+  # controls come on channel 5 (deck A) / 6 (deck B).
+  deck:
+    channels: { a: 2, b: 3, a_shift: 5, b_shift: 6 }
+    jog_edge:     { cc: 9,  encoding: twos_complement }   # 1 = clockwise, 127 = counter-clockwise
+    jog_top:      { cc: 10, encoding: twos_complement }   # turned while the top is touched
+    jog_touch:    { note: 8 }
+    volume:       { cc: 0 }
+    filter:       { cc: 1 }
+    eq_low:       { cc: 2 }
+    eq_high:      { cc: 4 }       # Inpulse 200 only
+    gain:         { cc: 5 }       # Inpulse 200 only
+    pitch_fader:  { cc: 8, lsb_cc: 40 }   # Inpulse 200 only (14-bit)
+    buttons:      { vinyl: 3, sync: 5, cue: 6, play: 7, loop_in: 9, loop_out: 10, headphone: 12, load: 13 }
+  # Pads: deck A channel 7, deck B channel 8. The note is the pad number
+  # plus an offset per pad mode: hot cue 0, loop 16, FX 32, sampler 48
+  # (+8 with SHIFT). Starlight has 4 pads per deck, Inpulse 200 has 8.
+  pads:         { channels: { a: 7, b: 8 }, mode_offsets: { hotcue: 0, loop: 16, fx: 32, sampler: 48 } }
+  crossfader:   { channel: 1, cc: 0 }
+  browser_knob: { channel: 1, cc: 1, encoding: twos_complement }   # Inpulse 200
+  shift:        { channel: 1, note: 3 }   # Starlight
+
+outputs:
+  button_led:   { note: same as button, channel: same as button, off: 0, on: 127 }
+  pad_led:      { note: same as pad, channel: same as pad, off: 0, on: 127 }
