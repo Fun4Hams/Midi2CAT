@@ -122,8 +122,10 @@ impl Engine {
                 if let Some(t) = &f.text {
                     deps.extend(template_keys(t));
                 }
-                if let Some(cond) = f.output.led.as_ref().and_then(|l| l.blink_when.as_ref()) {
-                    deps.push(condition_key(cond));
+                if let Some(led) = &f.output.led {
+                    for cond in [&led.blink_when, &led.on_when].into_iter().flatten() {
+                        deps.push(condition_key(cond));
+                    }
                 }
                 FeedbackRt {
                     rule: f.clone(),
@@ -208,6 +210,27 @@ impl Engine {
         let mut fx = Vec::new();
         self.set_key(key, value, now, &mut fx);
         fx
+    }
+
+    /// Run the action of the mapping with this name, as if its control was
+    /// pressed (`pressed = true`) or released. Returns `None` if no mapping
+    /// has that name.
+    pub fn trigger(&mut self, name: &str, pressed: bool, now: f64) -> Option<Vec<Effect>> {
+        let idx = self
+            .profile
+            .mappings
+            .iter()
+            .position(|m| m.name.as_deref() == Some(name))?;
+        let action = self.profile.mappings[idx].action.clone();
+        let mut fx = Vec::new();
+        let ctx = Ctx {
+            pressed,
+            value: Some(if pressed { 1.0 } else { 0.0 }),
+            ticks: 1,
+            now,
+        };
+        self.run_action(idx, &action, ctx, &mut fx);
+        Some(fx)
     }
 
     /// Call regularly (e.g. every 20 ms) for long presses.
@@ -535,7 +558,10 @@ impl Engine {
         let ch = o.channel.unwrap_or(1).clamp(1, 16) - 1;
         let value = f.key.as_ref().and_then(|k| self.state.get(k));
         let (addr, bytes) = if let Some(led) = &o.led {
-            let on = value.map(Value::as_bool).unwrap_or(false);
+            let on = match &led.on_when {
+                Some(c) => eval_condition(c, &self.state),
+                None => value.map(Value::as_bool).unwrap_or(false),
+            };
             let blink = led
                 .blink_when
                 .as_ref()

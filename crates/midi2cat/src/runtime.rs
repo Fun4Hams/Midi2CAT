@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-#[derive(Debug)]
 pub enum Event {
     Midi {
         surface: String,
@@ -27,12 +26,26 @@ pub enum Event {
     Log(String),
     /// Protocol traffic, shown with `--verbose`.
     Traffic(String),
+    Api(crate::api::ApiRequest),
 }
 
 #[derive(Debug)]
 pub enum EndpointCmd {
-    Set { key: String, value: Value },
+    Set {
+        key: String,
+        value: Value,
+    },
     Raw(String),
+    Publish {
+        topic: String,
+        payload: String,
+        retain: bool,
+    },
+    Http {
+        method: String,
+        path: String,
+        body: Option<String>,
+    },
 }
 
 type Outputs = Arc<Mutex<HashMap<String, MidiOutputConnection>>>;
@@ -110,8 +123,50 @@ async fn serve(profile: Profile, verbose: bool) -> Result<()> {
                     ev_tx.clone(),
                 ));
             }
-            _ => println!("endpoint {name}: this kind is not supported yet"),
+            Endpoint::Mqtt {
+                url,
+                client_id,
+                username,
+                password,
+                subscribe,
+            } => {
+                let (tx, rx) = unbounded_channel();
+                endpoints.insert(name.clone(), tx);
+                let cfg = crate::mqtt_client::MqttSettings {
+                    url: url.clone(),
+                    client_id: client_id.clone(),
+                    username: username.clone(),
+                    password: password.clone(),
+                    subscribe: subscribe.clone(),
+                };
+                tokio::spawn(crate::mqtt_client::run(
+                    name.clone(),
+                    cfg,
+                    rx,
+                    ev_tx.clone(),
+                ));
+            }
+            Endpoint::Http {
+                base_url,
+                headers,
+                poll,
+            } => {
+                let (tx, rx) = unbounded_channel();
+                endpoints.insert(name.clone(), tx);
+                tokio::spawn(crate::http_client::run(
+                    name.clone(),
+                    base_url.clone(),
+                    headers.clone(),
+                    poll.clone(),
+                    rx,
+                    ev_tx.clone(),
+                ));
+            }
         }
+    }
+
+    if let Some(server) = &profile.server {
+        tokio::spawn(crate::api::serve(server.listen.clone(), ev_tx.clone()));
     }
 
     let mut engine = Engine::new(profile);
@@ -136,12 +191,13 @@ async fn serve(profile: Profile, verbose: bool) -> Result<()> {
                         engine.refresh_all(Some(&surface), now())
                     }
                     Event::State { key, value } => {
-                        if verbose {
+                        if verbose && engine.state().get(&key) != Some(&value) {
                             println!("STATE {key} = {value}");
                         }
                         engine.handle_state(&key, value, now())
                     }
                     Event::Log(s) => { println!("{s}"); Vec::new() }
+                    Event::Api(req) => handle_api(&mut engine, req, now()),
                     Event::Traffic(s) => { if verbose { println!("{s}"); } Vec::new() }
                 }
             }
@@ -154,6 +210,39 @@ async fn serve(profile: Profile, verbose: bool) -> Result<()> {
     }
     println!("stopped");
     Ok(())
+}
+
+fn handle_api(engine: &mut Engine, req: crate::api::ApiRequest, now: f64) -> Vec<Effect> {
+    use crate::api::ApiRequest;
+    match req {
+        ApiRequest::GetState(reply) => {
+            let all = engine
+                .state()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let _ = reply.send(all);
+            Vec::new()
+        }
+        ApiRequest::SetState { key, value, reply } => {
+            let fx = engine.set_external(&key, value, now);
+            let _ = reply.send(());
+            fx
+        }
+        ApiRequest::Trigger {
+            name,
+            pressed,
+            reply,
+        } => {
+            let fx = engine.trigger(&name, pressed, now);
+            let _ = reply.send(fx.is_some());
+            fx.unwrap_or_default()
+        }
+        ApiRequest::GetProfile(reply) => {
+            let _ = reply.send(serde_json::to_value(engine.profile()).unwrap_or_default());
+            Vec::new()
+        }
+    }
 }
 
 fn dispatch(
@@ -192,16 +281,28 @@ fn dispatch(
             endpoint,
             topic,
             payload,
-            ..
-        } => {
-            println!("[{endpoint}] MQTT not available yet: {topic} = {payload}")
-        }
+            retain,
+        } => match endpoints.get(&endpoint) {
+            Some(tx) => {
+                let _ = tx.send(EndpointCmd::Publish {
+                    topic,
+                    payload,
+                    retain,
+                });
+            }
+            None => println!("no endpoint '{endpoint}' for MQTT topic {topic}"),
+        },
         Effect::Http {
             endpoint,
             method,
             path,
-            ..
-        } => println!("[{endpoint}] HTTP not available yet: {method} {path}"),
+            body,
+        } => match endpoints.get(&endpoint) {
+            Some(tx) => {
+                let _ = tx.send(EndpointCmd::Http { method, path, body });
+            }
+            None => println!("no endpoint '{endpoint}' for HTTP {method} {path}"),
+        },
         Effect::Log(s) => println!("{s}"),
     }
 }

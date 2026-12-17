@@ -33,6 +33,8 @@ pub fn coalesce(cmds: impl IntoIterator<Item = EndpointCmd>) -> Batch {
                 latest.insert(key, value);
             }
             EndpointCmd::Raw(r) => raws.push(r),
+            // Not used by the radio endpoints.
+            EndpointCmd::Publish { .. } | EndpointCmd::Http { .. } => {}
         }
     }
     let sets = order
@@ -89,5 +91,84 @@ impl Reporter {
     }
     pub fn suffix<'a>(&self, key: &'a str) -> Option<&'a str> {
         key.strip_prefix(&self.prefix)
+    }
+}
+
+/// Turns a text payload (MQTT message, HTTP body) into state values.
+/// JSON objects are flattened: `{"a":{"b":1}}` gives `.a.b = 1`.
+/// Returns (key suffix to append, value); the suffix is empty for scalars.
+pub fn parse_payload(text: &str) -> Vec<(String, Value)> {
+    let t = text.trim();
+    if t.starts_with('{') || t.starts_with('[') {
+        if let Ok(j) = serde_json::from_str::<serde_json::Value>(t) {
+            let mut out = Vec::new();
+            flatten_json("", &j, &mut out);
+            return out;
+        }
+    }
+    vec![(String::new(), scalar(t))]
+}
+
+pub fn json_to_value(j: &serde_json::Value) -> Option<Value> {
+    match j {
+        serde_json::Value::Bool(b) => Some(Value::Bool(*b)),
+        serde_json::Value::Number(n) => n.as_f64().map(Value::Number),
+        serde_json::Value::String(s) => Some(scalar(s)),
+        _ => None,
+    }
+}
+
+fn flatten_json(prefix: &str, j: &serde_json::Value, out: &mut Vec<(String, Value)>) {
+    match j {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                flatten_json(&format!("{prefix}.{k}"), v, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                flatten_json(&format!("{prefix}.{i}"), v, out);
+            }
+        }
+        other => {
+            if let Some(v) = json_to_value(other) {
+                out.push((prefix.to_string(), v));
+            }
+        }
+    }
+}
+
+fn scalar(t: &str) -> Value {
+    if let Ok(n) = t.parse::<f64>() {
+        return Value::Number(n);
+    }
+    match t.to_ascii_lowercase().as_str() {
+        "true" | "on" => Value::Bool(true),
+        "false" | "off" => Value::Bool(false),
+        _ => Value::Text(t.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payloads() {
+        assert_eq!(
+            parse_payload("42.5"),
+            vec![(String::new(), Value::Number(42.5))]
+        );
+        assert_eq!(
+            parse_payload("ON"),
+            vec![(String::new(), Value::Bool(true))]
+        );
+        assert_eq!(
+            parse_payload(r#"{"POWER":"OFF","ENERGY":{"Power":12}}"#),
+            vec![
+                (".ENERGY.Power".into(), Value::Number(12.0)),
+                (".POWER".into(), Value::Bool(false))
+            ]
+        );
     }
 }

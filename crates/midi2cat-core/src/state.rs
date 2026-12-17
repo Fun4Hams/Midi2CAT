@@ -65,6 +65,10 @@ impl StateStore {
         true
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.values.iter()
+    }
+
     /// All keys below a prefix, e.g. `radio.thetis.`.
     pub fn with_prefix<'a>(
         &'a self,

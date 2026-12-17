@@ -1,0 +1,101 @@
+# Example: a transceiver via Hamlib rigctld, plus MQTT and REST for the
+# rest of the station, and the bridge's own REST API.
+#
+# Start rigctld first, e.g.:  rigctld -m 2036 -r /dev/ttyUSB0 -s 38400
+# (model numbers: `rigctl -l`). Kenwood-style rigs can also be driven
+# directly: see the `kenwood` endpoint below.
+
+name: rigctld + X-Touch One + station
+
+server:
+  listen: "127.0.0.1:8080"   # REST API: GET /api/state, PUT /api/state/{key}
+
+surfaces:
+  xtouch1: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+
+endpoints:
+  rig:
+    kind: rigctld
+    address: "127.0.0.1:4532"
+    poll_ms: 500             # 5× faster while you turn knobs or transmit
+
+  # Alternative without rigctld (Kenwood TS-2000 command set, or `dialect: zz`
+  # for Thetis/PowerSDR CAT over TCP):
+  # rig:
+  #   kind: kenwood
+  #   serial: { port: "/dev/tty.usbserial-1410", baud: 38400 }
+  #   dialect: ts2000
+
+  shack:
+    kind: mqtt
+    url: "mqtt://192.168.1.10:1883"
+    subscribe: ["shack/antenna/state", "shack/rotor/#"]
+
+  amp:
+    kind: http
+    base_url: "http://192.168.1.20"
+    poll:
+      - { name: temperature, path: "/api/status", json: "/temp", interval_ms: 2000 }
+
+mappings:
+  - name: Tune
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: "radio.rig.rx1.vfo.a.freq"
+        mode_key: "radio.rig.rx1.mode"
+        base:
+          default: { min: 10,   max: 5000 }
+          CW:      { min: 5,    max: 500 }
+          DIG:     { min: 1,    max: 1000 }   # PKTUSB / PKTLSB
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 16 }
+
+  - name: Volume
+    input: { surface: xtouch1, cc: 70 }
+    control: { kind: absolute, curve: { log: { range_db: 50 } } }
+    action: { set: { key: "radio.rig.volume" } }
+
+  - name: PTT
+    input: { surface: xtouch1, cc: 64 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.rig.tx.ptt", value: "{pressed}" } }
+
+  # Antenna 1/2/3 via MQTT: setting a key under mqtt.<endpoint> publishes it.
+  - name: Antenna 1
+    input: { surface: xtouch1, cc: 20 }
+    control: { kind: button }
+    action: { set: { key: "mqtt.shack.shack.antenna.set", value: "1" } }
+  - name: Antenna 2
+    input: { surface: xtouch1, cc: 21 }
+    control: { kind: button }
+    action: { set: { key: "mqtt.shack.shack.antenna.set", value: "2" } }
+
+  # Or publish to any topic with any payload:
+  - name: Rotor to 270°
+    input: { surface: xtouch1, cc: 22 }
+    control: { kind: button, on: long }
+    action: { mqtt_publish: { endpoint: shack, topic: "shack/rotor/goto", payload: "270" } }
+
+  # HTTP request to a device:
+  - name: Amp standby
+    input: { surface: xtouch1, cc: 23 }
+    control: { kind: button }
+    action: { http_request: { endpoint: amp, method: POST, path: "/api/standby", body: '{"on": true}' } }
+
+feedback:
+  - key: "radio.rig.rx1.vfo.a.freq"
+    output: { surface: xtouch1, display: segments }
+  - key: "radio.rig.rx1.meter.s"
+    output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
+  - key: "radio.rig.volume"
+    output: { surface: xtouch1, fader: { cc: 70, touch_note: 110, curve: { log: { range_db: 50 } } } }
+  # LED lit while the antenna switch reports antenna 1 / 2
+  - key: "mqtt.shack.shack.antenna.state"
+    output: { surface: xtouch1, led: { cc: 20, on_when: "mqtt.shack.shack.antenna.state == 1" } }
+  - key: "mqtt.shack.shack.antenna.state"
+    output: { surface: xtouch1, led: { cc: 21, on_when: "mqtt.shack.shack.antenna.state == 2" } }
+  - text: "ANT {mqtt.shack.shack.antenna.state:int}|{http.amp.temperature:0}C"
+    output: { surface: xtouch1, display: lcd, color: green }

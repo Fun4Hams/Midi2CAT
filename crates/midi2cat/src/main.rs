@@ -13,9 +13,12 @@ use midir::{MidiInput, MidiOutput};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod api;
 mod demo;
 mod endpoint_util;
+mod http_client;
 mod kenwood_client;
+mod mqtt_client;
 mod rigctld_client;
 mod runtime;
 mod tci_client;

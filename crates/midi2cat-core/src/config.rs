@@ -392,7 +392,11 @@ pub struct LedOutput {
     /// … or by CC number (X-Touch One "CChg" modes).
     #[serde(default)]
     pub cc: Option<u8>,
-    /// Blink while this condition holds (parsed later).
+    /// Light the LED while this condition holds, instead of using the
+    /// truth value of `key` (e.g. `mqtt.shack.antenna == 2`).
+    #[serde(default)]
+    pub on_when: Option<String>,
+    /// Blink while this condition holds.
     #[serde(default)]
     pub blink_when: Option<String>,
 }
