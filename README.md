@@ -31,8 +31,10 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 - Meters (S, power, SWR, ALC) on LED bars, alarms as blinking LEDs, text and
   frequency on displays.
 - MQTT and REST actions and feedback for the rest of the station.
+- MQTT bridge: radio state published to MQTT on change, and MQTT topics
+  that tune, switch modes or key the radio (see `docs/ARCHITECTURE.md`, 3.7).
 - Macros, Rhai scripts, CAT proxy for loggers and digimode software.
-- Safety: momentary-only PTT/tune, TX timeout, power ceiling.
+- Safety: momentary-only PTT/tune, TX timeout, drive ceiling.
 - Web UI with MIDI-learn and a live monitor.
 - Tray icon, installers.
 
