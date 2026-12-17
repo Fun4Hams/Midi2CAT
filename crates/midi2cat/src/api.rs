@@ -11,6 +11,7 @@
 //! - `POST /api/profile/check`      validate profile text without saving
 //! - `POST /api/profile/reload`     load the profile file again
 //! - `POST /api/mappings`           add a mapping (JSON), e.g. from MIDI-learn
+//! - `PUT  /api/mappings/{name}`    replace a mapping (JSON), in place
 //! - `DELETE /api/mappings/{name}`  remove a mapping
 //! - `POST /api/feedback`           add a feedback rule (JSON)
 //! - `GET  /api/status`             surfaces and endpoints: connected or not
@@ -87,7 +88,10 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
         .route("/api/state/{key}", get(one_state).put(set_state))
         .route("/api/mappings", post(add_mapping))
         .route("/api/feedback", post(add_feedback))
-        .route("/api/mappings/{name}", post(trigger).delete(delete_mapping))
+        .route(
+            "/api/mappings/{name}",
+            post(trigger).put(update_mapping).delete(delete_mapping),
+        )
         .route("/api/profile", get(profile))
         .route(
             "/api/profile/yaml",
@@ -220,6 +224,21 @@ async fn add_feedback(
         let f: Feedback = serde_json::from_value(body).map_err(|e| format!("feedback: {e}"))?;
         let text = api.read_profile()?;
         let new = profile_edit::insert_feedback(&text, &f)?;
+        api.save_and_reload(&new).await
+    }
+    .await;
+    outcome(r)
+}
+
+async fn update_mapping(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let r = async {
+        let m: Mapping = serde_json::from_value(body).map_err(|e| format!("mapping: {e}"))?;
+        let text = api.read_profile()?;
+        let new = profile_edit::replace_mapping(&text, &name, &m)?;
         api.save_and_reload(&new).await
     }
     .await;

@@ -208,11 +208,11 @@ fn insert_item(text: &str, section: &str, item: impl Fn(&str) -> String) -> Resu
     Ok(s)
 }
 
-/// Remove the mapping called `name`. Only works for items that start with
-/// `- name: ...`, which is how the examples and MIDI-learn write them.
-pub fn remove_mapping(text: &str, name: &str) -> Result<String, String> {
-    let lines: Vec<&str> = text.lines().collect();
-    let (start, end) = section_block(&lines, "mappings").ok_or("no mappings in the profile")?;
+/// Line range `[first, last)` and indent of the mapping called `name`.
+/// Only items that start with `- name: ...` are found, which is how the
+/// examples and MIDI-learn write them.
+fn mapping_range(lines: &[&str], name: &str) -> Result<(usize, usize, usize), String> {
+    let (start, end) = section_block(lines, "mappings").ok_or("no mappings in the profile")?;
     let item_name = |l: &str| -> Option<String> {
         let rest = l.trim_start().strip_prefix("- name:")?.trim();
         let rest = rest.split(" #").next().unwrap_or(rest).trim();
@@ -246,12 +246,38 @@ pub fn remove_mapping(text: &str, name: &str) -> Result<String, String> {
         }
         last += 1;
     }
-    let mut out: Vec<&str> = lines[..first].to_vec();
-    out.extend(&lines[last..]);
+    Ok((first, last, indent))
+}
+
+fn finish(out: Vec<String>) -> Result<String, String> {
     let mut s = out.join("\n");
     s.push('\n');
     Profile::from_yaml(&s).map_err(|e| e.to_string())?;
     Ok(s)
+}
+
+/// Remove the mapping called `name`.
+pub fn remove_mapping(text: &str, name: &str) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (first, last, _) = mapping_range(&lines, name)?;
+    let mut out: Vec<String> = lines[..first].iter().map(|s| s.to_string()).collect();
+    out.extend(lines[last..].iter().map(|s| s.to_string()));
+    finish(out)
+}
+
+/// Replace the mapping called `name` by `m`, at the same place. Comments
+/// inside the old item are lost; everything else stays as it is.
+pub fn replace_mapping(text: &str, name: &str, m: &Mapping) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (first, last, indent) = mapping_range(&lines, name)?;
+    let mut out: Vec<String> = lines[..first].iter().map(|s| s.to_string()).collect();
+    out.extend(
+        mapping_yaml(m, &" ".repeat(indent))
+            .lines()
+            .map(String::from),
+    );
+    out.extend(lines[last..].iter().map(|s| s.to_string()));
+    finish(out)
 }
 
 #[cfg(test)]
@@ -324,6 +350,20 @@ feedback: []
         let s = insert_feedback(BASE, &f).unwrap();
         assert!(s.contains("feedback:\n  - key: radio.thetis.rx1.mute\n    output: { surface: x1, led: { cc: 16 } }"), "{s}");
         assert_eq!(Profile::from_yaml(&s).unwrap().feedback.len(), 1);
+    }
+
+    #[test]
+    fn replaces_in_place() {
+        let mut m = learned();
+        m.name = Some("Mute: RX1".into());
+        let s = replace_mapping(BASE, "Mute: RX1", &m).unwrap();
+        let p = Profile::from_yaml(&s).unwrap();
+        assert_eq!(p.mappings.len(), 2);
+        assert_eq!(p.mappings[1].name.as_deref(), Some("Mute: RX1"));
+        assert!(s.contains("cc: 70"));
+        assert!(!s.contains("rx1.mute\" }"));
+        assert!(s.contains("  # Jog") && s.contains("# Feedback below"));
+        assert!(replace_mapping(BASE, "nope", &m).is_err());
     }
 
     #[test]

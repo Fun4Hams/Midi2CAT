@@ -324,10 +324,11 @@ function renderMappings() {
   }).map(({ m, i }) => {
     const btn = m.name && m.control?.kind === "button"
       ? `<button class="small trig" data-name="${esc(m.name)}" title="Press and hold to test">Press</button>` : "";
+    const edit = m.name ? `<button class="small edit" data-name="${esc(m.name)}">Edit</button>` : "";
     const del = m.name ? `<button class="small danger del" data-name="${esc(m.name)}">Delete</button>` : "";
     return `<tr data-i="${i}"><td>${esc(m.name || "(unnamed)")}${m.when ? `<div class="muted small">when ${esc(m.when)}</div>` : ""}</td>
       <td class="code">${esc(inputLabel(m.input))}</td><td>${esc(controlLabel(m.control))}</td>
-      <td class="code">${esc(actionLabel(m.action))}</td><td class="btns">${btn} ${del}</td></tr>`;
+      <td class="code">${esc(actionLabel(m.action))}</td><td class="btns">${btn} ${edit} ${del}</td></tr>`;
   });
   $("#map-body").innerHTML = rows.join("") || '<tr><td colspan="5" class="muted">No mappings. Use “Learn new mapping” to add one.</td></tr>';
 }
@@ -339,6 +340,10 @@ $("#map-body").addEventListener("pointerdown", (e) => {
   api("POST", `/api/mappings/${name}?pressed=true`);
   const up = () => { api("POST", `/api/mappings/${name}?pressed=false`); window.removeEventListener("pointerup", up); };
   window.addEventListener("pointerup", up);
+});
+$("#map-body").addEventListener("click", (e) => {
+  const b = e.target.closest("button.edit");
+  if (b) editMapping(b.dataset.name);
 });
 $("#map-body").addEventListener("click", async (e) => {
   const b = e.target.closest("button.del");
@@ -376,12 +381,23 @@ $("#learn-cancel").onclick = stopLearn;
 $("#learn-close").onclick = stopLearn;
 $("#learn-again").onclick = startLearn;
 
-function startLearn() {
+function startLearn(e) {
+  const editing = e && e.target && e.target.id === "learn-again" ? app.learning?.editing : null;
+  const keepForm = !!editing;
   $("#learn").classList.remove("hidden");
   $("#learn-wait").classList.remove("hidden");
   form.classList.add("hidden");
   $("#learn-msg").textContent = "";
-  app.learning = { first: null, events: [], timer: null };
+  app.learning = { first: null, events: [], timer: null, editing, keepForm };
+  setFormMode();
+}
+
+function setFormMode() {
+  const editing = app.learning?.editing;
+  $("#learn-form h2").textContent = editing ? `Edit mapping “${editing}”` : "New mapping";
+  $("#learn-form button[type=submit]").textContent = editing ? "Save changes" : "Save mapping";
+  $("#learn-again").textContent = editing ? "Learn another control" : "Learn again";
+  $("#learn-fb").classList.toggle("hidden", !!editing);
 }
 function stopLearn() {
   if (app.learning?.timer) clearTimeout(app.learning.timer);
@@ -470,8 +486,14 @@ function learnDone() {
   $("#learn-wait").classList.add("hidden");
   form.classList.remove("hidden");
   $("#learn-detected").innerHTML = `${esc(g.input.surface)}: ${g.desc}`;
-  form.reset();
   const f = form.elements;
+  if (L.keepForm) {
+    // Editing: only the control changes, the rest of the form stays.
+    f.match_channel.checked = !!g.input.channel;
+    updateForm();
+    return;
+  }
+  form.reset();
   f.kind.value = g.kind;
   f.encoding.value = g.encoding;
   f.up.value = g.up;
@@ -560,6 +582,10 @@ function buildMapping() {
   }
   const mapping = { name: f.name.value.trim(), input, control, action };
   let feedback = null;
+  if (app.learning?.editing) {
+    if (app.learning.when) mapping.when = app.learning.when;
+    return { mapping, feedback };
+  }
   const fbLed = !$("[data-fb=led]", form).classList.contains("hidden") && f.fb_led.checked;
   const fbFader = !$("[data-fb=fader]", form).classList.contains("hidden") && f.fb_fader.checked;
   if (fbLed) {
@@ -597,18 +623,114 @@ form.addEventListener("submit", async (e) => {
   const msg = $("#learn-msg");
   if (built.error) { setMsg(msg, false, built.error); return; }
   if (!built.mapping.name) { setMsg(msg, false, "Give the mapping a name."); return; }
-  if ((app.profile?.mappings || []).some((m) => m.name === built.mapping.name)) {
+  const editing = app.learning?.editing;
+  if ((app.profile?.mappings || []).some((m) => m.name === built.mapping.name && m.name !== editing)) {
     setMsg(msg, false, "A mapping with this name exists already."); return;
   }
-  let r = await api("POST", "/api/mappings", built.mapping);
+  let r = editing
+    ? await api("PUT", "/api/mappings/" + encodeURIComponent(editing), built.mapping)
+    : await api("POST", "/api/mappings", built.mapping);
   if (!r.ok) { setMsg(msg, false, r.data.message || String(r.data)); return; }
   if (built.feedback) {
     const r2 = await api("POST", "/api/feedback", built.feedback);
     if (!r2.ok) { setMsg(msg, false, "Mapping saved, feedback not: " + (r2.data.message || r2.data)); return; }
   }
   stopLearn();
-  miniLog(`added mapping “${built.mapping.name}”`);
+  miniLog(`${editing ? "changed" : "added"} mapping “${built.mapping.name}”`);
 });
+
+// ---------------------------------------------------------------- edit
+const ACCEL_DEFAULT = { slow: 4, fast: 16, curve: 1.5, smoothing_ms: 120, hold_ms: 200 };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Can the form show this mapping without losing anything?
+function formable(m) {
+  const c = m.control || {}, a = m.action || {};
+  if (c.kind === "button" && ((c.on && c.on !== "press") || (c.long_ms && c.long_ms !== 500))) return false;
+  if (c.kind === "absolute") {
+    if (c.invert || (c.takeover && c.takeover !== "jump")) return false;
+    const cv = c.curve || "linear";
+    if (cv !== "linear" && !(cv.log && cv.log.range_db === 60)) return false;
+  }
+  if (c.kind === "relative" && typeof c.encoding === "object" && !c.encoding.inc_dec && !c.encoding.absolute_delta) return false;
+  const [k, v] = Object.entries(a)[0] || [];
+  if (["macro", "script"].includes(k)) return false;
+  if (k === "step") {
+    if (typeof v.base !== "number" || v.mode_key || v.snap) return false;
+    if (v.acceleration && !same(v.acceleration, ACCEL_DEFAULT) && Object.keys(v.acceleration).length) return false;
+  }
+  return true;
+}
+
+function editMapping(name) {
+  const m = (app.profile?.mappings || []).find((x) => x.name === name);
+  if (!m) return;
+  if (!formable(m)) { openInProfile(name); return; }
+  const i = m.input;
+  const first = [].concat(i.surface)[0];
+  const g = { input: { ...i }, kind: m.control.kind, channel: i.channel || 1, desc: esc(inputLabel(i)) };
+  for (const k of Object.keys(g.input)) {
+    if (g.input[k] === null || g.input[k] === false) delete g.input[k];
+  }
+  app.learning = { first: null, events: [], timer: null, guess: g, editing: name, keepForm: false, when: m.when };
+  $("#learn").classList.remove("hidden");
+  $("#learn-wait").classList.add("hidden");
+  form.classList.remove("hidden");
+  $("#learn-msg").textContent = "";
+  setFormMode();
+  $("#learn-detected").innerHTML = `${esc(inputLabel(i))}`;
+  form.reset();
+  fillEndpoints();
+  const f = form.elements, c = m.control, [k, v] = Object.entries(m.action)[0];
+  f.name.value = m.name;
+  f.match_channel.checked = !!i.channel;
+  f.kind.value = c.kind;
+  if (c.kind === "button") f.mode.value = c.mode || "momentary";
+  if (c.kind === "absolute") {
+    f.curve.value = c.curve && c.curve.log ? "log" : "linear";
+    if (c.range) { f.range_min.value = c.range[0]; f.range_max.value = c.range[1]; }
+  }
+  if (c.kind === "relative") {
+    const e = c.encoding;
+    if (typeof e === "string") f.encoding.value = e;
+    else if (e.inc_dec) { f.encoding.value = "inc_dec"; f.up.value = e.inc_dec.up; f.down.value = e.inc_dec.down; }
+    else f.encoding.value = "absolute_delta";
+  }
+  f.action.value = k;
+  switch (k) {
+    case "set": f.key.value = v.key; f.value.value = v.value ?? ""; break;
+    case "toggle": f.key.value = v; break;
+    case "step":
+      f.key.value = v.key; f.step.value = v.base;
+      f.min.value = v.min ?? ""; f.max.value = v.max ?? "";
+      f.accel.checked = !!v.acceleration; break;
+    case "cycle": f.key.value = v.key; f.values.value = v.values.join(", "); break;
+    case "raw": f.endpoint.value = v.endpoint; f.command.value = v.command; break;
+    case "mqtt_publish": f.endpoint.value = v.endpoint; f.topic.value = v.topic; f.payload.value = v.payload; f.retain.checked = !!v.retain; break;
+    case "http_request": f.endpoint.value = v.endpoint; f.method.value = v.method; f.path.value = v.path; f.body.value = v.body ?? ""; break;
+    case "layer": f.layer.value = v.set; break;
+  }
+  updateForm();
+  $("#learn").scrollIntoView({ behavior: "smooth", block: "start" });
+  f.name.focus();
+}
+
+// Mappings the form cannot show: open the YAML at that mapping.
+async function openInProfile(name) {
+  showTab("profile");
+  if (!profText.value || !profText.dataset.dirty) await loadProfileText();
+  const lines = profText.value.split("\n");
+  const idx = lines.findIndex((l) => {
+    const m = l.trim().match(/^- name:\s*(.*?)\s*(#.*)?$/);
+    return m && m[1].replace(/^["']|["']$/g, "") === name;
+  });
+  if (idx < 0) return;
+  const start = lines.slice(0, idx).join("\n").length + (idx ? 1 : 0);
+  profText.focus();
+  profText.setSelectionRange(start, start + lines[idx].length);
+  profText.scrollTop = Math.max(0, idx * 19.5 - 80);
+  setMsg($("#prof-msg"), true, `“${name}” uses options the form cannot show; edit it here.`);
+}
 
 // ---------------------------------------------------------------- profile
 const profText = $("#prof-text");
