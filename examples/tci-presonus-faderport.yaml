@@ -1,0 +1,82 @@
+# Example: PreSonus FaderPort (2018) + an SDR via TCI: one motor fader for
+# the volume, the encoder for tuning, transport buttons for TX.
+# UNTESTED on hardware (see profiles/presonus-faderport.yaml). The
+# FaderPort must be in its default native ("Studio One") mode.
+
+name: SDR + PreSonus FaderPort
+
+surfaces:
+  fp: { kind: midi, port: "PreSonus FP2", profile: presonus-faderport }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  - name: Tune VFO A (encoder)
+    when: "!var.shift"
+    input: { surface: fp, cc: 16 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 20 }
+  - name: Filter width (SHIFT + encoder)
+    when: "var.shift"
+    input: { surface: fp, cc: 16 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+  - name: SHIFT (hold)
+    input: { surface: fp, note: 70 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "var.shift", value: "{pressed}" } }
+
+  - name: Volume (motor fader)
+    input: { surface: fp, channel: 1, pitch_bend: true }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.sdr.volume" } }
+
+  - name: Mute
+    input: { surface: fp, note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.mute" }
+  - name: NR (Solo)
+    input: { surface: fp, note: 8 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: Split (Link)
+    input: { surface: fp, note: 5 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+  - name: Mode (Prev)
+    input: { surface: fp, note: 46 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: Tune (Play, hold)
+    input: { surface: fp, note: 94 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+  - name: PTT (Record, hold)
+    input: { surface: fp, note: 95 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.ptt", value: "{pressed}" } }
+  - name: PTT (foot switch, hold)
+    input: { surface: fp, note: 102 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.ptt", value: "{pressed}" } }
+
+feedback:
+  - key: "radio.sdr.volume"
+    output: { surface: fp, channel: 1, fader: { touch_note: 104, curve: { log: { range_db: 60 } } } }
+  - { key: "radio.sdr.mute",        output: { surface: fp, led: { note: 16 } } }
+  - { key: "radio.sdr.rx1.nr",      output: { surface: fp, led: { note: 8 } } }
+  - { key: "radio.sdr.rx1.split",   output: { surface: fp, led: { note: 5 } } }
+  - { key: "var.shift",             output: { surface: fp, led: { note: 70 } } }
+  - { key: "radio.sdr.tx.tune",     output: { surface: fp, led: { note: 94 } } }
+  - { key: "radio.sdr.tx.ptt",      output: { surface: fp, led: { note: 95 } } }

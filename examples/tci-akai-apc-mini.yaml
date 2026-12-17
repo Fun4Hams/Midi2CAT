@@ -1,0 +1,86 @@
+# Example: Akai APC mini mk2 + an SDR via TCI: pad grid as band and mode
+# selector, faders for volumes and drive.
+# UNTESTED on hardware (see profiles/akai-apc-mini.yaml).
+#
+# APC mini mk2: pad colour = velocity (palette: 72 red, 87 green, 41 blue,
+# 74 yellow, 96 amber, 3 white), sent on channel 7 (full brightness);
+# channels 12..16 blink. For the original APC mini (MK1) use channel 1 and
+# the values 1 green, 3 red, 5 yellow (+1 = blinking), and notes 64..71 /
+# 82..89 for the track / scene buttons.
+# Pads: note 0 = bottom left … 63 = top right.
+
+name: SDR + APC mini mk2
+
+surfaces:
+  apc: { kind: midi, port: "APC mini mk2", profile: akai-apc-mini }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Faders (CC 48..56, pots with end stops)
+  - name: RX1 volume
+    input: { surface: apc, cc: 48 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.volume" } }
+  - name: RX2 volume
+    input: { surface: apc, cc: 49 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx2.volume" } }
+  - name: Filter width
+    input: { surface: apc, cc: 50 }
+    control: { kind: absolute, range: [100, 4000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.filter.width" } }
+  - name: Drive
+    input: { surface: apc, cc: 55 }
+    control: { kind: absolute, range: [0, 100], takeover: pickup }
+    action: { set: { key: "radio.sdr.tx.drive" } }
+  - name: Master volume
+    input: { surface: apc, cc: 56 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.volume" } }
+
+  # Top pad row (56..63): bands
+  - { name: 160 m, input: { surface: apc, note: 56 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "1840000" } } }
+  - { name: 80 m,  input: { surface: apc, note: 57 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "3573000" } } }
+  - { name: 40 m,  input: { surface: apc, note: 58 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "7074000" } } }
+  - { name: 30 m,  input: { surface: apc, note: 59 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "10136000" } } }
+  - { name: 20 m,  input: { surface: apc, note: 60 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "14074000" } } }
+  - { name: 17 m,  input: { surface: apc, note: 61 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "18100000" } } }
+  - { name: 15 m,  input: { surface: apc, note: 62 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "21074000" } } }
+  - { name: 10 m,  input: { surface: apc, note: 63 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "28074000" } } }
+
+  # Second row (48..52): modes
+  - { name: LSB,  input: { surface: apc, note: 48 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.mode", value: "LSB" } } }
+  - { name: USB,  input: { surface: apc, note: 49 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.mode", value: "USB" } } }
+  - { name: CW,   input: { surface: apc, note: 50 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.mode", value: "CWU" } } }
+  - { name: AM,   input: { surface: apc, note: 51 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.mode", value: "AM" } } }
+  - { name: DIGU, input: { surface: apc, note: 52 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.mode", value: "DIGU" } } }
+
+  # Track buttons (mk2: notes 100..107): RX functions
+  - { name: RX1 mute, input: { surface: apc, note: 100 }, control: { kind: button, mode: latching }, action: { toggle: "radio.sdr.rx1.mute" } }
+  - { name: RX2 mute, input: { surface: apc, note: 101 }, control: { kind: button, mode: latching }, action: { toggle: "radio.sdr.rx2.mute" } }
+  - { name: NR,       input: { surface: apc, note: 102 }, control: { kind: button, mode: latching }, action: { toggle: "radio.sdr.rx1.nr" } }
+  - { name: NB,       input: { surface: apc, note: 103 }, control: { kind: button, mode: latching }, action: { toggle: "radio.sdr.rx1.nb" } }
+
+  # Bottom-right pad: tune while held
+  - name: Tune (hold)
+    input: { surface: apc, note: 7 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+feedback:
+  # Mode pads: green when active, dim white otherwise
+  - { key: "radio.sdr.rx1.mode", output: { surface: apc, channel: 7, led: { note: 48, on_when: "radio.sdr.rx1.mode == LSB",  on_value: 87, off_value: 3 } } }
+  - { key: "radio.sdr.rx1.mode", output: { surface: apc, channel: 7, led: { note: 49, on_when: "radio.sdr.rx1.mode == USB",  on_value: 87, off_value: 3 } } }
+  - { key: "radio.sdr.rx1.mode", output: { surface: apc, channel: 7, led: { note: 50, on_when: "radio.sdr.rx1.mode == CWU",  on_value: 87, off_value: 3 } } }
+  - { key: "radio.sdr.rx1.mode", output: { surface: apc, channel: 7, led: { note: 51, on_when: "radio.sdr.rx1.mode == AM",   on_value: 87, off_value: 3 } } }
+  - { key: "radio.sdr.rx1.mode", output: { surface: apc, channel: 7, led: { note: 52, on_when: "radio.sdr.rx1.mode == DIGU", on_value: 87, off_value: 3 } } }
+  # Track buttons (single red LED, channel 1): 0 off, 1 on, 2 blink
+  - { key: "radio.sdr.rx1.mute", output: { surface: apc, led: { note: 100, on_value: 1 } } }
+  - { key: "radio.sdr.rx2.mute", output: { surface: apc, led: { note: 101, on_value: 1 } } }
+  - { key: "radio.sdr.rx1.nr",   output: { surface: apc, led: { note: 102, on_value: 1 } } }
+  - { key: "radio.sdr.rx1.nb",   output: { surface: apc, led: { note: 103, on_value: 1 } } }
+  # Tune pad: red while tuning, blinking red at high SWR
+  - key: "radio.sdr.tx.tune"
+    output: { surface: apc, channel: 7, led: { note: 7, on_value: 72, off_value: 0, blink_value: 72, blink_channel: 15, blink_when: "radio.sdr.tx.meter.swr > 2" } }

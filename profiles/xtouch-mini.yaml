@@ -1,0 +1,36 @@
+# Surface profile: Behringer X-Touch Mini in Standard mode (Layer A/B).
+# Sources: X-Touch Mini Quick Start Guide (MIDI map and "MIDI RX" table).
+# UNTESTED on hardware: check the numbers with `midi2cat monitor`.
+#
+# The X-Touch Mini sends on channel 11 by default (both layers) and takes
+# LED commands on its "global" channel (default 1). Use the free X-TOUCH
+# Editor to change channels, button modes (momentary/toggle) and encoder
+# modes (absolute/relative).
+
+name: X-Touch Mini (Standard mode)
+port_match: "X-TOUCH MINI"
+
+controls:
+  layer_a:
+    channel: 11
+    encoders:      { cc: [1, 8] }        # absolute 0..127 by default
+    encoder_push:  { notes: [0, 7] }
+    buttons:       { top: [8, 15], bottom: [16, 23] }   # MC, <<, >>, LOOP, STOP, PLAY, REC = 17..23
+    fader:         { cc: 9, range: [0, 127] }
+  layer_b:
+    channel: 11
+    encoders:      { cc: [11, 18] }
+    encoder_push:  { notes: [24, 31] }
+    buttons:       { top: [32, 39], bottom: [40, 47] }
+    fader:         { cc: 10, range: [0, 127] }
+  # Relative encoder modes (set in the X-TOUCH Editor): check the encoding
+  # with MIDI-learn in the web UI; it detects binary_offset and
+  # twos_complement.
+
+outputs:
+  # All on the global channel (default 1), only in Standard mode.
+  button_led:   { notes: [0, 15], off: 0, on: 1, blink: 2 }   # 0..7 top row, 8..15 bottom row
+  ring_mode:    { cc: [1, 8], values: { single: 0, pan: 1, fan: 2, spread: 3, trim: 4 } }
+  ring_value:   { cc: [9, 16], range: [1, 13], all_off: 0, blink: "+13 (14..26)", all_on: 27 }
+  layer:        { program_change: { a: 0, b: 1 } }
+  mode:         { cc: 127, values: { standard: 0, mackie_control: 1 } }

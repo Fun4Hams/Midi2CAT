@@ -1,0 +1,110 @@
+# Example: Arturia BeatStep + an SDR via TCI: 16 endless encoders and
+# 16 pads as a compact "shack panel".
+# UNTESTED on hardware (see profiles/arturia-beatstep.yaml).
+#
+# Preparation in Arturia MIDI Control Center: set all encoders to
+# "Relative #1" (and, if you like, acceleration "Slow" for tuning).
+# The CC and note numbers are the factory ones; check yours with
+# `midi2cat monitor --port "Arturia BeatStep"` or MIDI-learn in the web UI.
+
+name: SDR + Arturia BeatStep
+
+surfaces:
+  bs: { kind: midi, port: "Arturia BeatStep", profile: arturia-beatstep }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Big knob: VFO A
+  - name: Tune VFO A
+    input: { surface: bs, cc: 7 }
+    control: { kind: relative, encoding: binary_offset }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 20 }
+
+  # Top row of encoders (1..8)
+  - name: VFO B
+    input: { surface: bs, cc: 10 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.rx1.vfo.b.freq", base: { min: 10, max: 2000 }, snap: true, acceleration: { slow: 4, fast: 20 } } }
+  - name: Filter width
+    input: { surface: bs, cc: 74 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+  - name: RIT offset
+    input: { surface: bs, cc: 71 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.rx1.rit_offset", base: 10, min: -9990, max: 9990 } }
+  - name: XIT offset
+    input: { surface: bs, cc: 76 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.rx1.xit_offset", base: 10, min: -9990, max: 9990 } }
+  - name: RX1 volume
+    input: { surface: bs, cc: 77 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.rx1.volume", base: 0.02, min: 0, max: 1 } }
+  - name: Drive
+    input: { surface: bs, cc: 93 }
+    control: { kind: relative, encoding: binary_offset }
+    action: { step: { key: "radio.sdr.tx.drive", base: 1, min: 0, max: 100 } }
+
+  # Bottom row of pads (notes 36..43)
+  - name: Mode
+    input: { surface: bs, note: 36 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: NR
+    input: { surface: bs, note: 37 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: NB
+    input: { surface: bs, note: 38 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nb" }
+  - name: RIT on/off
+    input: { surface: bs, note: 39 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.rit" }
+  - name: Split
+    input: { surface: bs, note: 40 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+  - name: Tune (hold)
+    input: { surface: bs, note: 43 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+  # Top row of pads (notes 44..51): band shortcuts
+  - name: 80 m
+    input: { surface: bs, note: 44 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "3573000" } }
+  - name: 40 m
+    input: { surface: bs, note: 45 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "7074000" } }
+  - name: 20 m
+    input: { surface: bs, note: 46 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "14074000" } }
+  - name: 15 m
+    input: { surface: bs, note: 47 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "21074000" } }
+  - name: 10 m
+    input: { surface: bs, note: 48 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "28074000" } }
+
+# The BeatStep's pad LEDs need sysex, which the bridge does not send yet,
+# so this example has no feedback section.

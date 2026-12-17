@@ -1,0 +1,80 @@
+# Example: Akai MIDImix + an SDR via TCI: two receivers on mixer strips.
+# UNTESTED on hardware: numbers from profiles/akai-midimix.yaml. Check them
+# with `midi2cat monitor --port "MIDI Mix"`.
+#
+# The MIDImix has pots and faders with end stops: `takeover: pickup` stops a
+# value from jumping when the SDR changed it in the meantime. Press "Send
+# All" on the MIDImix after starting the bridge to send all positions.
+
+name: SDR + Akai MIDImix
+
+surfaces:
+  mix: { kind: midi, port: "MIDI Mix", profile: akai-midimix }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Strip 1 = RX1, strip 2 = RX2
+  - name: RX1 volume
+    input: { surface: mix, cc: 19 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.volume" } }
+  - name: RX2 volume
+    input: { surface: mix, cc: 23 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx2.volume" } }
+  - name: RX1 filter width
+    input: { surface: mix, cc: 16 }
+    control: { kind: absolute, range: [100, 4000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.filter.width" } }
+  - name: RX2 filter width
+    input: { surface: mix, cc: 20 }
+    control: { kind: absolute, range: [100, 4000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx2.filter.width" } }
+  - name: RX1 squelch level
+    input: { surface: mix, cc: 17 }
+    control: { kind: absolute, range: [-140, 0], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.sql_level" } }
+  - name: RX1 mute
+    input: { surface: mix, note: 1 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.mute" }
+  - name: RX2 mute
+    input: { surface: mix, note: 4 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx2.mute" }
+  - name: RX1 NR (rec arm 1)
+    input: { surface: mix, note: 3 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: RX2 NR (rec arm 2)
+    input: { surface: mix, note: 6 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx2.nr" }
+
+  # Strip 8 = transmitter
+  - name: Drive
+    input: { surface: mix, cc: 61 }
+    control: { kind: absolute, range: [0, 100], takeover: pickup }
+    action: { set: { key: "radio.sdr.tx.drive" } }
+  - name: Tune (strip 8 rec arm, hold)
+    input: { surface: mix, note: 24 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+  - name: Master volume
+    input: { surface: mix, cc: 62 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.volume" } }
+  - name: Mode (bank left)
+    input: { surface: mix, note: 25 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+
+feedback:
+  - { key: "radio.sdr.rx1.mute", output: { surface: mix, led: { note: 1 } } }
+  - { key: "radio.sdr.rx2.mute", output: { surface: mix, led: { note: 4 } } }
+  - { key: "radio.sdr.rx1.nr",   output: { surface: mix, led: { note: 3 } } }
+  - { key: "radio.sdr.rx2.nr",   output: { surface: mix, led: { note: 6 } } }
+  - { key: "radio.sdr.tx.tune",  output: { surface: mix, led: { note: 24 } } }
