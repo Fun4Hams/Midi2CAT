@@ -1,0 +1,85 @@
+name: Release
+
+# Push a tag like v0.2.0 to build Midi2CAT for every platform and attach the
+# archives to a GitHub release. "Run workflow" builds without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+          - name: linux-arm64          # Raspberry Pi OS 64-bit and other ARM boards
+            os: ubuntu-22.04-arm
+          - name: macos-universal      # Apple silicon and Intel
+            os: macos-latest
+          - name: windows-x86_64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ALSA headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Build (Linux, Windows)
+        if: runner.os != 'macOS'
+        run: cargo build --release --locked -p midi2cat
+      - name: Build (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked -p midi2cat --target aarch64-apple-darwin
+          cargo build --release --locked -p midi2cat --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/midi2cat \
+            target/aarch64-apple-darwin/release/midi2cat \
+            target/x86_64-apple-darwin/release/midi2cat
+
+      - name: Package
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION="dev-${GITHUB_SHA::7}"
+          DIR="midi2cat-${VERSION}-${{ matrix.name }}"
+          mkdir -p "$DIR"
+          cp README.md LICENSE "$DIR/"
+          cp -r examples profiles "$DIR/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/midi2cat.exe "$DIR/"
+            7z a "$DIR.zip" "$DIR" > /dev/null
+            echo "ASSET=$DIR.zip" >> "$GITHUB_ENV"
+          else
+            cp target/release/midi2cat "$DIR/"
+            tar czf "$DIR.tar.gz" "$DIR"
+            echo "ASSET=$DIR.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.ASSET }}
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

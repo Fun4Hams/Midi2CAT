@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Live events for the web UI: MIDI, state changes, logs, protocol traffic
+//! and the connection status of surfaces and endpoints. Events are JSON
+//! objects with a `t` field, sent over a broadcast channel to every
+//! WebSocket client. Nothing is serialised while no client listens.
+
+use midi2cat_core::midi::MidiMessage;
+use midi2cat_core::state::Value;
+use serde::Serialize;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Status {
+    /// `surface` or `endpoint`.
+    pub kind: &'static str,
+    pub up: bool,
+    pub detail: String,
+}
+
+#[derive(Clone)]
+pub struct Hub {
+    tx: broadcast::Sender<Arc<str>>,
+    status: Arc<Mutex<BTreeMap<String, Status>>>,
+    /// The last messages, for clients that connect later.
+    recent: Arc<Mutex<std::collections::VecDeque<String>>>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Hub {
+    pub fn new() -> Self {
+        let (tx, _) = broadcast::channel(4096);
+        Self {
+            tx,
+            status: Arc::default(),
+            recent: Arc::default(),
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> {
+        self.tx.subscribe()
+    }
+
+    pub fn listening(&self) -> bool {
+        self.tx.receiver_count() > 0
+    }
+
+    fn send(&self, v: serde_json::Value) {
+        let _ = self.tx.send(v.to_string().into());
+    }
+
+    pub fn midi(&self, surface: &str, dir: &str, bytes: &[u8]) {
+        if !self.listening() {
+            return;
+        }
+        if let Some(msg) = MidiMessage::parse(bytes) {
+            self.midi_msg(surface, dir, &msg);
+        }
+    }
+
+    pub fn midi_msg(&self, surface: &str, dir: &str, msg: &MidiMessage) {
+        if !self.listening() {
+            return;
+        }
+        self.send(json!({
+            "t": "midi", "dir": dir, "surface": surface,
+            "text": msg.to_string(), "msg": midi_json(msg),
+        }));
+    }
+
+    pub fn state(&self, key: &str, value: &Value) {
+        if self.listening() {
+            self.send(json!({ "t": "state", "key": key, "value": value }));
+        }
+    }
+
+    pub fn log(&self, text: &str) {
+        self.update_status_from_log(text);
+        {
+            let mut r = self.recent.lock().unwrap();
+            if r.len() >= 100 {
+                r.pop_front();
+            }
+            r.push_back(text.to_string());
+        }
+        if self.listening() {
+            self.send(json!({ "t": "log", "text": text }));
+        }
+    }
+
+    pub fn traffic(&self, text: &str) {
+        if self.listening() {
+            self.send(json!({ "t": "traffic", "text": text }));
+        }
+    }
+
+    pub fn profile_changed(&self, ok: bool, message: &str) {
+        self.send(json!({ "t": "profile", "ok": ok, "message": message }));
+    }
+
+    pub fn recent_logs(&self) -> Vec<String> {
+        self.recent.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn status_snapshot(&self) -> BTreeMap<String, Status> {
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn set_status(&self, name: &str, kind: &'static str, up: bool, detail: &str) {
+        let st = Status {
+            kind,
+            up,
+            detail: detail.to_string(),
+        };
+        self.status
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), st.clone());
+        self.send(json!({ "t": "status", "name": name, "status": st }));
+    }
+
+    /// Start a new set of components (after a profile load).
+    pub fn reset_status(&self, entries: impl IntoIterator<Item = (String, &'static str)>) {
+        let mut s = self.status.lock().unwrap();
+        s.clear();
+        for (name, kind) in entries {
+            s.insert(
+                name,
+                Status {
+                    kind,
+                    up: false,
+                    detail: "starting".into(),
+                },
+            );
+        }
+    }
+
+    /// The clients report connections in their log lines:
+    /// `surface NAME: connected …` and `[NAME] connected …`.
+    fn update_status_from_log(&self, text: &str) {
+        let parsed = if let Some(rest) = text.strip_prefix("surface ") {
+            rest.split_once(": ").map(|(n, m)| (n, "surface", m))
+        } else if let Some(rest) = text.strip_prefix('[') {
+            rest.split_once("] ").map(|(n, m)| (n, "endpoint", m))
+        } else {
+            None
+        };
+        let Some((name, kind, msg)) = parsed else {
+            return;
+        };
+        if !self.status.lock().unwrap().contains_key(name) {
+            return;
+        }
+        let lower = msg.to_lowercase();
+        let up = if lower.starts_with("connected") {
+            true
+        } else if lower.starts_with("disconnected")
+            || lower.starts_with("waiting")
+            || lower.contains("link lost")
+            || lower.contains("cannot")
+            || lower.contains("failed")
+            || lower.contains("error")
+        {
+            false
+        } else {
+            return;
+        };
+        self.set_status(name, kind, up, msg);
+    }
+}
+
+pub fn midi_json(m: &MidiMessage) -> serde_json::Value {
+    match m {
+        MidiMessage::NoteOn {
+            channel,
+            note,
+            velocity,
+        } => json!({"kind": "note_on", "channel": channel, "note": note, "value": velocity}),
+        MidiMessage::NoteOff {
+            channel,
+            note,
+            velocity,
+        } => json!({"kind": "note_off", "channel": channel, "note": note, "value": velocity}),
+        MidiMessage::ControlChange { channel, cc, value } => {
+            json!({"kind": "cc", "channel": channel, "cc": cc, "value": value})
+        }
+        MidiMessage::ProgramChange { channel, program } => {
+            json!({"kind": "program", "channel": channel, "program": program})
+        }
+        MidiMessage::PitchBend { channel, value } => {
+            json!({"kind": "pitch_bend", "channel": channel, "value": value})
+        }
+        MidiMessage::PolyPressure {
+            channel,
+            note,
+            value,
+        } => json!({"kind": "poly_pressure", "channel": channel, "note": note, "value": value}),
+        MidiMessage::ChannelPressure { channel, value } => {
+            json!({"kind": "channel_pressure", "channel": channel, "value": value})
+        }
+        MidiMessage::SysEx(b) => json!({"kind": "sysex", "len": b.len()}),
+        MidiMessage::Other(b) => json!({"kind": "other", "len": b.len()}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_from_logs() {
+        let hub = Hub::new();
+        hub.reset_status([
+            ("xtouch".to_string(), "surface"),
+            ("thetis".to_string(), "endpoint"),
+        ]);
+        hub.log("[thetis] connected to ws://1.2.3.4:50001");
+        hub.log("surface xtouch: waiting for MIDI port 'X-Touch'");
+        let s = hub.status_snapshot();
+        assert!(s["thetis"].up);
+        assert!(!s["xtouch"].up);
+        hub.log("surface xtouch: connected (1.2.3.4:10111)");
+        hub.log("[thetis] disconnected");
+        let s = hub.status_snapshot();
+        assert!(s["xtouch"].up);
+        assert!(!s["thetis"].up);
+        // Unknown names are ignored.
+        hub.log("[other] connected");
+        assert!(!hub.status_snapshot().contains_key("other"));
+    }
+}

@@ -6,8 +6,8 @@ Kenwood/Thetis CAT over TCP or serial), MQTT message or REST call, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
-It runs as a service on macOS, Windows, Linux and Raspberry Pi and is
-configured through a web frontend (planned).
+It runs as a service on macOS, Windows, Linux and Raspberry Pi and comes
+with a web UI: live monitor, MIDI-learn, state view and profile editor.
 
 > **Status:** early development. The architecture is in
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Working today: the mapping
@@ -15,8 +15,8 @@ configured through a web frontend (planned).
 > momentary/latching buttons, layers, LED/fader/meter/display feedback);
 > endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld,
 > Kenwood/Thetis ZZ CAT (TCP and serial), MQTT and HTTP; a REST API;
-> X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl).
-> The web UI follows.
+> X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl); the web UI
+> with MIDI-learn; autostart on macOS, Linux and Windows.
 
 ## Planned features
 
@@ -34,8 +34,18 @@ configured through a web frontend (planned).
 - Macros, Rhai scripts, CAT proxy for loggers and digimode software.
 - Safety: momentary-only PTT/tune, TX timeout, power ceiling.
 - Web UI with MIDI-learn and a live monitor.
+- Tray icon, installers.
 
 Test hardware: Behringer X-Touch One and X-Touch Universal (USB and Ethernet).
+
+## Download
+
+Ready-made builds for macOS (Apple silicon and Intel), Windows, Linux and
+Raspberry Pi (64-bit) are attached to each
+[release](https://github.com/Fun4Hams/midi2cat/releases). Unpack the archive
+and run `midi2cat` from a terminal. On macOS, the first start of a
+downloaded program needs a right-click → Open (the builds are not signed),
+or `xattr -d com.apple.quarantine midi2cat`.
 
 ## Building
 
@@ -58,7 +68,8 @@ cargo run -- monitor --port "X-Touch"
 # try the X-Touch One without a radio (put it into "CChgRel" mode first)
 cargo run -- demo-xtouch-one
 
-# run the bridge (see the comments in the example first)
+# run the bridge (see the comments in the example first),
+# then open http://127.0.0.1:8737/
 cargo run -- run examples/thetis-xtouch-one.yaml --verbose
 
 # more examples: examples/rigctld-station.yaml, examples/thetis-xtouch-universal.yaml
@@ -66,6 +77,43 @@ cargo run -- run examples/thetis-xtouch-one.yaml --verbose
 # validate a profile
 cargo run -- check examples/thetis-xtouch-one.yaml
 ```
+
+## Web UI
+
+While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
+
+- **Overview:** connections of surfaces and endpoints, the radio's
+  frequency, mode and TX state, recent messages.
+- **Mappings:** every mapping, with a *Press* button to test buttons.
+  *Learn new mapping* waits for a control on your controller (turn knobs
+  and wheels clockwise), guesses the control type and encoding, and adds
+  the mapping, plus an LED or motor fader feedback, to your profile file.
+- **Monitor:** MIDI in and out, state changes, protocol traffic, messages.
+- **State:** all values; click one to change it.
+- **Profile:** edit the YAML file, check it and apply it without a restart.
+
+Changes keep the comments in your profile, and the previous version is saved
+as `<profile>.yaml.bak`. Edits in another editor are applied as soon as the
+file is saved. Surfaces and endpoints only reconnect when their settings
+changed.
+
+The UI listens on this computer only. To reach it from another device, use
+`--listen 0.0.0.0:8737` (there is no login, so only in a trusted network).
+`--listen off` disables it.
+
+## Start automatically
+
+```sh
+midi2cat service install /path/to/profile.yaml   # start now and at every login
+midi2cat service uninstall
+```
+
+This is a launchd agent on macOS (log in `~/Library/Logs/midi2cat.log`), a
+systemd user service on Linux (`journalctl --user -u midi2cat -f`; on a
+Raspberry Pi without a desktop login also run
+`sudo loginctl enable-linger $USER`), and a scheduled task at logon on
+Windows. Move the profile to its final place first: the service uses its
+full path.
 
 ## License
 

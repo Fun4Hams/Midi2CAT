@@ -12,6 +12,7 @@ pub mod engine;
 pub mod expr;
 pub mod kenwood;
 pub mod midi;
+pub mod profile_edit;
 pub mod rigctl;
 pub mod state;
 pub mod tci;

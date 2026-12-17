@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midi2CAT</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">⌁</span> Midi2CAT <span id="version" class="muted"></span></div>
+  <nav id="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="mappings">Mappings</button>
+    <button data-tab="monitor">Monitor</button>
+    <button data-tab="state">State</button>
+    <button data-tab="profile">Profile</button>
+  </nav>
+  <div id="conn" class="pill down">offline</div>
+</header>
+
+<main>
+  <!-- Overview -->
+  <section id="tab-overview" class="tab active">
+    <div class="grid">
+      <div class="card">
+        <h2>Connections</h2>
+        <ul id="status-list" class="status-list"></ul>
+      </div>
+      <div class="card">
+        <h2>Radio</h2>
+        <div id="radio-summary" class="radio-summary"><p class="muted">No radio values yet.</p></div>
+      </div>
+      <div class="card wide">
+        <h2>Messages</h2>
+        <div id="log-mini" class="log-mini"></div>
+      </div>
+    </div>
+    <p class="muted small">Profile: <code id="profile-path"></code></p>
+  </section>
+
+  <!-- Mappings -->
+  <section id="tab-mappings" class="tab">
+    <div class="toolbar">
+      <button id="learn-start" class="primary">＋ Learn new mapping</button>
+      <input id="map-filter" type="search" placeholder="Filter mappings…">
+    </div>
+    <div id="learn" class="card learn hidden">
+      <div id="learn-wait">
+        <h2>MIDI-learn</h2>
+        <p>Press a button, move a fader, or <b>turn a knob or wheel clockwise</b> on your controller.</p>
+        <div class="pulse"></div>
+        <button id="learn-cancel">Cancel</button>
+      </div>
+      <form id="learn-form" class="hidden" autocomplete="off">
+        <h2>New mapping</h2>
+        <div class="detected" id="learn-detected"></div>
+        <div class="form-grid">
+          <label>Name <input name="name" required></label>
+          <label class="check"><input type="checkbox" name="match_channel"> Only this MIDI channel</label>
+
+          <h3>Control</h3>
+          <label>Type
+            <select name="kind">
+              <option value="button">Button</option>
+              <option value="absolute">Fader / knob (absolute)</option>
+              <option value="relative">Encoder / jog wheel (relative)</option>
+            </select>
+          </label>
+          <label data-for="button">Mode
+            <select name="mode"><option value="momentary">Momentary</option><option value="latching">Latching</option></select>
+          </label>
+          <label data-for="absolute">Curve
+            <select name="curve"><option value="linear">Linear</option><option value="log">Logarithmic (volume, 60 dB)</option></select>
+          </label>
+          <label data-for="absolute">Range <span class="pair"><input name="range_min" type="number" step="any" placeholder="0"> to <input name="range_max" type="number" step="any" placeholder="1"></span></label>
+          <label data-for="relative">Encoding
+            <select name="encoding">
+              <option value="sign_magnitude">Sign-magnitude (Mackie: 1 = +1, 65 = −1)</option>
+              <option value="twos_complement">Two's complement (1 = +1, 127 = −1)</option>
+              <option value="binary_offset">Binary offset (65 = +1, 63 = −1)</option>
+              <option value="inc_dec">Fixed up/down values</option>
+              <option value="absolute_delta">Absolute positions (endless knob)</option>
+            </select>
+          </label>
+          <label data-for="inc_dec">Up / down values <span class="pair"><input name="up" type="number" min="0" max="127"> / <input name="down" type="number" min="0" max="127"></span></label>
+
+          <h3>Action</h3>
+          <label>Do
+            <select name="action">
+              <option value="set">Set a value</option>
+              <option value="toggle">Toggle on/off</option>
+              <option value="step">Step up/down</option>
+              <option value="cycle">Cycle through values</option>
+              <option value="raw">Send a raw command</option>
+              <option value="mqtt_publish">Publish MQTT</option>
+              <option value="http_request">HTTP request</option>
+              <option value="layer">Switch layer</option>
+            </select>
+          </label>
+          <label data-act="set toggle step cycle">Key <input name="key" list="key-list" placeholder="radio.thetis.rx1.vfo.a.freq"></label>
+          <label data-act="set">Value <input name="value" placeholder="empty = control position; {pressed} = on while held"></label>
+          <label data-act="step">Step size <input name="step" type="number" step="any" value="10"></label>
+          <label data-act="step">Limits <span class="pair"><input name="min" type="number" step="any" placeholder="min"> to <input name="max" type="number" step="any" placeholder="max"></span></label>
+          <label data-act="step" class="check"><input type="checkbox" name="accel" checked> Accelerate when turned fast</label>
+          <label data-act="cycle">Values <input name="values" placeholder="LSB, USB, CWU, AM"></label>
+          <label data-act="raw mqtt_publish http_request">Endpoint <select name="endpoint"></select></label>
+          <label data-act="raw">Command <input name="command" placeholder="ZZTU1;  ({value} = control value)"></label>
+          <label data-act="mqtt_publish">Topic <input name="topic" placeholder="shack/amp/power"></label>
+          <label data-act="mqtt_publish">Payload <input name="payload" placeholder="{value}"></label>
+          <label data-act="mqtt_publish" class="check"><input type="checkbox" name="retain"> Retain</label>
+          <label data-act="http_request">Method / path <span class="pair"><select name="method"><option>POST</option><option>GET</option><option>PUT</option></select><input name="path" placeholder="/api/relay/1"></span></label>
+          <label data-act="http_request">Body <input name="body" placeholder='{"on": {value}}'></label>
+          <label data-act="layer">Layer <input name="layer" placeholder="shift"></label>
+
+          <h3>Feedback</h3>
+          <label class="check" data-fb="led"><input type="checkbox" name="fb_led" checked> Light the button LED while the key is on</label>
+          <label class="check" data-fb="fader"><input type="checkbox" name="fb_fader" checked> Move the motor fader to the radio's value</label>
+          <p class="muted small" data-fb="none">No feedback for this kind of control. You can add one in the profile.</p>
+        </div>
+        <pre id="learn-preview" class="preview"></pre>
+        <div class="actions">
+          <button type="submit" class="primary">Save mapping</button>
+          <button type="button" id="learn-again">Learn again</button>
+          <button type="button" id="learn-close">Cancel</button>
+          <span id="learn-msg" class="msg"></span>
+        </div>
+      </form>
+    </div>
+    <table class="list">
+      <thead><tr><th>Name</th><th>Input</th><th>Control</th><th>Action</th><th></th></tr></thead>
+      <tbody id="map-body"></tbody>
+    </table>
+  </section>
+
+  <!-- Monitor -->
+  <section id="tab-monitor" class="tab">
+    <div class="toolbar">
+      <label class="chip"><input type="checkbox" data-kind="midi-in" checked> MIDI in</label>
+      <label class="chip"><input type="checkbox" data-kind="midi-out"> MIDI out</label>
+      <label class="chip"><input type="checkbox" data-kind="state" checked> State</label>
+      <label class="chip"><input type="checkbox" data-kind="traffic"> Protocol</label>
+      <label class="chip"><input type="checkbox" data-kind="log" checked> Messages</label>
+      <input id="mon-filter" type="search" placeholder="Filter…">
+      <button id="mon-pause">Pause</button>
+      <button id="mon-clear">Clear</button>
+    </div>
+    <div id="monitor" class="monitor"></div>
+  </section>
+
+  <!-- State -->
+  <section id="tab-state" class="tab">
+    <div class="toolbar">
+      <input id="state-filter" type="search" placeholder="Filter keys…">
+      <span class="muted small">Click a value to change it.</span>
+    </div>
+    <table class="list state">
+      <thead><tr><th>Key</th><th>Value</th></tr></thead>
+      <tbody id="state-body"></tbody>
+    </table>
+  </section>
+
+  <!-- Profile -->
+  <section id="tab-profile" class="tab">
+    <div class="toolbar">
+      <button id="prof-check">Check</button>
+      <button id="prof-save" class="primary">Save &amp; apply</button>
+      <button id="prof-load">Reload from disk</button>
+      <span id="prof-msg" class="msg"></span>
+    </div>
+    <div class="profile-split">
+      <textarea id="prof-text" spellcheck="false"></textarea>
+      <aside class="card">
+        <h2>MIDI ports</h2>
+        <p class="muted small">Use part of a name as <code>port:</code> of a surface.</p>
+        <div id="ports"></div>
+        <button id="ports-refresh">Refresh</button>
+        <p class="muted small">Saving keeps a copy of the previous file as <code>.yaml.bak</code>. Edits made in another editor are picked up automatically.</p>
+      </aside>
+    </div>
+  </section>
+</main>
+<datalist id="key-list"></datalist>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -8,7 +8,7 @@
 name: rigctld + X-Touch One + station
 
 server:
-  listen: "127.0.0.1:8080"   # REST API: GET /api/state, PUT /api/state/{key}
+  listen: "127.0.0.1:8737"   # web UI and REST API (this is the default)
 
 surfaces:
   xtouch1: { kind: midi, port: "X-Touch One", profile: xtouch-one }

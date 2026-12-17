@@ -165,9 +165,10 @@ mod tests {
         );
         assert_eq!(
             parse_payload(r#"{"POWER":"OFF","ENERGY":{"Power":12}}"#),
+            // Fields in the order of the document.
             vec![
-                (".ENERGY.Power".into(), Value::Number(12.0)),
-                (".POWER".into(), Value::Bool(false))
+                (".POWER".into(), Value::Bool(false)),
+                (".ENERGY.Power".into(), Value::Number(12.0))
             ]
         );
     }

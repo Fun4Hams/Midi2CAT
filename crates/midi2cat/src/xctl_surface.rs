@@ -10,6 +10,7 @@
 use crate::runtime::{Event, Outputs, SurfaceOut};
 use midi2cat_core::midi::MidiMessage;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -45,7 +46,14 @@ pub fn split_messages(data: &[u8]) -> Vec<&[u8]> {
     out
 }
 
-pub fn run(name: String, device: String, port: u16, tx: UnboundedSender<Event>, outputs: Outputs) {
+pub fn run(
+    name: String,
+    device: String,
+    port: u16,
+    tx: UnboundedSender<Event>,
+    outputs: Outputs,
+    stop: Arc<AtomicBool>,
+) {
     let log = |s: String| {
         let _ = tx.send(Event::Log(format!("surface {name}: {s}")));
     };
@@ -63,7 +71,7 @@ pub fn run(name: String, device: String, port: u16, tx: UnboundedSender<Event>, 
             return;
         }
     };
-    let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
     log(format!(
         "waiting for the X-Touch at {device} (Xctl mode, host port {port})"
     ));
@@ -113,7 +121,7 @@ pub fn run(name: String, device: String, port: u16, tx: UnboundedSender<Event>, 
             outputs.lock().unwrap().remove(&name);
             log("link lost".into());
         }
-        if tx.is_closed() {
+        if stop.load(Ordering::Relaxed) || tx.is_closed() {
             return;
         }
     }

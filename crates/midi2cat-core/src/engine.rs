@@ -151,6 +151,12 @@ impl Engine {
         &self.state
     }
 
+    /// Fill in a value without running feedback or actions (used when the
+    /// profile is reloaded; call `refresh_all` afterwards).
+    pub fn seed_state(&mut self, key: &str, value: Value) {
+        self.state.set(key, value);
+    }
+
     pub fn profile(&self) -> &Profile {
         &self.profile
     }

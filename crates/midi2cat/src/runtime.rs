@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The bridge service: wires MIDI surfaces and endpoints to the engine.
 
+use crate::hub::Hub;
 use anyhow::{Context, Result};
 use midi2cat_core::config::{Endpoint, Profile, Surface};
 use midi2cat_core::engine::{Effect, Engine};
@@ -8,7 +9,8 @@ use midi2cat_core::midi::MidiMessage;
 use midi2cat_core::state::Value;
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -69,176 +71,318 @@ impl SurfaceOut {
 
 pub type Outputs = Arc<Mutex<HashMap<String, SurfaceOut>>>;
 
-pub fn run(path: &Path, verbose: bool) -> Result<()> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let profile = Profile::from_yaml(&text).with_context(|| format!("in {}", path.display()))?;
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8737";
+
+pub fn run(path: &Path, verbose: bool, listen: Option<String>) -> Result<()> {
+    let profile = load(path)?;
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(serve(profile, verbose))
+    rt.block_on(serve(path.to_path_buf(), profile, verbose, listen))
 }
 
-async fn serve(profile: Profile, verbose: bool) -> Result<()> {
+fn load(path: &Path) -> Result<Profile> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Profile::from_yaml(&text).with_context(|| format!("in {}", path.display()))
+}
+
+fn mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The running surfaces and endpoints of one profile version.
+struct Generation {
+    /// Surfaces and endpoints as configured, to see if a reload changes them.
+    key: String,
+    outputs: Outputs,
+    endpoints: HashMap<String, UnboundedSender<EndpointCmd>>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+fn generation_key(p: &Profile) -> String {
+    serde_json::json!({ "s": p.surfaces, "e": p.endpoints }).to_string()
+}
+
+impl Generation {
+    fn start(profile: &Profile, ev_tx: &UnboundedSender<Event>, hub: &Hub) -> Self {
+        hub.reset_status(
+            profile
+                .surfaces
+                .keys()
+                .map(|n| (n.clone(), "surface"))
+                .chain(profile.endpoints.keys().map(|n| (n.clone(), "endpoint"))),
+        );
+        let outputs: Outputs = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut threads = Vec::new();
+        for (name, s) in &profile.surfaces {
+            let (tx, outs, stop) = (ev_tx.clone(), outputs.clone(), stop.clone());
+            let name = name.clone();
+            threads.push(match s {
+                Surface::Midi {
+                    port, output_port, ..
+                } => {
+                    let (inp, out) = (port.clone(), output_port.clone().unwrap_or(port.clone()));
+                    std::thread::spawn(move || surface_manager(name, inp, out, tx, outs, stop))
+                }
+                Surface::Xctl { address, port, .. } => {
+                    let (addr, port) = (
+                        address.clone(),
+                        port.unwrap_or(crate::xctl_surface::DEFAULT_PORT),
+                    );
+                    std::thread::spawn(move || {
+                        crate::xctl_surface::run(name, addr, port, tx, outs, stop)
+                    })
+                }
+            });
+        }
+
+        let mut endpoints = HashMap::new();
+        let mut tasks = Vec::new();
+        for (name, e) in &profile.endpoints {
+            let (tx, rx) = unbounded_channel();
+            endpoints.insert(name.clone(), tx);
+            let (name, ev) = (name.clone(), ev_tx.clone());
+            tasks.push(match e.clone() {
+                Endpoint::Tci { url } => tokio::spawn(crate::tci_client::run(name, url, rx, ev)),
+                Endpoint::Rigctld { address, poll_ms } => {
+                    tokio::spawn(crate::rigctld_client::run(name, address, poll_ms, rx, ev))
+                }
+                Endpoint::Kenwood {
+                    address,
+                    serial,
+                    dialect,
+                    poll_ms,
+                } => tokio::spawn(crate::kenwood_client::run(
+                    name, address, serial, dialect, poll_ms, rx, ev,
+                )),
+                Endpoint::Mqtt {
+                    url,
+                    client_id,
+                    username,
+                    password,
+                    subscribe,
+                } => {
+                    let cfg = crate::mqtt_client::MqttSettings {
+                        url,
+                        client_id,
+                        username,
+                        password,
+                        subscribe,
+                    };
+                    tokio::spawn(crate::mqtt_client::run(name, cfg, rx, ev))
+                }
+                Endpoint::Http {
+                    base_url,
+                    headers,
+                    poll,
+                } => tokio::spawn(crate::http_client::run(
+                    name, base_url, headers, poll, rx, ev,
+                )),
+            });
+        }
+        Generation {
+            key: generation_key(profile),
+            outputs,
+            endpoints,
+            stop,
+            threads,
+            tasks,
+        }
+    }
+
+    /// Close every connection, and wait until ports and sockets are free.
+    fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for t in &self.tasks {
+            t.abort();
+        }
+        tokio::task::block_in_place(|| {
+            for t in self.threads {
+                let _ = t.join();
+            }
+        });
+        self.outputs.lock().unwrap().clear();
+    }
+}
+
+struct Ctx {
+    path: PathBuf,
+    verbose: bool,
+    hub: Hub,
+    ev_tx: UnboundedSender<Event>,
+    gen: Option<Generation>,
+    engine: Engine,
+    start: Instant,
+    mtime: Option<std::time::SystemTime>,
+}
+
+impl Ctx {
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn dispatch_all(&self, fx: Vec<Effect>) {
+        let gen = self.gen.as_ref().expect("running");
+        for e in fx {
+            dispatch(e, &gen.outputs, &gen.endpoints, self.verbose, &self.hub);
+        }
+    }
+
+    fn log(&self, s: &str) {
+        println!("{s}");
+        self.hub.log(s);
+    }
+
+    /// Load the profile file again. Surfaces and endpoints are restarted
+    /// only when their settings changed; state carries over either way.
+    fn reload(&mut self) -> Result<String, String> {
+        self.mtime = mtime(&self.path);
+        let profile = load(&self.path).map_err(|e| format!("{e:#}"))?;
+        let old_state: Vec<(String, Value)> = self
+            .engine
+            .state()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let restart = self.gen.as_ref().map(|g| g.key.as_str()) != Some(&generation_key(&profile));
+        if restart {
+            if let Some(g) = self.gen.take() {
+                g.stop();
+            }
+            self.gen = Some(Generation::start(&profile, &self.ev_tx, &self.hub));
+        }
+        self.engine = Engine::new(profile);
+        for (k, v) in old_state {
+            self.engine.seed_state(&k, v);
+        }
+        let now = self.now();
+        let fx = self.engine.refresh_all(None, now);
+        self.dispatch_all(fx);
+        Ok(if restart {
+            "profile reloaded, connections restarted".into()
+        } else {
+            "profile reloaded".into()
+        })
+    }
+
+    fn reload_and_report(&mut self) -> Result<String, String> {
+        let r = self.reload();
+        match &r {
+            Ok(m) => {
+                self.log(m);
+                self.hub.profile_changed(true, m);
+            }
+            Err(e) => {
+                let m = format!("profile not reloaded: {e}");
+                self.log(&m);
+                self.hub.profile_changed(false, &m);
+            }
+        }
+        r
+    }
+}
+
+async fn serve(
+    path: PathBuf,
+    profile: Profile,
+    verbose: bool,
+    listen: Option<String>,
+) -> Result<()> {
     let (ev_tx, mut ev_rx) = unbounded_channel::<Event>();
-    let outputs: Outputs = Arc::new(Mutex::new(HashMap::new()));
-
-    for (name, s) in &profile.surfaces {
-        match s {
-            Surface::Midi {
-                port, output_port, ..
-            } => {
-                let (name, inp, out) = (
-                    name.clone(),
-                    port.clone(),
-                    output_port.clone().unwrap_or(port.clone()),
-                );
-                let (tx, outs) = (ev_tx.clone(), outputs.clone());
-                std::thread::spawn(move || surface_manager(name, inp, out, tx, outs));
-            }
-            Surface::Xctl { address, port, .. } => {
-                let (name, addr, port) = (
-                    name.clone(),
-                    address.clone(),
-                    port.unwrap_or(crate::xctl_surface::DEFAULT_PORT),
-                );
-                let (tx, outs) = (ev_tx.clone(), outputs.clone());
-                std::thread::spawn(move || crate::xctl_surface::run(name, addr, port, tx, outs));
-            }
-        }
+    let hub = Hub::new();
+    let listen = listen
+        .or_else(|| profile.server.as_ref().map(|s| s.listen.clone()))
+        .unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+    if listen != "off" {
+        tokio::spawn(crate::api::serve(
+            listen,
+            ev_tx.clone(),
+            hub.clone(),
+            path.clone(),
+        ));
     }
 
-    let mut endpoints: HashMap<String, UnboundedSender<EndpointCmd>> = HashMap::new();
-    for (name, e) in &profile.endpoints {
-        match e {
-            Endpoint::Tci { url } => {
-                let (tx, rx) = unbounded_channel();
-                endpoints.insert(name.clone(), tx);
-                tokio::spawn(crate::tci_client::run(
-                    name.clone(),
-                    url.clone(),
-                    rx,
-                    ev_tx.clone(),
-                ));
-            }
-            Endpoint::Rigctld { address, poll_ms } => {
-                let (tx, rx) = unbounded_channel();
-                endpoints.insert(name.clone(), tx);
-                tokio::spawn(crate::rigctld_client::run(
-                    name.clone(),
-                    address.clone(),
-                    *poll_ms,
-                    rx,
-                    ev_tx.clone(),
-                ));
-            }
-            Endpoint::Kenwood {
-                address,
-                serial,
-                dialect,
-                poll_ms,
-            } => {
-                let (tx, rx) = unbounded_channel();
-                endpoints.insert(name.clone(), tx);
-                tokio::spawn(crate::kenwood_client::run(
-                    name.clone(),
-                    address.clone(),
-                    serial.clone(),
-                    *dialect,
-                    *poll_ms,
-                    rx,
-                    ev_tx.clone(),
-                ));
-            }
-            Endpoint::Mqtt {
-                url,
-                client_id,
-                username,
-                password,
-                subscribe,
-            } => {
-                let (tx, rx) = unbounded_channel();
-                endpoints.insert(name.clone(), tx);
-                let cfg = crate::mqtt_client::MqttSettings {
-                    url: url.clone(),
-                    client_id: client_id.clone(),
-                    username: username.clone(),
-                    password: password.clone(),
-                    subscribe: subscribe.clone(),
-                };
-                tokio::spawn(crate::mqtt_client::run(
-                    name.clone(),
-                    cfg,
-                    rx,
-                    ev_tx.clone(),
-                ));
-            }
-            Endpoint::Http {
-                base_url,
-                headers,
-                poll,
-            } => {
-                let (tx, rx) = unbounded_channel();
-                endpoints.insert(name.clone(), tx);
-                tokio::spawn(crate::http_client::run(
-                    name.clone(),
-                    base_url.clone(),
-                    headers.clone(),
-                    poll.clone(),
-                    rx,
-                    ev_tx.clone(),
-                ));
-            }
-        }
-    }
-
-    if let Some(server) = &profile.server {
-        tokio::spawn(crate::api::serve(server.listen.clone(), ev_tx.clone()));
-    }
-
-    let mut engine = Engine::new(profile);
-    let start = Instant::now();
-    let now = || start.elapsed().as_secs_f64() * 1000.0;
+    let gen = Generation::start(&profile, &ev_tx, &hub);
+    let mut ctx = Ctx {
+        mtime: mtime(&path),
+        path,
+        verbose,
+        hub,
+        ev_tx,
+        gen: Some(gen),
+        engine: Engine::new(profile),
+        start: Instant::now(),
+    };
     let mut tick = tokio::time::interval(Duration::from_millis(20));
+    let mut file_check = tokio::time::interval(Duration::from_secs(2));
     println!("Midi2CAT running. Press Ctrl+C to stop.");
 
     loop {
         let fx = tokio::select! {
             ev = ev_rx.recv() => {
                 let Some(ev) = ev else { break };
+                let now = ctx.now();
                 match ev {
                     Event::Midi { surface, msg } => {
                         if verbose {
                             println!("MIDI {surface} <- {msg}");
                         }
-                        engine.handle_midi(&surface, &msg, now())
+                        ctx.hub.midi_msg(&surface, "in", &msg);
+                        ctx.engine.handle_midi(&surface, &msg, now)
                     }
                     Event::SurfaceUp(surface) => {
                         println!("surface {surface}: connected");
-                        engine.refresh_all(Some(&surface), now())
+                        ctx.hub.set_status(&surface, "surface", true, "connected");
+                        ctx.engine.refresh_all(Some(&surface), now)
                     }
                     Event::State { key, value } => {
-                        if verbose && engine.state().get(&key) != Some(&value) {
-                            println!("STATE {key} = {value}");
+                        let changed = ctx.engine.state().get(&key) != Some(&value);
+                        if changed {
+                            if verbose {
+                                println!("STATE {key} = {value}");
+                            }
+                            ctx.hub.state(&key, &value);
                         }
-                        engine.handle_state(&key, value, now())
+                        ctx.engine.handle_state(&key, value, now)
                     }
-                    Event::Log(s) => { println!("{s}"); Vec::new() }
-                    Event::Api(req) => handle_api(&mut engine, req, now()),
-                    Event::Traffic(s) => { if verbose { println!("{s}"); } Vec::new() }
+                    Event::Log(s) => { ctx.log(&s); Vec::new() }
+                    Event::Api(crate::api::ApiRequest::Reload(reply)) => {
+                        let _ = reply.send(ctx.reload_and_report());
+                        Vec::new()
+                    }
+                    Event::Api(req) => handle_api(&mut ctx, req, now),
+                    Event::Traffic(s) => {
+                        if verbose { println!("{s}"); }
+                        ctx.hub.traffic(&s);
+                        Vec::new()
+                    }
                 }
             }
-            _ = tick.tick() => engine.tick(now()),
+            _ = tick.tick() => { let now = ctx.now(); ctx.engine.tick(now) }
+            _ = file_check.tick() => {
+                let m = mtime(&ctx.path);
+                if m.is_some() && m != ctx.mtime {
+                    ctx.log("profile file changed");
+                    let _ = ctx.reload_and_report();
+                }
+                Vec::new()
+            }
             _ = tokio::signal::ctrl_c() => break,
         };
-        for e in fx {
-            dispatch(e, &outputs, &endpoints, verbose);
-        }
+        ctx.dispatch_all(fx);
+    }
+    if let Some(g) = ctx.gen.take() {
+        g.stop();
     }
     println!("stopped");
     Ok(())
 }
 
-fn handle_api(engine: &mut Engine, req: crate::api::ApiRequest, now: f64) -> Vec<Effect> {
+fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effect> {
     use crate::api::ApiRequest;
+    let engine = &mut ctx.engine;
     match req {
         ApiRequest::GetState(reply) => {
             let all = engine
@@ -250,6 +394,7 @@ fn handle_api(engine: &mut Engine, req: crate::api::ApiRequest, now: f64) -> Vec
             Vec::new()
         }
         ApiRequest::SetState { key, value, reply } => {
+            ctx.hub.state(&key, &value);
             let fx = engine.set_external(&key, value, now);
             let _ = reply.send(());
             fx
@@ -267,6 +412,7 @@ fn handle_api(engine: &mut Engine, req: crate::api::ApiRequest, now: f64) -> Vec
             let _ = reply.send(serde_json::to_value(engine.profile()).unwrap_or_default());
             Vec::new()
         }
+        ApiRequest::Reload(_) => unreachable!("handled in the loop"),
     }
 }
 
@@ -275,9 +421,11 @@ fn dispatch(
     outputs: &Outputs,
     endpoints: &HashMap<String, UnboundedSender<EndpointCmd>>,
     verbose: bool,
+    hub: &Hub,
 ) {
     match e {
         Effect::Midi { surface, bytes } => {
+            hub.midi(&surface, "out", &bytes);
             if verbose {
                 if let Some(m) = MidiMessage::parse(&bytes) {
                     println!("MIDI {surface} -> {m}");
@@ -328,7 +476,10 @@ fn dispatch(
             }
             None => println!("no endpoint '{endpoint}' for HTTP {method} {path}"),
         },
-        Effect::Log(s) => println!("{s}"),
+        Effect::Log(s) => {
+            println!("{s}");
+            hub.log(&s);
+        }
     }
 }
 
@@ -349,6 +500,7 @@ fn surface_manager(
     out_pattern: String,
     tx: UnboundedSender<Event>,
     outputs: Outputs,
+    stop: Arc<AtomicBool>,
 ) {
     let mut conn: Option<MidiInputConnection<()>> = None;
     let mut warned = false;
@@ -385,9 +537,11 @@ fn surface_manager(
                 "surface {name}: waiting for MIDI port '{in_pattern}'"
             )));
         }
-        std::thread::sleep(Duration::from_secs(2));
-        if tx.is_closed() {
-            return;
+        for _ in 0..20 {
+            if stop.load(Ordering::Relaxed) || tx.is_closed() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }

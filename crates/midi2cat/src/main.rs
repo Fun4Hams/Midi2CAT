@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Midi2CAT command line.
 //!
-//! For now this offers the tools needed to explore controllers:
-//! list MIDI ports, monitor what a controller sends, and check a profile.
-//! The bridge engine itself follows in step 2.
+//! `run` starts the bridge with its web UI; `ports`, `monitor` and `check`
+//! help to explore controllers and profiles; `service` installs autostart.
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -17,10 +16,12 @@ mod api;
 mod demo;
 mod endpoint_util;
 mod http_client;
+mod hub;
 mod kenwood_client;
 mod mqtt_client;
 mod rigctld_client;
 mod runtime;
+mod service;
 mod tci_client;
 mod xctl_surface;
 
@@ -49,6 +50,18 @@ enum Command {
         /// Print MIDI, state changes and protocol traffic.
         #[arg(short, long)]
         verbose: bool,
+        /// Address of the web UI and REST API (default 127.0.0.1:8737;
+        /// 0.0.0.0:8737 for the whole network; "off" to disable).
+        #[arg(short, long)]
+        listen: Option<String>,
+        /// Run without a console window (used by `service install`).
+        #[arg(long, hide = true)]
+        background: bool,
+    },
+    /// Start Midi2CAT automatically when you log in.
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
     },
     /// Try the X-Touch One (in "CChg"/"CChgRel" mode) without a radio.
     DemoXtouchOne {
@@ -60,12 +73,39 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Install and start the service with this profile.
+    Install {
+        profile: PathBuf,
+        /// Address of the web UI (default 127.0.0.1:8737).
+        #[arg(short, long)]
+        listen: Option<String>,
+    },
+    /// Stop and remove the service.
+    Uninstall,
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
         Command::Check { profile } => check(profile),
-        Command::Run { profile, verbose } => runtime::run(&profile, verbose),
+        Command::Run {
+            profile,
+            verbose,
+            listen,
+            background,
+        } => {
+            if background {
+                service::detach_console();
+            }
+            runtime::run(&profile, verbose, listen)
+        }
+        Command::Service { action } => match action {
+            ServiceAction::Install { profile, listen } => service::install(&profile, listen),
+            ServiceAction::Uninstall => service::uninstall(),
+        },
         Command::DemoXtouchOne { port, device_id } => demo::run(&port, device_id),
     }
 }

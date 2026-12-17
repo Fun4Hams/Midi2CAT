@@ -278,13 +278,25 @@ feedback:
 
 ## 7. Web frontend and API
 
-- `axum` HTTP server, frontend files embedded in the binary.
-- REST API: state (read/write), endpoints and surfaces (status), profiles
-  (CRUD, activate), actions (trigger by name). The same API is available to
-  home automation and scripts.
-- WebSocket: live monitor of MIDI in/out and endpoint traffic, live state,
-  MIDI-learn ("move a control now").
-- Binds to localhost by default; LAN access and a password are optional.
+- `axum` HTTP server on `127.0.0.1:8737` by default; the frontend is plain
+  HTML/CSS/JavaScript without a build step, embedded in the binary
+  (`crates/midi2cat/web/`).
+- REST API (see `crates/midi2cat/src/api.rs`): state (read/write), status of
+  surfaces and endpoints, the profile as JSON and as YAML text (read, check,
+  save and apply), add/remove mappings and feedback rules, trigger a mapping
+  by name, list MIDI ports. The same API is available to home automation and
+  scripts.
+- WebSocket `/api/ws`: a `hello` snapshot (state, status, profile, recent
+  messages), then live events: MIDI in/out, state changes, protocol traffic,
+  messages, status and profile changes. MIDI-learn runs in the browser on
+  these events.
+- Profile edits from the UI are text edits that keep comments and layout
+  (`midi2cat-core/src/profile_edit.rs`); the old file is kept as `.bak`.
+- Reload: on save, and when the file changes on disk. The engine is rebuilt
+  with the current state; surfaces and endpoints restart only when their
+  settings changed.
+- Binds to localhost by default; `--listen` for LAN access. A password is
+  still open.
 
 ## 8. Code layout (Rust workspace)
 

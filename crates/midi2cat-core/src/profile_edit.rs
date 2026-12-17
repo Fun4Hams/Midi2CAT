@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Text edits of a profile file that keep the user's comments and layout:
+//! add a mapping (e.g. from MIDI-learn) or remove one by name.
+
+use crate::config::{Feedback, Mapping, Profile};
+use serde_json::Value as Json;
+
+/// One mapping as a YAML list item in compact flow style:
+///
+/// ```yaml
+///   - name: RX1 volume
+///     input: { surface: xtouch, channel: 1, pitch_bend: true }
+///     control: { kind: absolute }
+///     action: { set: { key: radio.thetis.rx1.volume } }
+/// ```
+pub fn mapping_yaml(m: &Mapping, indent: &str) -> String {
+    let v = clean(serde_json::to_value(m).unwrap_or(Json::Null));
+    item_yaml(&v, &["name", "when", "input", "control", "action"], indent)
+}
+
+/// A feedback rule as a YAML list item.
+pub fn feedback_yaml(f: &Feedback, indent: &str) -> String {
+    let v = clean(serde_json::to_value(f).unwrap_or(Json::Null));
+    item_yaml(&v, &["key", "text", "output"], indent)
+}
+
+fn item_yaml(v: &Json, order: &[&str], indent: &str) -> String {
+    let mut out = String::new();
+    let mut first = true;
+    if let Json::Object(map) = v {
+        for key in order {
+            let Some(val) = map.get(*key) else { continue };
+            let lead = if first {
+                format!("{indent}- ")
+            } else {
+                format!("{indent}  ")
+            };
+            first = false;
+            out.push_str(&format!("{lead}{key}: {}\n", flow(val)));
+        }
+    }
+    out
+}
+
+/// Drop nulls and the defaults that only add noise.
+fn clean(v: Json) -> Json {
+    let accel_default =
+        serde_json::to_value(crate::encoder::AccelerationConfig::default()).unwrap_or(Json::Null);
+    clean_inner(v, &accel_default)
+}
+
+fn clean_inner(v: Json, accel_default: &Json) -> Json {
+    match v {
+        Json::Object(map) => Json::Object(
+            map.into_iter()
+                .filter(|(k, v)| {
+                    let default = match k.as_str() {
+                        "pitch_bend" | "invert" | "snap" | "retain" => v == &Json::Bool(false),
+                        "curve" => v == "linear",
+                        "takeover" => v == "jump",
+                        "on" => v == "press",
+                        "long_ms" => v.as_f64() == Some(500.0),
+                        _ => false,
+                    };
+                    !v.is_null() && !default
+                })
+                .map(|(k, v)| {
+                    if k == "acceleration" && &v == accel_default {
+                        (k, Json::Object(Default::default()))
+                    } else {
+                        (k, clean_inner(v, accel_default))
+                    }
+                })
+                .collect(),
+        ),
+        Json::Array(a) => Json::Array(
+            a.into_iter()
+                .map(|x| clean_inner(x, accel_default))
+                .collect(),
+        ),
+        // 50.0 -> 50
+        Json::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 && !n.is_i64() && !n.is_u64() => {
+                Json::from(f as i64)
+            }
+            _ => Json::Number(n),
+        },
+        other => other,
+    }
+}
+
+fn flow(v: &Json) -> String {
+    match v {
+        Json::Object(map) if map.is_empty() => "{}".into(),
+        Json::Object(map) => {
+            let inner: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", scalar(k), flow(v)))
+                .collect();
+            format!("{{ {} }}", inner.join(", "))
+        }
+        Json::Array(a) => {
+            let inner: Vec<String> = a.iter().map(flow).collect();
+            format!("[{}]", inner.join(", "))
+        }
+        Json::String(s) => scalar(s),
+        other => other.to_string(),
+    }
+}
+
+/// A string as a YAML scalar: plain when that is unambiguous, else quoted.
+fn scalar(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ' '))
+        && !s.starts_with(['-', ' '])
+        && !s.ends_with(' ')
+        && s.parse::<f64>().is_err()
+        && !matches!(
+            s.to_ascii_lowercase().as_str(),
+            "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "y" | "n" | "~"
+        );
+    if plain {
+        s.to_string()
+    } else {
+        serde_json::to_string(s).unwrap_or_default()
+    }
+}
+
+fn is_top_level(line: &str) -> bool {
+    line.chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && c != '#' && c != '-')
+}
+
+/// Line range `(start, end)` of the body of the top-level `mappings:` key
+/// (start = first line after the key, end = exclusive).
+fn section_block(lines: &[&str], section: &str) -> Option<(usize, usize)> {
+    let block = format!("{section}:");
+    let inline = format!("{section}: ");
+    let key = lines
+        .iter()
+        .position(|l| l.trim_end() == block || l.starts_with(&inline))?;
+    let end = lines[key + 1..]
+        .iter()
+        .position(|l| is_top_level(l))
+        .map(|p| key + 1 + p)
+        .unwrap_or(lines.len());
+    Some((key + 1, end))
+}
+
+/// Append a mapping to the profile text. The result is checked by parsing.
+pub fn insert_mapping(text: &str, m: &Mapping) -> Result<String, String> {
+    insert_item(text, "mappings", |indent| mapping_yaml(m, indent))
+}
+
+/// Append a feedback rule to the profile text.
+pub fn insert_feedback(text: &str, f: &Feedback) -> Result<String, String> {
+    insert_item(text, "feedback", |indent| feedback_yaml(f, indent))
+}
+
+fn insert_item(text: &str, section: &str, item: impl Fn(&str) -> String) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String>;
+    match section_block(&lines, section) {
+        Some((start, end)) => {
+            let key_line = lines[start - 1].trim_end();
+            // `section: []`: replace by a block.
+            let inline = key_line != format!("{section}:");
+            if inline && key_line != format!("{section}: []") {
+                return Err(format!(
+                    "`{section}:` is not a block list; add the entry by hand"
+                ));
+            }
+            // Indent of the existing items, default two spaces.
+            let indent = lines[start..end]
+                .iter()
+                .find(|l| l.trim_start().starts_with("- "))
+                .map(|l| l[..l.len() - l.trim_start().len()].to_string())
+                .unwrap_or_else(|| "  ".into());
+            // Insert after the last line that belongs to the list.
+            let mut at = end;
+            while at > start && {
+                let t = lines[at - 1].trim_start();
+                t.is_empty() || (t.starts_with('#') && !lines[at - 1].starts_with(&indent))
+            } {
+                at -= 1;
+            }
+            out = lines[..at].iter().map(|s| s.to_string()).collect();
+            if inline {
+                out[start - 1] = format!("{section}:");
+            }
+            out.extend(item(&indent).lines().map(String::from));
+            out.extend(lines[at..].iter().map(|s| s.to_string()));
+        }
+        None => {
+            out = lines.iter().map(|s| s.to_string()).collect();
+            if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                out.push(String::new());
+            }
+            out.push(format!("{section}:"));
+            out.extend(item("  ").lines().map(String::from));
+        }
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    Profile::from_yaml(&s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+/// Remove the mapping called `name`. Only works for items that start with
+/// `- name: ...`, which is how the examples and MIDI-learn write them.
+pub fn remove_mapping(text: &str, name: &str) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (start, end) = section_block(&lines, "mappings").ok_or("no mappings in the profile")?;
+    let item_name = |l: &str| -> Option<String> {
+        let rest = l.trim_start().strip_prefix("- name:")?.trim();
+        let rest = rest.split(" #").next().unwrap_or(rest).trim();
+        Some(
+            serde_yaml_ng::from_str::<String>(rest)
+                .unwrap_or_else(|_| rest.trim_matches(['"', '\'']).to_string()),
+        )
+    };
+    let first = (start..end)
+        .find(|&i| item_name(lines[i]).as_deref() == Some(name))
+        .ok_or_else(|| {
+            format!("no mapping named '{name}' (or it does not start with `- name:`)")
+        })?;
+    let indent = lines[first].len() - lines[first].trim_start().len();
+    // The item ends at the next line at the same indent that starts a new
+    // item or a comment, or at the end of the block.
+    let mut last = first + 1;
+    while last < end {
+        let l = lines[last];
+        let t = l.trim_start();
+        let ind = l.len() - t.len();
+        if !t.is_empty() && ind <= indent {
+            break;
+        }
+        if t.is_empty() {
+            // A blank line followed by something at item level also ends it.
+            let next = lines[last + 1..end].iter().find(|l| !l.trim().is_empty());
+            if next.is_none_or(|n| n.len() - n.trim_start().len() <= indent) {
+                break;
+            }
+        }
+        last += 1;
+    }
+    let mut out: Vec<&str> = lines[..first].to_vec();
+    out.extend(&lines[last..]);
+    let mut s = out.join("\n");
+    s.push('\n');
+    Profile::from_yaml(&s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = r#"name: Test
+surfaces:
+  x1: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+endpoints:
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Jog
+  - name: Jog
+    input: { surface: x1, cc: 88 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { key: "radio.thetis.rx1.vfo.a.freq", base: 10 } }
+
+  - name: "Mute: RX1"
+    input: { surface: x1, note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.mute" }
+
+# Feedback below
+feedback: []
+"#;
+
+    fn learned() -> Mapping {
+        serde_json::from_value(serde_json::json!({
+            "name": "Learned CC 70",
+            "input": { "surface": "x1", "cc": 70 },
+            "control": { "kind": "absolute", "range": [0, 100] },
+            "action": { "set": { "key": "radio.thetis.tx.drive" } }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn inserts_keeping_comments() {
+        let s = insert_mapping(BASE, &learned()).unwrap();
+        assert!(s.contains("  # Jog"));
+        assert!(s.contains("# Feedback below"));
+        assert!(s.contains("  - name: Learned CC 70\n    input: { surface: x1, cc: 70 }"));
+        let p = Profile::from_yaml(&s).unwrap();
+        assert_eq!(p.mappings.len(), 3);
+        assert_eq!(p.mappings[2].name.as_deref(), Some("Learned CC 70"));
+        // Inserted before the blank line and the top-level comment.
+        let at = s.find("Learned").unwrap();
+        assert!(at < s.find("# Feedback below").unwrap());
+    }
+
+    #[test]
+    fn inserts_into_empty_and_missing_lists() {
+        let empty = BASE.split("mappings:").next().unwrap().to_string() + "mappings: []\n";
+        let s = insert_mapping(&empty, &learned()).unwrap();
+        assert_eq!(Profile::from_yaml(&s).unwrap().mappings.len(), 1);
+        let none = BASE.split("mappings:").next().unwrap();
+        let s = insert_mapping(none, &learned()).unwrap();
+        assert_eq!(Profile::from_yaml(&s).unwrap().mappings.len(), 1);
+    }
+
+    #[test]
+    fn inserts_feedback() {
+        let f: Feedback = serde_json::from_value(serde_json::json!({
+            "key": "radio.thetis.rx1.mute",
+            "output": { "surface": "x1", "led": { "cc": 16 } }
+        }))
+        .unwrap();
+        let s = insert_feedback(BASE, &f).unwrap();
+        assert!(s.contains("feedback:\n  - key: radio.thetis.rx1.mute\n    output: { surface: x1, led: { cc: 16 } }"), "{s}");
+        assert_eq!(Profile::from_yaml(&s).unwrap().feedback.len(), 1);
+    }
+
+    #[test]
+    fn removes_by_name() {
+        let s = remove_mapping(BASE, "Mute: RX1").unwrap();
+        let p = Profile::from_yaml(&s).unwrap();
+        assert_eq!(p.mappings.len(), 1);
+        assert!(s.contains("# Feedback below"));
+        let s = remove_mapping(BASE, "Jog").unwrap();
+        assert_eq!(Profile::from_yaml(&s).unwrap().mappings.len(), 1);
+        assert!(remove_mapping(BASE, "nope").is_err());
+    }
+
+    #[test]
+    fn roundtrips_every_example_mapping() {
+        for f in [
+            "../../examples/thetis-xtouch-one.yaml",
+            "../../examples/thetis-xtouch-universal.yaml",
+            "../../examples/rigctld-station.yaml",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f);
+            let text = std::fs::read_to_string(path).unwrap();
+            let p = Profile::from_yaml(&text).unwrap();
+            for m in &p.mappings {
+                let y = format!("mappings:\n{}", mapping_yaml(m, "  "));
+                let back: serde_yaml_ng::Value = serde_yaml_ng::from_str(&y).unwrap();
+                let back = back["mappings"][0].clone();
+                let back: Mapping = serde_yaml_ng::with::singleton_map_recursive::deserialize(back)
+                    .unwrap_or_else(|e| panic!("{y}: {e}"));
+                assert_eq!(
+                    clean(serde_json::to_value(&back).unwrap()),
+                    clean(serde_json::to_value(m).unwrap()),
+                    "{y}"
+                );
+            }
+        }
+    }
+}
