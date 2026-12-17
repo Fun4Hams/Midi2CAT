@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build crates/midi2cat/web/commands.json, the command reference of the web UI.
 
-Usage: tools/build_catalog.py <path to an OpenHPSDR-Thetis checkout>
+Usage: tools/build_catalog.py <OpenHPSDR-Thetis checkout> [<Hamlib>/rigs/yaesu/ftx1/ftx1-cat-commands.txt]
 
 The Thetis ZZ/Kenwood CAT list comes from Thetis's own source
 (Console/CAT/CATCommands.cs comments and CATStructs.xml, GPL). Everything
@@ -22,7 +22,8 @@ KEYS = [
     ("rx1.vfo.b.freq", "Frequency of VFO B of receiver 1 (TCI: second channel)", "Hz", ALL),
     ("rx2.vfo.a.freq", "Frequency of receiver 2", "Hz", TCI),
     ("rx1.vfo.a.if", "IF offset of the channel (read only)", "Hz", TCI),
-    ("rx1.mode", "Operating mode", "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, DIGL, DIGU, DRM, SPEC", ALL),
+    ("rx1.mode", "Operating mode", "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, NFM, DIGL, DIGU, DRM, SPEC; Yaesu also RTTYL, RTTYU, AMN, PSK, DIGFM, C4FM", ALL),
+    ("rx2.mode", "Mode of receiver 2 / Yaesu sub band", "as rx1.mode", ["tci", "kenwood"]),
     ("rx1.filter.low", "Lower filter edge", "Hz", TCI),
     ("rx1.filter.high", "Upper filter edge", "Hz", TCI),
     ("rx1.filter.width", "Filter width; keeps the edge at the carrier", "Hz", TCI),
@@ -31,12 +32,12 @@ KEYS = [
     ("mute", "Mute all audio", "true/false", ALL),
     ("rx1.mute", "Mute receiver 1", "true/false", TCI),
     ("rx1.nr", "Noise reduction on/off (NR1)", "true/false", ALL),
-    ("rx1.nr_level", "Which noise reduction (Thetis); 0 switches it off", "0..4 (NR, NR2, NR3, NR4)", TCI),
+    ("rx1.nr_level", "Thetis: which noise reduction (0 off, 1..4 = NR..NR4); Yaesu: DNR level (0 off, 1..10)", "0..4 / 0..10", ["tci", "kenwood"]),
     ("rx1.nb", "Noise blanker on/off", "true/false", ALL),
-    ("rx1.nb_level", "Which noise blanker (Thetis); 0 switches it off", "0..2", TCI),
+    ("rx1.nb_level", "Thetis: which noise blanker (0 off, 1..2); Yaesu: NB level (0 off, 1..10)", "0..2 / 0..10", ["tci", "kenwood"]),
     ("rx1.nb2", "Second noise blanker (Zeus)", "true/false", TCI),
     ("rx1.nb_param", "Noise blanker level (AetherSDR)", "0..100", TCI),
-    ("rx1.anf", "Automatic notch filter", "true/false", ["tci", "rigctld"]),
+    ("rx1.anf", "Automatic notch filter", "true/false", ALL),
     ("rx1.anc", "Automatic noise canceller", "true/false", TCI),
     ("rx1.apf", "Audio peak filter (CW)", "true/false", TCI),
     ("rx1.bin", "Binaural (pseudo stereo)", "true/false", TCI),
@@ -62,7 +63,7 @@ KEYS = [
     ("rx1.antenna", "RX antenna (Zeus)", "0..2 = ANT1..3", TCI),
     ("rx1.ctun", "Click tune / CTUN (Thetis)", "true/false", TCI),
     ("rx1.fm_deviation", "FM deviation (Thetis)", "Hz", TCI),
-    ("rx1.lock", "Lock the receiver's tuning", "true/false", TCI),
+    ("rx1.lock", "Lock the receiver's tuning", "true/false", ["tci", "kenwood"]),
     ("rx1.vfo.a.lock", "Lock one VFO", "true/false", TCI),
     ("rx1.vfo.a.balance", "Audio balance of the channel", "dB", TCI),
     ("rx1.tx_enable", "Whether this receiver can transmit (read only)", "true/false", TCI),
@@ -71,6 +72,8 @@ KEYS = [
     ("tx.ptt", "Transmit (PTT)", "true/false", ALL),
     ("tx.tune", "Tune carrier", "true/false", ["tci", "kenwood"]),
     ("tx.drive", "TX drive / power", "0..100", ALL),
+    ("tx.power", "TX power in watts (Yaesu)", "W", ["kenwood"]),
+    ("rx1.rf_gain", "RF gain (Yaesu)", "0..1", ["kenwood"]),
     ("tx.tune_drive", "Drive while tuning", "0..100", TCI),
     ("tx.freq", "TX frequency (read only)", "Hz", TCI),
     ("tx.monitor", "TX monitor on/off", "true/false", TCI),
@@ -222,6 +225,73 @@ ZZ_VALUES = {
 }
 
 
+# Yaesu FTX-1 (new CAT): usage and values for the common commands; the full
+# list (name, function, set/read) comes from Hamlib's
+# rigs/yaesu/ftx1/ftx1-cat-commands.txt when its path is given.
+YAESU_USAGE = {
+    "FA": ("FAnnnnnnnnn;", "9 digits, Hz"),
+    "FB": ("FBnnnnnnnnn;", "9 digits, Hz"),
+    "MD": ("MD0x;", "0 main / 1 sub, then 1 LSB, 2 USB, 3 CW-U, 4 FM, 5 AM, 6 RTTY-L, 7 CW-L, 8 DATA-L, 9 RTTY-U, A DATA-FM, B FM-N, C DATA-U, D AM-N, E PSK, F DATA-FM-N, H C4FM-DN, I C4FM-VW"),
+    "AG": ("AG0nnn;", "0 main / 1 sub, 000..255"),
+    "RG": ("RG0nnn;", "0 main / 1 sub, 000..255"),
+    "SQ": ("SQ0nnn;", "0 main / 1 sub, 000..255"),
+    "NL": ("NL0nnn;", "noise blanker level 000..010, 000 = off"),
+    "RL": ("RL0nn;", "DNR level 00..10, 00 = off"),
+    "BC": ("BC0n;", "auto notch, 0 off / 1 on"),
+    "BP": ("BP00nnn;", "BP00000/001 off/on, BP01nnn notch at nnn × 10 Hz"),
+    "NA": ("BC0n;", "narrow filter, 0 off / 1 on"),
+    "PC": ("PC1nnn;", "FTX-1 field head PC1001..PC1010 W (PC10.5 = 0.5 W), with SPA-1 PC2005..PC2100 W"),
+    "TX": ("TXn;", "0 receive, 1 transmit (CAT), 2 transmit (data)"),
+    "MX": ("MXn;", "MOX 0 off / 1 on"),
+    "AC": ("ACnnn;", "tuner: AC000 off, AC001 on, AC002 tune"),
+    "BU": ("BU0;", "band up (0 main / 1 sub)"),
+    "BD": ("BD0;", "band down (0 main / 1 sub)"),
+    "BS": ("BSnn;", "00 160 m, 01 80 m, 02 60 m, 03 40 m, 04 30 m, 05 20 m, 06 17 m, 07 15 m, 08 12 m, 09 10 m, 10 6 m, 11 GEN, 12 AIR, 13 2 m, 14 70 cm"),
+    "UP": ("UP;", "frequency / channel up"),
+    "DN": ("DN;", "frequency / channel down"),
+    "SM": ("SM0;", "read: SM0nnn, 000..255 (S9 ≈ 130)"),
+    "RM": ("RMn;", "read: 1 main S, 2 sub S, 3 COMP, 4 ALC, 5 PO, 6 SWR, 7 ID, 8 VDD"),
+    "AI": ("AIn;", "auto information 0 off / 1 on"),
+    "VS": ("VSn;", "0 main, 1 sub"),
+    "FT": ("FTn;", "TX on 0 main / 1 sub (split)"),
+    "SV": ("SV;", "swap main and sub"),
+    "AB": ("AB;", "copy VFO-A to VFO-B"),
+    "BA": ("BA;", "copy VFO-B to VFO-A"),
+    "LK": ("LKn;", "0 off / 1 lock"),
+    "KS": ("KSnnn;", "keyer speed, WPM"),
+    "KY": ("KY text;", "send CW text"),
+    "PA": ("PA0n;", "HF/50: 0 IPO, 1 AMP1, 2 AMP2"),
+    "RA": ("RA0n;", "12 dB attenuator, 0 off / 1 on"),
+    "GT": ("GT0n;", "AGC: 0 off, 1 fast, 2 mid, 3 slow, 4 auto"),
+    "VX": ("VXn;", "VOX 0 off / 1 on"),
+    "PR": ("PR0n;", "speech processor 0 off / 1 on"),
+    "MG": ("MGnnn;", "mic gain 000..100"),
+    "CF": ("CF001+nnnn;", "clarifier offset ±0000..9999 Hz (main)"),
+    "SC": ("SCn;", "scan 0 stop, 1 up, 2 down"),
+    "ZI": ("ZI0;", "zero in (CW)"),
+    "ID": ("ID;", "read: ID0840 for the FTX-1"),
+}
+
+
+def yaesu_commands(hamlib_list):
+    out = []
+    for line in open(hamlib_list, encoding="utf-8"):
+        m = re.match(r"\s*\d+\s*\|\s*([A-Z]{2})\s*\|\s*(.*?)\s*\|\s*(o?)\s*\|\s*(o?)\s*\|", line)
+        if not m:
+            continue
+        code, func, can_set, can_read = m.groups()
+        usage, values = YAESU_USAGE.get(code, (f"{code}…;" if can_set else "", ""))
+        out.append({
+            "cmd": code,
+            "desc": func.capitalize().replace("Vfo", "VFO").replace("Rx", "RX").replace("Tx", "TX"),
+            "usage": usage,
+            "read": f"{code};" if can_read else "",
+            "values": values,
+            "dialect": "yaesu",
+        })
+    return out
+
+
 def zz_commands(thetis):
     cat = os.path.join(thetis, "Project Files", "Source", "Console", "CAT")
     src = open(os.path.join(cat, "CATCommands.cs"), encoding="utf-8", errors="replace").read().splitlines()
@@ -273,12 +343,12 @@ def zz_commands(thetis):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     data = {
         "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in KEYS],
         "tci": [{"cmd": c, "args": a, "desc": d, "usage": f"{c}:{a};" if a else f"{c};"} for c, a, d in TCI_CMDS],
-        "cat": zz_commands(sys.argv[1]),
+        "cat": zz_commands(sys.argv[1]) + (yaesu_commands(sys.argv[2]) if len(sys.argv) > 2 else []),
         "rigctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in RIGCTLD],
     }
     with open(OUT, "w") as f:

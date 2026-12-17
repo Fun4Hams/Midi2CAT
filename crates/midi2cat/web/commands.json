@@ -39,11 +39,20 @@
 {
 "key": "rx1.mode",
 "desc": "Operating mode",
-"values": "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, DIGL, DIGU, DRM, SPEC",
+"values": "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, NFM, DIGL, DIGU, DRM, SPEC; Yaesu also RTTYL, RTTYU, AMN, PSK, DIGFM, C4FM",
 "kinds": [
 "tci",
 "kenwood",
 "rigctld"
+]
+},
+{
+"key": "rx2.mode",
+"desc": "Mode of receiver 2 / Yaesu sub band",
+"values": "as rx1.mode",
+"kinds": [
+"tci",
+"kenwood"
 ]
 },
 {
@@ -118,10 +127,11 @@
 },
 {
 "key": "rx1.nr_level",
-"desc": "Which noise reduction (Thetis); 0 switches it off",
-"values": "0..4 (NR, NR2, NR3, NR4)",
+"desc": "Thetis: which noise reduction (0 off, 1..4 = NR..NR4); Yaesu: DNR level (0 off, 1..10)",
+"values": "0..4 / 0..10",
 "kinds": [
-"tci"
+"tci",
+"kenwood"
 ]
 },
 {
@@ -136,10 +146,11 @@
 },
 {
 "key": "rx1.nb_level",
-"desc": "Which noise blanker (Thetis); 0 switches it off",
-"values": "0..2",
+"desc": "Thetis: which noise blanker (0 off, 1..2); Yaesu: NB level (0 off, 1..10)",
+"values": "0..2 / 0..10",
 "kinds": [
-"tci"
+"tci",
+"kenwood"
 ]
 },
 {
@@ -164,6 +175,7 @@
 "values": "true/false",
 "kinds": [
 "tci",
+"kenwood",
 "rigctld"
 ]
 },
@@ -374,7 +386,8 @@
 "desc": "Lock the receiver's tuning",
 "values": "true/false",
 "kinds": [
-"tci"
+"tci",
+"kenwood"
 ]
 },
 {
@@ -444,6 +457,22 @@
 "tci",
 "kenwood",
 "rigctld"
+]
+},
+{
+"key": "tx.power",
+"desc": "TX power in watts (Yaesu)",
+"values": "W",
+"kinds": [
+"kenwood"
+]
+},
+{
+"key": "rx1.rf_gain",
+"desc": "RF gain (Yaesu)",
+"values": "0..1",
+"kinds": [
+"kenwood"
 ]
 },
 {
@@ -3940,6 +3969,726 @@
 "read": "",
 "values": "",
 "dialect": "zz"
+},
+{
+"cmd": "AB",
+"desc": "VFO-a to vfo-b",
+"usage": "AB;",
+"read": "",
+"values": "copy VFO-A to VFO-B",
+"dialect": "yaesu"
+},
+{
+"cmd": "AC",
+"desc": "Antenna tuner control",
+"usage": "ACnnn;",
+"read": "AC;",
+"values": "tuner: AC000 off, AC001 on, AC002 tune",
+"dialect": "yaesu"
+},
+{
+"cmd": "AG",
+"desc": "Af gain",
+"usage": "AG0nnn;",
+"read": "AG;",
+"values": "0 main / 1 sub, 000..255",
+"dialect": "yaesu"
+},
+{
+"cmd": "AI",
+"desc": "Auto information",
+"usage": "AIn;",
+"read": "AI;",
+"values": "auto information 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "AM",
+"desc": "VFO-a to memory channel",
+"usage": "AM…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "AO",
+"desc": "Amc output level",
+"usage": "AO…;",
+"read": "AO;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "BA",
+"desc": "VFO-b to vfo-a",
+"usage": "BA;",
+"read": "",
+"values": "copy VFO-B to VFO-A",
+"dialect": "yaesu"
+},
+{
+"cmd": "BC",
+"desc": "Auto notch (dnf)",
+"usage": "BC0n;",
+"read": "BC;",
+"values": "auto notch, 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "BD",
+"desc": "Band down",
+"usage": "BD0;",
+"read": "",
+"values": "band down (0 main / 1 sub)",
+"dialect": "yaesu"
+},
+{
+"cmd": "BI",
+"desc": "Break-in",
+"usage": "BI…;",
+"read": "BI;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "BM",
+"desc": "VFO-b to memory channel",
+"usage": "BM…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "BP",
+"desc": "Manual notch",
+"usage": "BP00nnn;",
+"read": "BP;",
+"values": "BP00000/001 off/on, BP01nnn notch at nnn × 10 Hz",
+"dialect": "yaesu"
+},
+{
+"cmd": "BS",
+"desc": "Band select",
+"usage": "BSnn;",
+"read": "",
+"values": "00 160 m, 01 80 m, 02 60 m, 03 40 m, 04 30 m, 05 20 m, 06 17 m, 07 15 m, 08 12 m, 09 10 m, 10 6 m, 11 GEN, 12 AIR, 13 2 m, 14 70 cm",
+"dialect": "yaesu"
+},
+{
+"cmd": "BU",
+"desc": "Band up",
+"usage": "BU0;",
+"read": "",
+"values": "band up (0 main / 1 sub)",
+"dialect": "yaesu"
+},
+{
+"cmd": "CF",
+"desc": "Clarifier (rit/xit)",
+"usage": "CF001+nnnn;",
+"read": "CF;",
+"values": "clarifier offset ±0000..9999 Hz (main)",
+"dialect": "yaesu"
+},
+{
+"cmd": "CH",
+"desc": "Channel up/down",
+"usage": "CH…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "CN",
+"desc": "Ctcss tone number",
+"usage": "CN…;",
+"read": "CN;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "CO",
+"desc": "Contour",
+"usage": "CO…;",
+"read": "CO;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "CS",
+"desc": "Cw spot",
+"usage": "CS…;",
+"read": "CS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "CT",
+"desc": "Ctcss",
+"usage": "CT…;",
+"read": "CT;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "DA",
+"desc": "Lcd contrast/dimmer",
+"usage": "DA…;",
+"read": "DA;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "DN",
+"desc": "Microphone down",
+"usage": "DN;",
+"read": "",
+"values": "frequency / channel down",
+"dialect": "yaesu"
+},
+{
+"cmd": "DT",
+"desc": "Date/time",
+"usage": "DT…;",
+"read": "DT;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "EO",
+"desc": "Encoder offset",
+"usage": "EO…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "EX",
+"desc": "Menu",
+"usage": "EX…;",
+"read": "EX;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "FA",
+"desc": "VFO-a frequency",
+"usage": "FAnnnnnnnnn;",
+"read": "FA;",
+"values": "9 digits, Hz",
+"dialect": "yaesu"
+},
+{
+"cmd": "FB",
+"desc": "VFO-b frequency",
+"usage": "FBnnnnnnnnn;",
+"read": "FB;",
+"values": "9 digits, Hz",
+"dialect": "yaesu"
+},
+{
+"cmd": "FN",
+"desc": "Filter number",
+"usage": "FN…;",
+"read": "FN;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "FR",
+"desc": "Function rx",
+"usage": "FR…;",
+"read": "FR;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "FT",
+"desc": "Function tx",
+"usage": "FTn;",
+"read": "FT;",
+"values": "TX on 0 main / 1 sub (split)",
+"dialect": "yaesu"
+},
+{
+"cmd": "GP",
+"desc": "Gp out a/b/c/d",
+"usage": "GP…;",
+"read": "GP;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "GT",
+"desc": "Agc function",
+"usage": "GT0n;",
+"read": "GT;",
+"values": "AGC: 0 off, 1 fast, 2 mid, 3 slow, 4 auto",
+"dialect": "yaesu"
+},
+{
+"cmd": "ID",
+"desc": "Identification",
+"usage": "ID;",
+"read": "ID;",
+"values": "read: ID0840 for the FTX-1",
+"dialect": "yaesu"
+},
+{
+"cmd": "IF",
+"desc": "Information",
+"usage": "",
+"read": "IF;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "IS",
+"desc": "If shift",
+"usage": "IS…;",
+"read": "IS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "KM",
+"desc": "Keyer memory",
+"usage": "KM…;",
+"read": "KM;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "KP",
+"desc": "Key pitch",
+"usage": "KP…;",
+"read": "KP;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "KR",
+"desc": "Keyer",
+"usage": "KR…;",
+"read": "KR;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "KS",
+"desc": "Key speed",
+"usage": "KSnnn;",
+"read": "KS;",
+"values": "keyer speed, WPM",
+"dialect": "yaesu"
+},
+{
+"cmd": "KY",
+"desc": "Cw keying",
+"usage": "KY text;",
+"read": "KY;",
+"values": "send CW text",
+"dialect": "yaesu"
+},
+{
+"cmd": "LK",
+"desc": "Lock",
+"usage": "LKn;",
+"read": "LK;",
+"values": "0 off / 1 lock",
+"dialect": "yaesu"
+},
+{
+"cmd": "LM",
+"desc": "Load message",
+"usage": "LM…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MA",
+"desc": "Memory channel to vfo-a",
+"usage": "MA…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MB",
+"desc": "Memory channel to vfo-b",
+"usage": "MB…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MC",
+"desc": "Memory channel",
+"usage": "MC…;",
+"read": "MC;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MD",
+"desc": "Operating mode",
+"usage": "MD0x;",
+"read": "MD;",
+"values": "0 main / 1 sub, then 1 LSB, 2 USB, 3 CW-U, 4 FM, 5 AM, 6 RTTY-L, 7 CW-L, 8 DATA-L, 9 RTTY-U, A DATA-FM, B FM-N, C DATA-U, D AM-N, E PSK, F DATA-FM-N, H C4FM-DN, I C4FM-VW",
+"dialect": "yaesu"
+},
+{
+"cmd": "MG",
+"desc": "Microphone gain",
+"usage": "MGnnn;",
+"read": "MG;",
+"values": "mic gain 000..100",
+"dialect": "yaesu"
+},
+{
+"cmd": "ML",
+"desc": "Monitor level",
+"usage": "ML…;",
+"read": "ML;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MR",
+"desc": "Memory read",
+"usage": "",
+"read": "MR;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MS",
+"desc": "Meter switch",
+"usage": "MS…;",
+"read": "MS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MT",
+"desc": "Memory channel tag",
+"usage": "MT…;",
+"read": "MT;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MW",
+"desc": "Memory write",
+"usage": "MW…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "MX",
+"desc": "Mox",
+"usage": "MXn;",
+"read": "MX;",
+"values": "MOX 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "MZ",
+"desc": "Memory zone",
+"usage": "MZ…;",
+"read": "MZ;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "NA",
+"desc": "Narrow",
+"usage": "BC0n;",
+"read": "NA;",
+"values": "narrow filter, 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "NL",
+"desc": "Noise blanker level",
+"usage": "NL0nnn;",
+"read": "NL;",
+"values": "noise blanker level 000..010, 000 = off",
+"dialect": "yaesu"
+},
+{
+"cmd": "OI",
+"desc": "Opposite band information",
+"usage": "",
+"read": "OI;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "OS",
+"desc": "Offset (repeater shift)",
+"usage": "OS…;",
+"read": "OS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "PA",
+"desc": "Preamp/ipo",
+"usage": "PA0n;",
+"read": "PA;",
+"values": "HF/50: 0 IPO, 1 AMP1, 2 AMP2",
+"dialect": "yaesu"
+},
+{
+"cmd": "PB",
+"desc": "Play back (dvs)",
+"usage": "PB…;",
+"read": "PB;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "PC",
+"desc": "Power control",
+"usage": "PC1nnn;",
+"read": "PC;",
+"values": "FTX-1 field head PC1001..PC1010 W (PC10.5 = 0.5 W), with SPA-1 PC2005..PC2100 W",
+"dialect": "yaesu"
+},
+{
+"cmd": "PL",
+"desc": "Speech processor level",
+"usage": "PL…;",
+"read": "PL;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "PR",
+"desc": "Speech processor",
+"usage": "PR0n;",
+"read": "PR;",
+"values": "speech processor 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "PS",
+"desc": "Power switch",
+"usage": "PS…;",
+"read": "PS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "QI",
+"desc": "Qmb store",
+"usage": "QI…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "QR",
+"desc": "Qmb recall",
+"usage": "QR…;",
+"read": "",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "RA",
+"desc": "Rf attenuator",
+"usage": "RA0n;",
+"read": "RA;",
+"values": "12 dB attenuator, 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "RG",
+"desc": "Rf gain",
+"usage": "RG0nnn;",
+"read": "RG;",
+"values": "0 main / 1 sub, 000..255",
+"dialect": "yaesu"
+},
+{
+"cmd": "RI",
+"desc": "Radio information",
+"usage": "",
+"read": "RI;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "RL",
+"desc": "Noise reduction (dnr) level",
+"usage": "RL0nn;",
+"read": "RL;",
+"values": "DNR level 00..10, 00 = off",
+"dialect": "yaesu"
+},
+{
+"cmd": "RM",
+"desc": "Read meter",
+"usage": "RMn;",
+"read": "RM;",
+"values": "read: 1 main S, 2 sub S, 3 COMP, 4 ALC, 5 PO, 6 SWR, 7 ID, 8 VDD",
+"dialect": "yaesu"
+},
+{
+"cmd": "SC",
+"desc": "Scan",
+"usage": "SCn;",
+"read": "SC;",
+"values": "scan 0 stop, 1 up, 2 down",
+"dialect": "yaesu"
+},
+{
+"cmd": "SD",
+"desc": "Semi break-in delay time",
+"usage": "SD…;",
+"read": "SD;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "SF",
+"desc": "Sub dial (func knob)",
+"usage": "SF…;",
+"read": "SF;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "SH",
+"desc": "Width/if shift",
+"usage": "SH…;",
+"read": "SH;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "SM",
+"desc": "S-meter",
+"usage": "SM0;",
+"read": "SM;",
+"values": "read: SM0nnn, 000..255 (S9 ≈ 130)",
+"dialect": "yaesu"
+},
+{
+"cmd": "SQ",
+"desc": "Squelch level",
+"usage": "SQ0nnn;",
+"read": "SQ;",
+"values": "0 main / 1 sub, 000..255",
+"dialect": "yaesu"
+},
+{
+"cmd": "SS",
+"desc": "Spectrum scope",
+"usage": "SS…;",
+"read": "SS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "ST",
+"desc": "Split",
+"usage": "ST…;",
+"read": "ST;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "SV",
+"desc": "Swap vfo",
+"usage": "SV;",
+"read": "",
+"values": "swap main and sub",
+"dialect": "yaesu"
+},
+{
+"cmd": "TS",
+"desc": "TXw (tx watch)",
+"usage": "TS…;",
+"read": "TS;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "TX",
+"desc": "TX set",
+"usage": "TXn;",
+"read": "TX;",
+"values": "0 receive, 1 transmit (CAT), 2 transmit (data)",
+"dialect": "yaesu"
+},
+{
+"cmd": "UP",
+"desc": "Microphone up",
+"usage": "UP;",
+"read": "",
+"values": "frequency / channel up",
+"dialect": "yaesu"
+},
+{
+"cmd": "VD",
+"desc": "Vox delay time",
+"usage": "VD…;",
+"read": "VD;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "VE",
+"desc": "Firmware version",
+"usage": "",
+"read": "VE;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "VG",
+"desc": "Vox gain",
+"usage": "VG…;",
+"read": "VG;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "VM",
+"desc": "VFO/memory channel",
+"usage": "VM…;",
+"read": "VM;",
+"values": "",
+"dialect": "yaesu"
+},
+{
+"cmd": "VS",
+"desc": "VFO select",
+"usage": "VSn;",
+"read": "VS;",
+"values": "0 main, 1 sub",
+"dialect": "yaesu"
+},
+{
+"cmd": "VX",
+"desc": "Vox",
+"usage": "VXn;",
+"read": "VX;",
+"values": "VOX 0 off / 1 on",
+"dialect": "yaesu"
+},
+{
+"cmd": "ZI",
+"desc": "Zero in",
+"usage": "ZI0;",
+"read": "",
+"values": "zero in (CW)",
+"dialect": "yaesu"
 }
 ],
 "rigctld": [

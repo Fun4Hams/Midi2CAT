@@ -255,6 +255,8 @@ pub enum KenwoodDialect {
     Ts2000,
     /// Thetis / PowerSDR `ZZ` commands.
     Zz,
+    /// Yaesu "new CAT" (FTX-1, FT-710, FTDX10, FTDX101, FT-991A, …).
+    Yaesu,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -497,7 +499,9 @@ pub fn mode_family(mode: &str) -> String {
     match m.as_str() {
         "CWL" | "CWU" | "CWR" => "CW".into(),
         "DIGL" | "DIGU" | "DATA-L" | "DATA-U" | "PKTUSB" | "PKTLSB" => "DIG".into(),
-        "NFM" | "WFM" => "FM".into(),
+        "NFM" | "WFM" | "C4FM" | "C4FMW" => "FM".into(),
+        "RTTYL" | "RTTYU" => "RTTY".into(),
+        "AMN" => "AM".into(),
         _ => m,
     }
 }
@@ -673,9 +677,16 @@ impl Profile {
         // reads more naturally than YAML tags.
         // Parsing into a plain value first rejects duplicate keys (YAML
         // would otherwise keep only the last of two surfaces with one name).
-        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)?;
-        let de = serde_yaml_ng::Deserializer::from_str(text);
-        let p: Profile = serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?;
+        let mut value = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)?;
+        let p: Profile = if text.contains("<<:") {
+            // Merge keys (`<<: *anchor`) reuse a block; they only work on a
+            // value, which loses line numbers in errors, so only then.
+            value.apply_merge()?;
+            serde_yaml_ng::with::singleton_map_recursive::deserialize(value)?
+        } else {
+            let de = serde_yaml_ng::Deserializer::from_str(text);
+            serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?
+        };
         p.validate()?;
         Ok(p)
     }
@@ -830,6 +841,31 @@ feedback:
         .unwrap_err()
         .to_string();
         assert!(err.contains("unknown surface 'c'"), "{err}");
+    }
+
+    #[test]
+    fn merge_keys_reuse_a_block() {
+        let p = Profile::from_yaml(
+            r#"
+name: t
+surfaces: { x: { kind: midi, port: X } }
+mappings:
+  - input: { surface: x, cc: 1 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: &s { key: "radio.r.rx1.vfo.a.freq", base: 10, snap: true } }
+  - input: { surface: x, cc: 2 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { <<: *s, key: "radio.r.rx1.vfo.b.freq" } }
+"#,
+        )
+        .unwrap();
+        match &p.mappings[1].action {
+            Action::Step { key, snap, .. } => {
+                assert_eq!(key, "radio.r.rx1.vfo.b.freq");
+                assert!(*snap);
+            }
+            _ => panic!(),
+        }
     }
 
     #[test]

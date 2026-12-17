@@ -107,6 +107,30 @@ Unknown answers are kept as `cat.<COMMAND>` (e.g. `ZZAP1;` →
 `cat.ZZAP = 1`), and setting `cat.ZZAP` sends `ZZAP<value>;` (switches as
 1/0). Use `query:` in your own commands to have a value polled.
 
+## Yaesu CAT (`dialect: yaesu`)
+
+For the FTX-1 and other Yaesu radios with the "new CAT" command set
+(FT-710, FTDX10, FTDX101, FT-991A). The command list in the web UI comes from
+the FTX-1 list in Hamlib (`rigs/yaesu/ftx1`).
+
+| Key | Command | Notes |
+|---|---|---|
+| `rx1.vfo.a.freq`, `rx1.vfo.b.freq` | `FA`, `FB` | Hz, 9 digits |
+| `rx1.mode`, `rx2.mode` | `MD0`, `MD1` | main / sub; `LSB`, `USB`, `CWU`, `CWL`, `AM`, `AMN`, `FM`, `NFM`, `DIGU`, `DIGL`, `RTTYU`, `RTTYL`, `PSK`, `DIGFM`, `C4FM` |
+| `volume`, `rx1.rf_gain` | `AG0`, `RG0` | 0..1 |
+| `rx1.nb`, `rx1.nb_level` | `NL0` | level 0..10, on = 5 |
+| `rx1.nr`, `rx1.nr_level` | `RL0` | DNR level 0..10, on = 5 |
+| `rx1.anf` | `BC0` | |
+| `tx.ptt` | `TX` | |
+| `tx.power`, `tx.drive` | `PC` | watts, and % of the maximum: 10 W on the FTX-1 field head (0.5 W steps), 100 W with the SPA-1 or on other radios |
+| `rx1.split` | `FT` | TX on the sub VFO |
+| `rx1.lock` | `LK` | |
+| `rx1.meter.s` | `SM0` | dBm (0..255, S9 ≈ 130) |
+
+Band up/down, tuner and the rest are raw commands, e.g.
+`raw: { endpoint: ftx1, command: "BU0;" }`; see the Commands tab.
+`examples/yaesu-ftx1-xtouch-one.yaml` is a complete profile.
+
 ## Hamlib rigctld
 
 Built in: frequency, mode, PTT, split, `volume` (AF), `tx.drive` (RFPOWER),

@@ -305,9 +305,14 @@ function keyInfo(full) {
 }
 
 function endpointKind(ep) { return app.profile?.endpoints?.[ep]?.kind; }
+/// CAT dialects whose commands an endpoint understands.
+function catDialects(ep) {
+  const d = app.profile?.endpoints?.[ep]?.dialect || "ts2000";
+  return d === "zz" ? ["zz", "ts2000"] : [d];
+}
 
 /// Catalog entry for a raw command, by the endpoint's protocol.
-function commandInfo(kind, text) {
+function commandInfo(kind, text, ep) {
   if (!app.catalog || !text) return null;
   const t = text.trim();
   if (kind === "tci") {
@@ -317,7 +322,8 @@ function commandInfo(kind, text) {
   if (kind === "kenwood") {
     const up = t.toUpperCase();
     const code = up.startsWith("ZZ") ? up.slice(0, 4) : up.slice(0, 2);
-    return app.catalog.cat.find((c) => c.cmd === code);
+    const ds = catDialects(ep);
+    return app.catalog.cat.find((c) => c.cmd === code && ds.includes(c.dialect));
   }
   if (kind === "rigctld") {
     const head = t.replace(/^\+/, "").split(/\s/)[0];
@@ -326,10 +332,13 @@ function commandInfo(kind, text) {
   return null;
 }
 
-function commandsFor(kind) {
+function commandsFor(kind, ep) {
   if (!app.catalog) return [];
   if (kind === "tci") return app.catalog.tci.map((c) => [c.usage, c.desc]);
-  if (kind === "kenwood") return app.catalog.cat.map((c) => [c.usage || c.read, c.desc]);
+  if (kind === "kenwood") {
+    const ds = catDialects(ep);
+    return app.catalog.cat.filter((c) => ds.includes(c.dialect)).map((c) => [c.usage || c.read, c.desc]);
+  }
   if (kind === "rigctld") return app.catalog.rigctld.map((c) => [c.cmd, c.desc]);
   return [];
 }
@@ -341,12 +350,13 @@ function updateHints() {
   $("#key-hint").innerHTML = ki ? `${esc(ki.desc)}${ki.values ? ` · <b>${esc(ki.values)}</b>` : ""}` :
     f.key.value ? "" : 'Start typing for suggestions, or see the <a href="#commands">Commands</a> tab.';
   const kind = endpointKind(f.endpoint.value);
-  if (kind !== cmdListKind) {
-    cmdListKind = kind;
-    $("#cmd-list").innerHTML = commandsFor(kind)
+  const listId = kind + ":" + catDialects(f.endpoint.value).join();
+  if (listId !== cmdListKind) {
+    cmdListKind = listId;
+    $("#cmd-list").innerHTML = commandsFor(kind, f.endpoint.value)
       .map(([v, d]) => `<option value="${esc(v)}" label="${esc(d)}">`).join("");
   }
-  const ci = commandInfo(kind, f.command.value);
+  const ci = commandInfo(kind, f.command.value, f.endpoint.value);
   const usage = ci ? (ci.usage || ci.cmd || "") : "";
   $("#cmd-hint").innerHTML = ci
     ? `${esc(ci.desc)}${usage ? ` · <code>${esc(usage)}</code>` : ""}${ci.values ? ` · <b>${esc(ci.values)}</b>` : ""}`
@@ -359,7 +369,8 @@ $("#cmd-kind").addEventListener("change", renderCommands);
 const CMD_INTRO = {
   keys: "Keys are what set, toggle, step and cycle actions change: radio.<endpoint>.<key>, e.g. radio.thetis.rx1.nr. Midi2CAT translates them for TCI, CAT or rigctld, and feedback can watch them.",
   tci: "Raw TCI commands for a \"Send a raw command\" action on a TCI endpoint. rx is the receiver (0 = RX1), channel the VFO (0 = A); switches are true/false.",
-  cat: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint (dialect zz for Thetis). n = one digit; a command with no digits is a plain action. From the Thetis source.",
+  cat: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint with dialect zz (Thetis) or ts2000. n = one digit; a command with no digits is a plain action. From the Thetis source.",
+  yaesu: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint with dialect yaesu (FTX-1 and other new-CAT Yaesu radios). From the FTX-1 command list of Hamlib.",
   rigctld: "Raw Hamlib rigctld commands for a \"Send a raw command\" action on a rigctld endpoint.",
 };
 function renderCommands() {
@@ -370,7 +381,8 @@ function renderCommands() {
   const rows = {
     keys: app.catalog.keys.map((c) => [c.key, c.desc, [c.values, c.kinds.join(", ")].filter(Boolean).join(" · ")]),
     tci: app.catalog.tci.map((c) => [c.usage, c.desc, ""]),
-    cat: app.catalog.cat.map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : "", c.dialect === "ts2000" ? "TS-2000" : ""].filter(Boolean).join(" · ")]),
+    yaesu: app.catalog.cat.filter((c) => c.dialect === "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : ""].filter(Boolean).join(" · ")]),
+    cat: app.catalog.cat.filter((c) => c.dialect !== "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : "", c.dialect === "ts2000" ? "TS-2000" : ""].filter(Boolean).join(" · ")]),
     rigctld: app.catalog.rigctld.map((c) => [c.cmd, c.desc, c.read ? `read: ${c.read}` : ""]),
   }[kind].filter((r) => !q || r.join(" ").toLowerCase().includes(q));
   $("#cmd-body").innerHTML = rows.map(([c, d, v]) =>

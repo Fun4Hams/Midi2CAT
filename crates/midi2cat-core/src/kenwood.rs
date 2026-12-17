@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kenwood-style CAT (`FA00014074000;`) and the Thetis/PowerSDR `ZZ`
-//! dialect ↔ canonical state keys.
+//! Kenwood-style CAT (`FA00014074000;`), the Thetis/PowerSDR `ZZ` dialect
+//! and Yaesu "new CAT" (`FA014074000;`) ↔ canonical state keys.
 //!
 //! Every message ends with `;`. Answers repeat the command name, so the
 //! incoming stream can be decoded without pairing requests and answers;
@@ -9,6 +9,7 @@
 use crate::commands::{CommandSet, CommandSpec};
 use crate::config::KenwoodDialect;
 use crate::state::Value;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const TS2000_MODES: &[(&str, &str)] = &[
     ("1", "LSB"),
@@ -36,9 +37,48 @@ const ZZ_MODES: &[(&str, &str)] = &[
     ("11", "DRM"),
 ];
 
+/// Yaesu new-CAT mode codes (`MD0x;`), as on the FTX-1, FT-710, FTDX10/101.
+const YAESU_MODES: &[(&str, &str)] = &[
+    ("1", "LSB"),
+    ("2", "USB"),
+    ("3", "CWU"),
+    ("4", "FM"),
+    ("5", "AM"),
+    ("6", "RTTYL"),
+    ("7", "CWL"),
+    ("8", "DIGL"),
+    ("9", "RTTYU"),
+    ("A", "DIGFM"),
+    ("B", "NFM"),
+    ("C", "DIGU"),
+    ("D", "AMN"),
+    ("E", "PSK"),
+    ("F", "DIGNFM"),
+    ("H", "C4FM"),
+    ("I", "C4FMW"),
+];
+
+/// Find a mode code: exact name first, then the same family (CW, DIG, …).
+fn mode_code(table: &'static [(&str, &str)], mode: &str) -> Option<&'static str> {
+    let m = mode.to_ascii_uppercase();
+    table
+        .iter()
+        .find(|(_, name)| *name == m)
+        .or_else(|| {
+            table.iter().find(|(_, name)| {
+                crate::config::mode_family(name) == crate::config::mode_family(&m)
+            })
+        })
+        .map(|(c, _)| *c)
+}
+
 pub struct KenwoodCodec {
     dialect: KenwoodDialect,
     custom: CommandSet,
+    /// Yaesu `PC` format last seen: 0 = plain `PCnnn` (watts), 1 = FTX-1
+    /// field head (`PC1nnn`/`PC1n.n`, up to 10 W), 2 = FTX-1 with SPA-1
+    /// (`PC2nnn`, up to 100 W).
+    yaesu_head: AtomicU8,
 }
 
 impl KenwoodCodec {
@@ -46,6 +86,7 @@ impl KenwoodCodec {
         Self {
             dialect,
             custom: CommandSet::default(),
+            yaesu_head: AtomicU8::new(0),
         }
     }
 
@@ -54,13 +95,14 @@ impl KenwoodCodec {
         Ok(Self {
             dialect,
             custom: CommandSet::compile(specs)?,
+            yaesu_head: AtomicU8::new(0),
         })
     }
 
     /// Length of the command name: `FA`, or `ZZFA` for the ZZ dialect.
     fn name_len(&self) -> usize {
         match self.dialect {
-            KenwoodDialect::Ts2000 => 2,
+            KenwoodDialect::Ts2000 | KenwoodDialect::Yaesu => 2,
             KenwoodDialect::Zz => 4,
         }
     }
@@ -70,6 +112,7 @@ impl KenwoodCodec {
         match self.dialect {
             KenwoodDialect::Ts2000 => vec!["AI2;".into()],
             KenwoodDialect::Zz => vec!["ZZAI1;".into()],
+            KenwoodDialect::Yaesu => vec!["AI1;".into()],
         }
     }
 
@@ -102,6 +145,10 @@ impl KenwoodCodec {
             (KenwoodDialect::Zz, false) => vec![
                 "ZZFB;", "ZZMD;", "ZZAG;", "ZZNA;", "ZZNR;", "ZZPC;", "ZZSP;", "ZZMA;", "ZZTU;",
                 "ZZRM5;",
+            ],
+            (KenwoodDialect::Yaesu, true) => vec!["FA;", "SM0;", "TX;"],
+            (KenwoodDialect::Yaesu, false) => vec![
+                "FB;", "MD0;", "MD1;", "AG0;", "RG0;", "NL0;", "RL0;", "BC0;", "PC;", "FT;", "LK;",
             ],
         }
     }
@@ -221,6 +268,95 @@ impl KenwoodCodec {
                     _ => {}
                 }
             }
+            KenwoodDialect::Yaesu => {
+                if msg.len() < 2 || !msg.is_char_boundary(2) {
+                    return out;
+                }
+                let (cmd, arg) = msg.split_at(2);
+                // `P1` = 0 main / 1 sub, then the value
+                fn sub(a: &str) -> Option<(bool, &str)> {
+                    Some((a.get(..1)? == "1", a.get(1..)?))
+                }
+                match cmd {
+                    "FA" => num(arg)
+                        .into_iter()
+                        .for_each(|f| push("rx1.vfo.a.freq", Value::Number(f))),
+                    "FB" => num(arg)
+                        .into_iter()
+                        .for_each(|f| push("rx1.vfo.b.freq", Value::Number(f))),
+                    "MD" => {
+                        if let Some((is_sub, code)) = sub(arg) {
+                            if let Some((_, m)) = YAESU_MODES.iter().find(|(c, _)| *c == code) {
+                                let k = if is_sub { "rx2.mode" } else { "rx1.mode" };
+                                push(k, Value::Text((*m).into()));
+                            }
+                        }
+                    }
+                    "AG" => {
+                        if let Some((false, v)) = sub(arg) {
+                            num(v)
+                                .into_iter()
+                                .for_each(|v| push("volume", Value::Number(v / 255.0)))
+                        }
+                    }
+                    "RG" => {
+                        if let Some((false, v)) = sub(arg) {
+                            num(v)
+                                .into_iter()
+                                .for_each(|v| push("rx1.rf_gain", Value::Number(v / 255.0)))
+                        }
+                    }
+                    // NL0nnn: noise blanker level 0..10, 0 = off
+                    "NL" => {
+                        if let Some((false, v)) = sub(arg) {
+                            if let Some(v) = num(v) {
+                                push("rx1.nb", Value::Bool(v > 0.0));
+                                push("rx1.nb_level", Value::Number(v));
+                            }
+                        }
+                    }
+                    // RL0nn: noise reduction (DNR) level 0..10, 0 = off
+                    "RL" => {
+                        if let Some((false, v)) = sub(arg) {
+                            if let Some(v) = num(v) {
+                                push("rx1.nr", Value::Bool(v > 0.0));
+                                push("rx1.nr_level", Value::Number(v));
+                            }
+                        }
+                    }
+                    "BC" => {
+                        if let Some((false, v)) = sub(arg) {
+                            push("rx1.anf", Value::Bool(v != "0"));
+                        }
+                    }
+                    "PC" => {
+                        let (head, watts) = match arg.len() {
+                            4 if arg.starts_with('1') || arg.starts_with('2') => {
+                                (arg.as_bytes()[0] - b'0', num(&arg[1..]))
+                            }
+                            _ => (0, num(arg)),
+                        };
+                        if let Some(w) = watts {
+                            self.yaesu_head.store(head, Ordering::Relaxed);
+                            let max = if head == 1 { 10.0 } else { 100.0 };
+                            push("tx.power", Value::Number(w));
+                            push("tx.drive", Value::Number((w / max * 100.0).round()));
+                        }
+                    }
+                    "TX" => push("tx.ptt", Value::Bool(arg != "0")),
+                    "FT" => push("rx1.split", Value::Bool(arg == "1")),
+                    "LK" => push("rx1.lock", Value::Bool(arg != "0")),
+                    // SM0nnn: 0..255, S9 at about 130
+                    "SM" => {
+                        if let Some((false, v)) = sub(arg) {
+                            num(v).into_iter().for_each(|v| {
+                                push("rx1.meter.s", Value::Number(yaesu_smeter_dbm(v)))
+                            })
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         out
     }
@@ -289,7 +425,60 @@ impl KenwoodCodec {
                 "mute" => format!("ZZMA{};", b as u8),
                 _ => return None,
             },
+            KenwoodDialect::Yaesu => match suffix {
+                "rx1.vfo.a.freq" => format!("FA{:09};", n?.round().max(0.0) as u64),
+                "rx1.vfo.b.freq" => format!("FB{:09};", n?.round().max(0.0) as u64),
+                "rx1.mode" => format!("MD0{};", mode_code(YAESU_MODES, &value.to_string())?),
+                "rx2.mode" => format!("MD1{};", mode_code(YAESU_MODES, &value.to_string())?),
+                "volume" => format!("AG0{:03};", (n?.clamp(0.0, 1.0) * 255.0).round() as u32),
+                "rx1.rf_gain" => format!("RG0{:03};", (n?.clamp(0.0, 1.0) * 255.0).round() as u32),
+                "rx1.nb" => format!("NL0{:03};", if b { 5 } else { 0 }),
+                "rx1.nb_level" => format!("NL0{:03};", n?.round().clamp(0.0, 10.0) as u32),
+                "rx1.nr" => format!("RL0{:02};", if b { 5 } else { 0 }),
+                "rx1.nr_level" => format!("RL0{:02};", n?.round().clamp(0.0, 10.0) as u32),
+                "rx1.anf" => format!("BC0{};", b as u8),
+                "tx.ptt" => format!("TX{};", b as u8),
+                "rx1.split" => format!("FT{};", b as u8),
+                "rx1.lock" => format!("LK{};", b as u8),
+                "tx.drive" | "tx.power" => {
+                    let head = self.yaesu_head.load(Ordering::Relaxed);
+                    let max = if head == 1 { 10.0 } else { 100.0 };
+                    let w = if suffix == "tx.drive" {
+                        n?.clamp(0.0, 100.0) / 100.0 * max
+                    } else {
+                        n?.clamp(0.0, max)
+                    };
+                    yaesu_power(head, w)
+                }
+                _ => return None,
+            },
         })
+    }
+}
+
+/// `PC` set command for the head type seen last (see `yaesu_head`).
+fn yaesu_power(head: u8, watts: f64) -> String {
+    match head {
+        1 => {
+            // FTX-1 field head: 0.5..10 W, tenths below 10 W
+            let t = (watts * 10.0).round().clamp(5.0, 100.0) as u32;
+            if t.is_multiple_of(10) {
+                format!("PC1{:03};", t / 10)
+            } else {
+                format!("PC1{}.{};", t / 10, t % 10)
+            }
+        }
+        2 => format!("PC2{:03};", watts.round().clamp(5.0, 100.0) as u32),
+        _ => format!("PC{:03};", watts.round().clamp(5.0, 100.0) as u32),
+    }
+}
+
+/// Yaesu S-meter 0..255: S9 at about 130, S9+60 at 255.
+fn yaesu_smeter_dbm(v: f64) -> f64 {
+    if v <= 130.0 {
+        -127.0 + v * (54.0 / 130.0)
+    } else {
+        -73.0 + (v - 130.0) * (60.0 / 125.0)
     }
 }
 
@@ -306,6 +495,84 @@ fn ts2000_smeter_dbm(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaesu_ftx1() {
+        let c = KenwoodCodec::new(KenwoodDialect::Yaesu);
+        assert_eq!(c.init(), vec!["AI1;".to_string()]);
+        assert_eq!(
+            c.encode("rx1.vfo.a.freq", &Value::Number(14_074_000.0))
+                .unwrap(),
+            "FA014074000;"
+        );
+        assert_eq!(
+            c.decode("FA014074000"),
+            vec![("rx1.vfo.a.freq".into(), Value::Number(14_074_000.0))]
+        );
+        assert_eq!(
+            c.decode("MD0C"),
+            vec![("rx1.mode".into(), Value::Text("DIGU".into()))]
+        );
+        assert_eq!(
+            c.decode("MD13"),
+            vec![("rx2.mode".into(), Value::Text("CWU".into()))]
+        );
+        assert_eq!(
+            c.encode("rx1.mode", &Value::Text("CW".into())).unwrap(),
+            "MD03;"
+        );
+        assert_eq!(
+            c.encode("rx1.mode", &Value::Text("DIGU".into())).unwrap(),
+            "MD0C;"
+        );
+        assert_eq!(c.encode("tx.ptt", &Value::Bool(true)).unwrap(), "TX1;");
+        assert_eq!(
+            c.decode("RL004")[1],
+            ("rx1.nr_level".into(), Value::Number(4.0))
+        );
+        assert_eq!(c.encode("rx1.nr", &Value::Bool(false)).unwrap(), "RL000;");
+        assert_eq!(c.encode("volume", &Value::Number(1.0)).unwrap(), "AG0255;");
+        // S9 ≈ -73 dBm
+        assert_eq!(
+            c.decode("SM0130"),
+            vec![("rx1.meter.s".into(), Value::Number(-73.0))]
+        );
+        // FTX-1 field head: watts with tenths, drive in % of 10 W
+        assert_eq!(
+            c.decode("PC10.5"),
+            vec![
+                ("tx.power".into(), Value::Number(0.5)),
+                ("tx.drive".into(), Value::Number(5.0))
+            ]
+        );
+        assert_eq!(
+            c.encode("tx.drive", &Value::Number(55.0)).unwrap(),
+            "PC15.5;"
+        );
+        assert_eq!(
+            c.encode("tx.power", &Value::Number(10.0)).unwrap(),
+            "PC1010;"
+        );
+        // with the SPA-1
+        c.decode("PC2050");
+        assert_eq!(
+            c.encode("tx.drive", &Value::Number(80.0)).unwrap(),
+            "PC2080;"
+        );
+        // other Yaesu radios: PCnnn watts
+        assert_eq!(
+            c.decode("PC050")[0],
+            ("tx.power".into(), Value::Number(50.0))
+        );
+        assert_eq!(
+            c.encode("tx.power", &Value::Number(75.0)).unwrap(),
+            "PC075;"
+        );
+        // refused command
+        assert!(c.decode("?").is_empty());
+        // unknown: generic
+        assert_eq!(c.decode("VX1"), vec![("cat.VX".into(), Value::Number(1.0))]);
+    }
 
     #[test]
     fn ts2000_roundtrip() {

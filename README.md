@@ -2,7 +2,7 @@
 
 A standalone bridge between physical MIDI controllers and radios.
 Midi2CAT maps any MIDI input to any radio command (TCI, Hamlib rigctld,
-Kenwood/Thetis CAT over TCP or serial), MQTT message or REST call, and
+Kenwood/Thetis/Yaesu CAT over TCP or serial), MQTT message or REST call, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
@@ -14,7 +14,7 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > engine (jog wheels with per-mode step ranges and acceleration, log faders,
 > momentary/latching buttons, layers, LED/fader/meter/display feedback);
 > endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld,
-> Kenwood/Thetis ZZ CAT (TCP and serial), MQTT and HTTP; a REST API;
+> Kenwood, Thetis ZZ and Yaesu CAT (TCP and serial), MQTT and HTTP; a REST API;
 > X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl); the web UI
 > with MIDI-learn; autostart on macOS, Linux and Windows.
 
@@ -94,7 +94,7 @@ cargo run -- check examples/thetis-xtouch-one.yaml
 ## Radio commands
 
 [docs/COMMANDS.md](docs/COMMANDS.md) lists the state keys for TCI (with the
-extensions of Thetis, AetherSDR and Zeus), Kenwood/ZZ CAT and rigctld, and
+extensions of Thetis, AetherSDR and Zeus), Kenwood/ZZ/Yaesu CAT and rigctld, and
 how to add your own commands to a profile when a radio does something
 differently.
 
