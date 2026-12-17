@@ -1,0 +1,30 @@
+# Surface profile: Behringer X-Touch One in "CChg" / "CChgRel" mode.
+# Source: X-Touch One Quick Start Guide, "X-Touch One Modes" table,
+# verified with `midi2cat monitor` on real hardware (firmware 1.x).
+#
+# This file is reference data for now; the engine will load it in step 2.
+
+name: X-Touch One (CC mode)
+port_match: "X-Touch One"
+sysex_device_id: 0x41
+
+controls:
+  buttons:      { cc: [0, 34], press: 127, release: 0 }
+  fader:        { cc: 70, range: [0, 127], touch_note: 110 }
+  encoder:      { cc: 80, relative: { up: 65, down: 1 }, absolute_range: [0, 127] }
+  jog:          { cc: 88, relative: { up: 65, down: 1 }, max_rate_per_s: 20 }
+  footswitch:   { cc: 64, press: 127, release: 0 }
+
+outputs:
+  button_led:   { cc: [0, 34], off: 0, blink: 64, on: 127 }
+  fader_motor:  { cc: 70, range: [0, 127] }
+  encoder_ring: { cc: 80, range: [0, 127] }   # one LED lit, left to right
+  meter:        { cc: 90, range: [0, 127] }   # SIG at the bottom, CLIP at the top
+  lcd:
+    sysex: "F0 00 20 32 {dev} 4C 00 {color} {upper:7} {lower:7} F7"
+    lines: 2
+    chars_per_line: 7
+    colors: [black, red, green, yellow, blue, magenta, cyan, white]
+  segments:
+    sysex: "F0 00 20 32 {dev} 37 {s1..s12} {dots1_7} {dots8_12} F7"
+    digits: 12

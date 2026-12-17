@@ -51,6 +51,9 @@ cargo run -- ports
 # show everything a controller sends (move every control once)
 cargo run -- monitor --port "X-Touch"
 
+# try the X-Touch One without a radio (put it into "CChgRel" mode first)
+cargo run -- demo-xtouch-one
+
 # validate a profile
 cargo run -- check examples/thetis-xtouch-one.yaml
 ```

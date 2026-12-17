@@ -273,7 +273,12 @@ pub struct FeedbackOutput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedOutput {
-    pub note: u8,
+    /// LED addressed by note number (Mackie Control, X-Touch note modes) …
+    #[serde(default)]
+    pub note: Option<u8>,
+    /// … or by CC number (X-Touch One "CChg" modes).
+    #[serde(default)]
+    pub cc: Option<u8>,
     /// Blink while this condition holds (parsed later).
     #[serde(default)]
     pub blink_when: Option<String>,

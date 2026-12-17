@@ -1,7 +1,9 @@
-# Example profile: X-Touch One (Mackie Control mode) + an SDR via TCI.
+# Example profile: X-Touch One + an SDR via TCI.
 #
-# Note numbers are the usual Mackie Control assignments and still need to be
-# checked against the real device with `midi2cat monitor`.
+# Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
+# hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
+# the knob three times to confirm. In this mode every element sends a fixed
+# CC (see profiles/xtouch-one.yaml) and the encoder sends relative steps.
 
 name: Thetis + X-Touch One
 
@@ -21,54 +23,69 @@ endpoints:
     prefix: "shack"
 
 mappings:
-  - name: Tune VFO A
-    input: { surface: xtouch1, channel: 1, cc: 60 }
-    control: { kind: relative, encoding: sign_magnitude }
+  - name: Tune VFO A (jog wheel)
+    input: { surface: xtouch1, channel: 1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
     action:
       step:
         key: "radio.sdr.rx1.vfo.a.freq"
         mode_key: "radio.sdr.rx1.mode"
-        base: { default: 100, CW: 10, AM: 1000, FM: 2500 }
+        base: { default: 10, CW: 5, AM: 100, FM: 1250 }
         snap: true
+        # The jog wheel sends at most about 20 messages per second,
+        # so the table tops out below that.
         acceleration:
-          table: [[0, 1], [5, 2], [15, 10], [40, 50]]
-          hold_ms: 150
+          table: [[0, 1], [6, 5], [11, 25], [16, 100]]
+          hold_ms: 200
+
+  - name: Filter width (encoder, relative mode)
+    input: { surface: xtouch1, channel: 1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50 } }
 
   - name: Volume (audio taper)
-    input: { surface: xtouch1, channel: 1, pitch_bend: true }
+    input: { surface: xtouch1, channel: 1, cc: 70 }
     control:
       kind: absolute
       curve: { log: { range_db: 60 } }
+      takeover: jump
     action: { set: { key: "radio.sdr.rx1.volume" } }
 
   - name: Noise reduction on/off
-    input: { surface: xtouch1, note: 16 }
+    input: { surface: xtouch1, cc: 16 }
     control: { kind: button, mode: latching }
     action: { toggle: "radio.sdr.rx1.nr" }
 
   - name: Mode cycle
-    input: { surface: xtouch1, note: 0 }
+    input: { surface: xtouch1, cc: 0 }
     control: { kind: button, mode: momentary }
     action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CW, AM, DIGU] } }
 
   - name: Tune (only while held)
-    input: { surface: xtouch1, note: 8 }
+    input: { surface: xtouch1, cc: 8 }
     control: { kind: button, mode: momentary }
     action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
 
   - name: Next antenna (MQTT)
-    input: { surface: xtouch1, note: 24 }
+    input: { surface: xtouch1, cc: 24 }
     control: { kind: button, on: short }
     action: { mqtt_publish: { endpoint: shack, topic: "antenna/next", payload: "1" } }
 
+  - name: PTT (foot switch)
+    input: { surface: xtouch1, cc: 64 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.ptt", value: "{pressed}" } }
+
 feedback:
   - key: "radio.sdr.rx1.nr"
-    output: { surface: xtouch1, led: { note: 16 } }
+    output: { surface: xtouch1, led: { cc: 16 } }
   - key: "radio.sdr.tx.tune"
-    output: { surface: xtouch1, led: { note: 8 } }
+    output: { surface: xtouch1, led: { cc: 8 } }
   - key: "radio.sdr.rx1.volume"
     output: { surface: xtouch1, channel: 1, fader: { curve: { log: { range_db: 60 } } } }
-  - key: "radio.sdr.meter.power"
-    output: { surface: xtouch1, bar: { cc: 48, max: 100 } }
-  - text: "{radio.sdr.rx1.vfo.a.freq:MHz.3} {radio.sdr.rx1.mode}"
-    output: { surface: xtouch1, display: scribble }
+  - key: "radio.sdr.meter.s"
+    output: { surface: xtouch1, bar: { cc: 90, max: 1 } }
+  - key: "radio.sdr.rx1.vfo.a.freq"
+    output: { surface: xtouch1, display: segments }
+  - text: "{radio.sdr.rx1.mode}"
+    output: { surface: xtouch1, display: lcd }

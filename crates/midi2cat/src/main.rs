@@ -13,6 +13,8 @@ use midir::{MidiInput, MidiOutput};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod demo;
+
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -32,6 +34,14 @@ enum Command {
     },
     /// Load and validate a profile.
     Check { profile: PathBuf },
+    /// Try the X-Touch One (in "CChg"/"CChgRel" mode) without a radio.
+    DemoXtouchOne {
+        #[arg(short, long, default_value = "X-Touch One")]
+        port: String,
+        /// SysEx device id for the LCD and 7-segment display.
+        #[arg(long, default_value_t = 0x41, value_parser = parse_u8)]
+        device_id: u8,
+    },
 }
 
 fn main() -> Result<()> {
@@ -39,7 +49,16 @@ fn main() -> Result<()> {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
         Command::Check { profile } => check(profile),
+        Command::DemoXtouchOne { port, device_id } => demo::run(&port, device_id),
     }
+}
+
+fn parse_u8(s: &str) -> Result<u8, String> {
+    let r = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(hex) => u8::from_str_radix(hex, 16),
+        None => s.parse(),
+    };
+    r.map_err(|e| e.to_string())
 }
 
 fn ports() -> Result<()> {

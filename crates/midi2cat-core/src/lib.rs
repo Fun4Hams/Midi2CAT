@@ -10,3 +10,4 @@ pub mod curve;
 pub mod encoder;
 pub mod midi;
 pub mod state;
+pub mod xtouch;
