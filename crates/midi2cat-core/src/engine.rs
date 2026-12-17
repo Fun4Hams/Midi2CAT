@@ -613,7 +613,7 @@ impl Engine {
                     }
                     self.out_cache.insert(cache_key, bytes.clone());
                     fx.push(Effect::Midi {
-                        surface: o.surface.clone(),
+                        surface: o.surface.as_str().to_string(),
                         bytes,
                     });
                     return;
