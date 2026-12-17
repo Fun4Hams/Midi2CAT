@@ -165,20 +165,23 @@ per-mapping setting:
 | `inc_dec`         | one value (or note) = +1, another = −1 | simple jog shuttles |
 | `absolute_delta`  | absolute 0…127; the bridge computes the difference, with wrap-around | knobs in absolute mode |
 
-**Acceleration**: the engine measures the tick rate (exponentially
-smoothed ticks per second) and maps it through a configurable table to a
-multiplier, e.g.
+**Step sizes and acceleration**: every mode has a step range
+`{ min, max, snap }`. The engine measures the tick rate (exponentially
+smoothed ticks per second) and turns it into a speed level between 0
+(at or below `slow`) and 1 (at or above `fast`). The step grows
+geometrically from `min` to `max` with that level and is rounded to a
+multiple of `min`; the result is snapped to the `snap` grid (default
+`min`), e.g. the 12.5 kHz FM channel grid. Mode names match exactly or by
+family (`CW` covers CWL/CWU). A pause or a change of direction starts again
+at the minimum step.
 
+```yaml
+base:
+  default: { min: 10,    max: 5000 }
+  CW:      { min: 1,     max: 500 }
+  FM:      { min: 12500, max: 100000 }
+acceleration: { slow: 4, fast: 16, curve: 1.5 }
 ```
-rate (ticks/s):   < 5   5–15   15–40   > 40
-multiplier:        1     2      10     50
-```
-
-The final step is `ticks × multiplier × base_step`, where `base_step`
-can depend on mode (e.g. 10 Hz in CW, 100 Hz in SSB, 1 kHz in AM/FM),
-and the result is optionally snapped to the step grid. A
-"speed hold" time keeps the multiplier for a moment between ticks so a
-fast spin does not drop back to fine steps at every gap.
 
 ### 3.6 Feedback (state → MIDI)
 
@@ -252,9 +255,9 @@ mappings:
       step:
         key: "radio.thetis.rx1.vfo.a.freq"
         mode_key: "radio.thetis.rx1.mode"
-        base: { default: 100, CW: 10, AM: 1000 }
+        base: { default: { min: 10, max: 5000 }, CW: { min: 1, max: 500 } }
         snap: true
-        acceleration: { table: [[0, 1], [5, 2], [15, 10], [40, 50]], hold_ms: 150 }
+        acceleration: { slow: 4, fast: 16 }
 
   - name: Volume
     input: { surface: xtouch1, pitch_bend: true, channel: 1 }

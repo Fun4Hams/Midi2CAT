@@ -398,14 +398,14 @@ impl Engine {
                     .as_ref()
                     .and_then(|k| self.state.get(k))
                     .map(|v| v.to_string());
-                let step = base.for_mode(mode.as_deref());
-                let moved = match self.rt[idx].accel.as_mut() {
-                    Some(a) => a.apply(ctx.ticks, ctx.now),
-                    None => ctx.ticks as f64,
+                let range = base.for_mode(mode.as_deref());
+                let level = match self.rt[idx].accel.as_mut() {
+                    Some(a) => a.update(ctx.ticks, ctx.now),
+                    None => 0.0,
                 };
-                let mut new = cur + moved * step;
+                let mut new = cur + ctx.ticks as f64 * range.step_at(level);
                 if *do_snap {
-                    new = snap(new, step);
+                    new = snap(new, range.grid());
                 }
                 if let Some(lo) = min {
                     new = new.max(*lo);
@@ -773,9 +773,9 @@ mappings:
       step:
         key: radio.sdr.rx1.vfo.a.freq
         mode_key: radio.sdr.rx1.mode
-        base: { default: 10, CW: 5 }
+        base: { default: { min: 10, max: 1000 }, CW: 5, FM: { min: 12500, max: 25000 } }
         snap: true
-        acceleration: { table: [[0, 1], [6, 5], [11, 25], [16, 100]] }
+        acceleration: { slow: 4, fast: 16 }
   - input: { surface: x1, cc: 70 }
     control: { kind: absolute, curve: { log: { range_db: 60 } } }
     action: { set: { key: radio.sdr.rx1.volume } }
@@ -865,7 +865,20 @@ feedback:
         let prev = last;
         t += 50.0;
         let fx = e.handle_midi("x1", &cc(88, 65), t);
-        assert_eq!(sets(&fx)[0].1.as_f64().unwrap() - prev, 1000.0); // 100 × 10 Hz
+        assert_eq!(sets(&fx)[0].1.as_f64().unwrap() - prev, 1000.0); // max step
+    }
+
+    #[test]
+    fn fm_snaps_to_channel_grid() {
+        let mut e = engine();
+        e.handle_state(
+            "radio.sdr.rx1.vfo.a.freq",
+            Value::Number(145_503_000.0),
+            0.0,
+        );
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("NFM".into()), 0.0);
+        let fx = e.handle_midi("x1", &cc(88, 65), 1000.0);
+        assert_eq!(sets(&fx)[0].1, Value::Number(145_512_500.0));
     }
 
     #[test]

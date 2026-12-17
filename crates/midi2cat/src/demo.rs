@@ -8,7 +8,7 @@
 use anyhow::{anyhow, Result};
 use midi2cat_core::curve::Curve;
 use midi2cat_core::encoder::{
-    snap, AccelerationConfig, Accelerator, RelativeDecoder, RelativeEncoding,
+    snap, AccelerationConfig, Accelerator, RelativeDecoder, RelativeEncoding, StepRange,
 };
 use midi2cat_core::midi::MidiMessage;
 use midi2cat_core::xtouch::{self, LcdColor};
@@ -65,11 +65,17 @@ impl Demo {
                 ..
             } => {
                 let ticks = self.jog.decode(value);
-                let moved = self.accel.apply(ticks, now_ms);
-                self.freq = snap(self.freq + moved * self.step_hz, self.step_hz).max(0.0);
+                let level = self.accel.update(ticks, now_ms);
+                let range = StepRange {
+                    min: self.step_hz,
+                    max: Some(self.step_hz * 100.0),
+                    snap: None,
+                };
+                let step_hz = range.step_at(level);
+                self.freq = snap(self.freq + ticks as f64 * step_hz, range.grid()).max(0.0);
                 self.show_freq();
                 let rate = format!("{:5.1}/s", self.accel.rate());
-                let step = format!("x{}", (moved.abs() as i64).max(1));
+                let step = format!("{step_hz} Hz");
                 self.lcd(&step, &rate);
             }
             MidiMessage::ControlChange {
@@ -166,11 +172,7 @@ pub fn run(port: &str, device_id: u8) -> Result<()> {
         freq: 14_074_000.0,
         step_hz: 10.0,
         jog: RelativeDecoder::new(RelativeEncoding::IncDec { up: 65, down: 1 }),
-        accel: Accelerator::new(AccelerationConfig {
-            table: vec![(0.0, 1.0), (6.0, 5.0), (11.0, 25.0), (16.0, 100.0)],
-            smoothing_ms: 120.0,
-            hold_ms: 200.0,
-        }),
+        accel: Accelerator::new(AccelerationConfig::default()),
         leds: [false; 35],
         ring: 32,
         touched: false,

@@ -5,7 +5,7 @@
 //! `docs/ARCHITECTURE.md`; it will grow with the engine.
 
 use crate::curve::{Curve, Takeover};
-use crate::encoder::{AccelerationConfig, RelativeEncoding};
+use crate::encoder::{AccelerationConfig, RelativeEncoding, StepRange};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -167,18 +167,37 @@ fn default_long_ms() -> u32 {
     500
 }
 
-/// Step size: a default plus optional overrides per radio mode.
+/// Step size as a number or `{ min, max, snap }`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StepSpec {
+    Fixed(f64),
+    Range(StepRange),
+}
+
+impl StepSpec {
+    pub fn range(&self) -> StepRange {
+        match self {
+            StepSpec::Fixed(v) => StepRange::fixed(*v),
+            StepSpec::Range(r) => *r,
+        }
+    }
+}
+
+/// Step sizes: one for all modes, or per mode with a `default` entry.
+/// Mode names match exactly first, then by family (`CW` covers CWL/CWU,
+/// `DIG` covers DIGL/DIGU, `FM` covers NFM/WFM).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StepBase {
-    Fixed(f64),
-    PerMode(BTreeMap<String, f64>),
+    Single(StepSpec),
+    PerMode(BTreeMap<String, StepSpec>),
 }
 
 impl StepBase {
-    pub fn for_mode(&self, mode: Option<&str>) -> f64 {
+    pub fn for_mode(&self, mode: Option<&str>) -> StepRange {
         match self {
-            StepBase::Fixed(v) => *v,
+            StepBase::Single(s) => s.range(),
             StepBase::PerMode(m) => mode
                 .and_then(|md| {
                     m.get(md)
@@ -194,8 +213,8 @@ impl StepBase {
                         })
                 })
                 .or_else(|| m.get("default"))
-                .copied()
-                .unwrap_or(1.0),
+                .map(StepSpec::range)
+                .unwrap_or(StepRange::fixed(1.0)),
         }
     }
 }
@@ -445,13 +464,14 @@ mappings:
 
     #[test]
     fn step_base_per_mode() {
-        let mut m = BTreeMap::new();
-        m.insert("default".to_string(), 100.0);
-        m.insert("CW".to_string(), 10.0);
-        let b = StepBase::PerMode(m);
-        assert_eq!(b.for_mode(Some("CW")), 10.0);
-        assert_eq!(b.for_mode(Some("USB")), 100.0);
-        assert_eq!(b.for_mode(None), 100.0);
-        assert_eq!(b.for_mode(Some("CWL")), 10.0);
+        let yaml = r#"{ default: { min: 10, max: 5000 }, CW: { min: 1, max: 500 }, FM: { min: 12500, max: 100000 }, AM: 100 }"#;
+        let b: StepBase = serde_yaml_ng::from_str(yaml).unwrap();
+        assert_eq!(b.for_mode(Some("CWU")).min, 1.0);
+        assert_eq!(b.for_mode(Some("NFM")).max, Some(100_000.0));
+        assert_eq!(b.for_mode(Some("USB")).max, Some(5000.0));
+        assert_eq!(b.for_mode(Some("AM")), StepRange::fixed(100.0));
+        assert_eq!(b.for_mode(None).min, 10.0);
+        let single: StepBase = serde_yaml_ng::from_str("50").unwrap();
+        assert_eq!(single.for_mode(Some("CW")).min, 50.0);
     }
 }

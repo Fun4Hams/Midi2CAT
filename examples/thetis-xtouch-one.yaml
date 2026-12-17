@@ -32,13 +32,22 @@ mappings:
       step:
         key: "radio.thetis.rx1.vfo.a.freq"
         mode_key: "radio.thetis.rx1.mode"
-        base: { default: 10, CW: 5, AM: 100, SAM: 100, FM: 1250, NFM: 1250 }
+        # Step size per mode: `min` when turning slowly, growing up to `max`
+        # the faster you turn. Values snap to the `snap` grid (default: min).
+        # CW matches CWL/CWU, DIG matches DIGL/DIGU, FM matches NFM/WFM.
+        base:
+          default: { min: 10,    max: 5000 }      # SSB
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          SAM:     { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }    # 12.5 kHz channel grid
         snap: true
         min: 0
-        # The jog wheel sends at most about 20 messages per second.
-        acceleration:
-          table: [[0, 1], [6, 5], [11, 25], [16, 100]]
-          hold_ms: 200
+        # Turning speed in ticks per second: at or below `slow` the min step
+        # is used, at `fast` the max step. The X-Touch One jog wheel sends at
+        # most about 20 ticks per second.
+        acceleration: { slow: 4, fast: 16, curve: 1.5 }
 
   # --- Encoder: filter width, or drive while SHIFT is held -----------------
   - name: Filter width

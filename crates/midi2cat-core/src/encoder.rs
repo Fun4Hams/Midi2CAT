@@ -88,38 +88,57 @@ impl RelativeDecoder {
     }
 }
 
-/// Acceleration settings: a table of (ticks per second, multiplier) pairs.
+/// Acceleration settings: how turning speed maps to a "speed level"
+/// between 0 (slowest, minimum step) and 1 (fastest, maximum step).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AccelerationConfig {
-    /// Sorted by rate. The multiplier of the highest entry whose rate is
-    /// reached applies.
-    pub table: Vec<(f64, f64)>,
+    /// At or below this rate (ticks per second) the minimum step is used.
+    #[serde(default = "default_slow")]
+    pub slow: f64,
+    /// At or above this rate the maximum step is used.
+    #[serde(default = "default_fast")]
+    pub fast: f64,
+    /// Shape between slow and fast: 1 = even, >1 = stays fine longer.
+    #[serde(default = "default_curve")]
+    pub curve: f64,
     /// Smoothing time constant for the rate estimate, in milliseconds.
     #[serde(default = "default_smoothing_ms")]
     pub smoothing_ms: f64,
-    /// Keep the current multiplier for this long between ticks.
+    /// A pause longer than this (plus smoothing) starts over with fine steps.
     #[serde(default = "default_hold_ms")]
     pub hold_ms: f64,
 }
 
+fn default_slow() -> f64 {
+    4.0
+}
+fn default_fast() -> f64 {
+    16.0
+}
+fn default_curve() -> f64 {
+    1.5
+}
 fn default_smoothing_ms() -> f64 {
     120.0
 }
 fn default_hold_ms() -> f64 {
-    150.0
+    200.0
 }
 
 impl Default for AccelerationConfig {
     fn default() -> Self {
         Self {
-            table: vec![(0.0, 1.0), (5.0, 2.0), (15.0, 10.0), (40.0, 50.0)],
+            slow: default_slow(),
+            fast: default_fast(),
+            curve: default_curve(),
             smoothing_ms: default_smoothing_ms(),
             hold_ms: default_hold_ms(),
         }
     }
 }
 
-/// Estimates how fast a jog wheel turns and turns that into a multiplier.
+/// Estimates how fast a jog wheel turns.
 #[derive(Debug, Clone)]
 pub struct Accelerator {
     cfg: AccelerationConfig,
@@ -139,10 +158,10 @@ impl Accelerator {
     }
 
     /// Feed `ticks` that arrived at `now_ms` (monotonic milliseconds).
-    /// Returns the scaled movement (`ticks × multiplier`).
-    pub fn apply(&mut self, ticks: i32, now_ms: f64) -> f64 {
+    /// Returns the speed level, 0.0 (slow) … 1.0 (fast).
+    pub fn update(&mut self, ticks: i32, now_ms: f64) -> f64 {
         if ticks == 0 {
-            return 0.0;
+            return self.level();
         }
         let direction = ticks.signum();
         let count = ticks.unsigned_abs() as f64;
@@ -163,7 +182,7 @@ impl Accelerator {
         }
         self.last_ms = Some(now_ms);
         self.last_direction = direction;
-        ticks as f64 * self.multiplier()
+        self.level()
     }
 
     /// Current smoothed rate in ticks per second.
@@ -171,14 +190,49 @@ impl Accelerator {
         self.rate
     }
 
-    fn multiplier(&self) -> f64 {
-        self.cfg
-            .table
-            .iter()
-            .filter(|(r, _)| self.rate >= *r)
-            .map(|(_, m)| *m)
-            .next_back()
-            .unwrap_or(1.0)
+    /// Speed level for the current rate.
+    pub fn level(&self) -> f64 {
+        let span = (self.cfg.fast - self.cfg.slow).max(0.001);
+        let x = ((self.rate - self.cfg.slow) / span).clamp(0.0, 1.0);
+        x.powf(self.cfg.curve.max(0.1))
+    }
+}
+
+/// Step sizes for one mode.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepRange {
+    /// Step when turning slowly; also the default snap grid.
+    pub min: f64,
+    /// Largest step when turning fast (defaults to `min`).
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// Grid the value is snapped to (e.g. 12500 for FM channels);
+    /// defaults to `min`.
+    #[serde(default)]
+    pub snap: Option<f64>,
+}
+
+impl StepRange {
+    pub fn fixed(step: f64) -> Self {
+        Self {
+            min: step,
+            max: None,
+            snap: None,
+        }
+    }
+
+    /// Step for a speed level: geometric blend from `min` to `max`, rounded
+    /// to a multiple of `min` so that steps stay on the grid.
+    pub fn step_at(&self, level: f64) -> f64 {
+        let min = self.min.max(f64::MIN_POSITIVE);
+        let max = self.max.unwrap_or(min).max(min);
+        let raw = min * (max / min).powf(level.clamp(0.0, 1.0));
+        ((raw / min).round() * min).clamp(min, max)
+    }
+
+    pub fn grid(&self) -> f64 {
+        self.snap.unwrap_or(self.min)
     }
 }
 
@@ -237,39 +291,56 @@ mod tests {
         assert_eq!(d.decode(2), 5); // wrapped past 127
     }
 
-    #[test]
-    fn slow_turning_gives_fine_steps() {
-        let mut a = Accelerator::new(AccelerationConfig::default());
+    fn level_after(a: &mut Accelerator, n: usize, interval_ms: f64) -> f64 {
         let mut t = 0.0;
-        for _ in 0..20 {
-            t += 500.0; // 2 ticks per second
-            assert_eq!(a.apply(1, t), 1.0);
+        let mut level = 0.0;
+        for _ in 0..n {
+            t += interval_ms;
+            level = a.update(1, t);
         }
+        level
     }
 
     #[test]
-    fn fast_spin_accelerates_and_pause_resets() {
+    fn slow_turning_gives_level_zero() {
         let mut a = Accelerator::new(AccelerationConfig::default());
-        let mut t = 0.0;
-        let mut last = 0.0;
-        for _ in 0..50 {
-            t += 10.0; // 100 ticks per second
-            last = a.apply(1, t);
-        }
-        assert_eq!(last, 50.0);
-        // Long pause, then a single tick is fine again.
-        assert_eq!(a.apply(1, t + 2000.0), 1.0);
+        assert_eq!(level_after(&mut a, 20, 500.0), 0.0); // 2 ticks/s
+    }
+
+    #[test]
+    fn fast_spin_reaches_full_level_and_pause_resets() {
+        let mut a = Accelerator::new(AccelerationConfig::default());
+        assert_eq!(level_after(&mut a, 40, 50.0), 1.0); // 20 ticks/s
+        assert_eq!(a.update(1, 1_000_000.0), 0.0);
     }
 
     #[test]
     fn direction_change_resets_speed() {
         let mut a = Accelerator::new(AccelerationConfig::default());
-        let mut t = 0.0;
-        for _ in 0..50 {
-            t += 10.0;
-            a.apply(1, t);
-        }
-        assert_eq!(a.apply(-1, t + 10.0), -1.0);
+        level_after(&mut a, 40, 50.0);
+        assert_eq!(a.update(-1, 2010.0), 0.0);
+    }
+
+    #[test]
+    fn step_range_blends_on_grid() {
+        let cw = StepRange {
+            min: 1.0,
+            max: Some(500.0),
+            snap: None,
+        };
+        assert_eq!(cw.step_at(0.0), 1.0);
+        assert_eq!(cw.step_at(1.0), 500.0);
+        let mid = cw.step_at(0.5);
+        assert!(mid > 15.0 && mid < 30.0, "{mid}");
+        let fm = StepRange {
+            min: 12_500.0,
+            max: Some(100_000.0),
+            snap: None,
+        };
+        assert_eq!(fm.step_at(0.0), 12_500.0);
+        assert_eq!(fm.step_at(0.5) % 12_500.0, 0.0);
+        assert_eq!(fm.step_at(1.0), 100_000.0);
+        assert_eq!(StepRange::fixed(10.0).step_at(1.0), 10.0);
     }
 
     #[test]
