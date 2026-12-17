@@ -572,6 +572,10 @@ pub struct Feedback {
     pub key: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
+    /// Only active while this condition holds, e.g. `var.shift`; rules with
+    /// opposite conditions can share one LED or display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     pub output: FeedbackOutput,
 }
 

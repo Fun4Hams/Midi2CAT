@@ -154,7 +154,10 @@ program change, sysex prefix), channel, number. MIDI-learn fills this in.
 
 **Conditions** are simple expressions over state
 (`var.layer == "shift"`, `radio.main.rx1.mode in [CW, CWR]`), which gives
-layers, mode-dependent behaviour and press-and-turn combinations.
+layers, mode-dependent behaviour and press-and-turn combinations. Mappings
+and feedback rules both take `when:`: two feedback rules with opposite
+conditions can share one LED or display, e.g. the LCD shows the drive while
+SHIFT is held and the filter width otherwise.
 
 ### 3.5 Jog wheels and encoders
 

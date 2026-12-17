@@ -162,6 +162,9 @@ impl Engine {
                 if let Some(t) = &f.text {
                     deps.extend(template_keys(t));
                 }
+                if let Some(cond) = &f.when {
+                    deps.push(condition_key(cond));
+                }
                 if let Some(led) = &f.output.led {
                     for cond in [&led.blink_when, &led.on_when].into_iter().flatten() {
                         deps.push(condition_key(cond));
@@ -748,6 +751,12 @@ impl Engine {
 
     fn render_feedback(&mut self, i: usize, now: f64, force: bool, fx: &mut Vec<Effect>) {
         let f = &self.feedback[i].rule;
+        if f.when
+            .as_ref()
+            .is_some_and(|c| !eval_condition(c, &self.state))
+        {
+            return;
+        }
         let o = &f.output;
         let ch = o.channel.unwrap_or(1).clamp(1, 16) - 1;
         let value = f.key.as_ref().and_then(|k| self.state.get(k));
@@ -1179,6 +1188,57 @@ feedback:
   - key: radio.sdr.tx.swr
     output: { surface: x1, led: { cc: 5, blink_when: "radio.sdr.tx.swr > 2" } }
 "#;
+
+    #[test]
+    fn feedback_when_switches_the_display() {
+        let p = Profile::from_yaml(
+            r#"
+surfaces:
+  x: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+mappings:
+  - input: { surface: x, cc: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: var.shift, value: "{pressed}" } }
+feedback:
+  - text: "BW|{radio.r.rx1.filter.width:int}"
+    when: "!var.shift"
+    output: { surface: x, display: lcd }
+  - text: "DRIVE|{radio.r.tx.drive:int}"
+    when: "var.shift"
+    output: { surface: x, display: lcd }
+"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(p);
+        e.seed_state("radio.r.rx1.filter.width", Value::Number(2400.0));
+        e.seed_state("radio.r.tx.drive", Value::Number(40.0));
+        let text = |fx: &[Effect]| -> String {
+            fx.iter()
+                .filter_map(|f| match f {
+                    Effect::Midi { bytes, .. } if bytes.first() == Some(&0xF0) => {
+                        Some(String::from_utf8_lossy(bytes).to_string())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = text(&e.refresh_all(None, 0.0));
+        assert!(all.contains("2400") && !all.contains("DRIVE"), "{all}");
+        let press = |v: u8| MidiMessage::ControlChange {
+            channel: 1,
+            cc: 0,
+            value: v,
+        };
+        let shown = text(&e.handle_midi("x", &press(127), 1.0));
+        assert!(shown.contains("DRIVE") && shown.contains("40"), "{shown}");
+        // drive changes show while SHIFT is held, the width does not
+        let fx = e.handle_state("radio.r.tx.drive", Value::Number(41.0), 1.1);
+        assert!(text(&fx).contains("41"));
+        let fx = e.handle_state("radio.r.rx1.filter.width", Value::Number(2500.0), 1.2);
+        assert!(text(&fx).is_empty());
+        let back = text(&e.handle_midi("x", &press(0), 2.0));
+        assert!(back.contains("2500"), "{back}");
+    }
 
     #[test]
     fn one_rule_for_two_surfaces() {

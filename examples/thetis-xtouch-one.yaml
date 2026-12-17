@@ -131,5 +131,10 @@ feedback:
     output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
   - key: "radio.thetis.rx1.vfo.a.freq"
     output: { surface: xtouch1, display: segments }
+  # LCD: what the encoder controls; DRIVE while SHIFT is held
   - text: "{radio.thetis.rx1.mode}|{radio.thetis.rx1.filter.width:int}"
+    when: "!var.shift"
     output: { surface: xtouch1, display: lcd, color: cyan }
+  - text: "DRIVE|{radio.thetis.tx.drive:int} %"
+    when: "var.shift"
+    output: { surface: xtouch1, display: lcd, color: red }

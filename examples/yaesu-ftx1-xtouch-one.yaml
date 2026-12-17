@@ -142,5 +142,10 @@ feedback:
     output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
   - key: "radio.ftx1.rx1.vfo.a.freq"
     output: { surface: xtouch1, display: segments }
+  # LCD: what the encoder controls; DRIVE while SHIFT is held
   - text: "{radio.ftx1.rx1.mode}|{radio.ftx1.tx.power} W"
+    when: "!var.shift"
     output: { surface: xtouch1, display: lcd, color: cyan }
+  - text: "DRIVE|{radio.ftx1.tx.drive:int} %"
+    when: "var.shift"
+    output: { surface: xtouch1, display: lcd, color: red }
