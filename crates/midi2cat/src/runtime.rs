@@ -48,7 +48,26 @@ pub enum EndpointCmd {
     },
 }
 
-type Outputs = Arc<Mutex<HashMap<String, MidiOutputConnection>>>;
+/// Where MIDI for a surface goes.
+pub enum SurfaceOut {
+    Midi(MidiOutputConnection),
+    Udp(Arc<std::net::UdpSocket>, std::net::SocketAddr),
+}
+
+impl SurfaceOut {
+    fn send(&mut self, bytes: &[u8]) {
+        match self {
+            SurfaceOut::Midi(c) => {
+                let _ = c.send(bytes);
+            }
+            SurfaceOut::Udp(sock, addr) => {
+                let _ = sock.send_to(bytes, *addr);
+            }
+        }
+    }
+}
+
+pub type Outputs = Arc<Mutex<HashMap<String, SurfaceOut>>>;
 
 pub fn run(path: &Path, verbose: bool) -> Result<()> {
     let text =
@@ -75,8 +94,14 @@ async fn serve(profile: Profile, verbose: bool) -> Result<()> {
                 let (tx, outs) = (ev_tx.clone(), outputs.clone());
                 std::thread::spawn(move || surface_manager(name, inp, out, tx, outs));
             }
-            Surface::Xctl { .. } => {
-                println!("surface {name}: X-Touch Ethernet is not supported yet")
+            Surface::Xctl { address, port, .. } => {
+                let (name, addr, port) = (
+                    name.clone(),
+                    address.clone(),
+                    port.unwrap_or(crate::xctl_surface::DEFAULT_PORT),
+                );
+                let (tx, outs) = (ev_tx.clone(), outputs.clone());
+                std::thread::spawn(move || crate::xctl_surface::run(name, addr, port, tx, outs));
             }
         }
     }
@@ -259,7 +284,7 @@ fn dispatch(
                 }
             }
             if let Some(out) = outputs.lock().unwrap().get_mut(&surface) {
-                let _ = out.send(&bytes);
+                out.send(&bytes);
             }
         }
         Effect::Set {
@@ -342,7 +367,10 @@ fn surface_manager(
                 Ok((c, out)) => {
                     conn = Some(c);
                     if let Some(out) = out {
-                        outputs.lock().unwrap().insert(name.clone(), out);
+                        outputs
+                            .lock()
+                            .unwrap()
+                            .insert(name.clone(), SurfaceOut::Midi(out));
                     }
                     warned = false;
                     let _ = tx.send(Event::SurfaceUp(name.clone()));

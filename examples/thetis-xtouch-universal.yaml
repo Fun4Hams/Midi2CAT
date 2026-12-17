@@ -1,0 +1,131 @@
+# Example profile: X-Touch (Universal) + Thetis via TCI.
+#
+# The X-Touch must be in Mackie Control mode ("MC" over USB, or "Xctl/MC"
+# over Ethernet). Note and CC numbers below are the standard Mackie Control
+# assignments; check them with `cargo run -- monitor` and adjust.
+#
+# Ethernet: on the X-Touch set the mode to Xctl/MC, enter this computer's
+# IP address as the DAW/host address, and use the `xctl` surface below.
+
+name: Thetis + X-Touch Universal
+
+surfaces:
+  xtouch:
+    kind: midi
+    port: "X-Touch"
+    profile: xtouch-universal
+  # xtouch:
+  #   kind: xctl
+  #   address: "192.168.1.50"     # IP address of the X-Touch
+  #   profile: xtouch-universal
+
+endpoints:
+  thetis:
+    kind: tci
+    url: "ws://127.0.0.1:50001"
+
+mappings:
+  # Jog wheel (CC 60, Mackie: 1..63 = clockwise, 65..127 = counter-clockwise)
+  - name: Tune VFO A
+    input: { surface: xtouch, cc: 60 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action:
+      step:
+        key: "radio.thetis.rx1.vfo.a.freq"
+        mode_key: "radio.thetis.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 30 }
+
+  # Faders: pitch bend on channels 1..9 (9 = main)
+  - name: RX1 volume
+    input: { surface: xtouch, channel: 1, pitch_bend: true }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.thetis.rx1.volume" } }
+  - name: RX2 volume
+    input: { surface: xtouch, channel: 2, pitch_bend: true }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.thetis.rx2.volume" } }
+  - name: Drive
+    input: { surface: xtouch, channel: 3, pitch_bend: true }
+    control: { kind: absolute, range: [0, 100] }
+    action: { set: { key: "radio.thetis.tx.drive" } }
+  - name: Master volume
+    input: { surface: xtouch, channel: 9, pitch_bend: true }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.thetis.volume" } }
+
+  # V-pots: CC 16..23, sign-magnitude
+  - name: RX1 filter width
+    input: { surface: xtouch, cc: 16 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action: { step: { key: "radio.thetis.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+  - name: RIT offset
+    input: { surface: xtouch, cc: 17 }
+    control: { kind: relative, encoding: sign_magnitude }
+    action: { step: { key: "radio.thetis.rx1.rit_offset", base: 10, min: -9990, max: 9990 } }
+
+  # Buttons: REC 0..7, SOLO 8..15, MUTE 16..23, SELECT 24..31
+  - name: RX1 mute
+    input: { surface: xtouch, note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.mute" }
+  - name: RX2 mute
+    input: { surface: xtouch, note: 17 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx2.mute" }
+  - name: RX1 NR
+    input: { surface: xtouch, note: 8 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.nr" }
+  - name: RX1 NB
+    input: { surface: xtouch, note: 0 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.nb" }
+  - name: RIT on/off
+    input: { surface: xtouch, note: 33 }    # V-pot 2 push
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.rit" }
+  - name: Mode
+    input: { surface: xtouch, note: 24 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.thetis.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: Tune (hold)
+    input: { surface: xtouch, note: 95 }    # transport REC
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.thetis.tx.tune", value: "{pressed}" } }
+
+feedback:
+  - key: "radio.thetis.rx1.vfo.a.freq"
+    output: { surface: xtouch, display: timecode }
+  - text: "RX1|{radio.thetis.rx1.mode}"
+    output: { surface: xtouch, display: scribble1, color: cyan }
+  - text: "RX2|{radio.thetis.rx2.mode}"
+    output: { surface: xtouch, display: scribble2, color: green }
+  - text: "DRIVE|{radio.thetis.tx.drive:int}%"
+    output: { surface: xtouch, display: scribble3, color: red }
+  - text: "MAIN|{radio.thetis.volume:db}dB"
+    output: { surface: xtouch, display: scribble8, color: white }
+  - key: "radio.thetis.rx1.volume"
+    output: { surface: xtouch, channel: 1, fader: { touch_note: 104, curve: { log: { range_db: 60 } } } }
+  - key: "radio.thetis.rx2.volume"
+    output: { surface: xtouch, channel: 2, fader: { touch_note: 105, curve: { log: { range_db: 60 } } } }
+  - key: "radio.thetis.tx.drive"
+    output: { surface: xtouch, channel: 3, fader: { touch_note: 106, range: [0, 100] } }
+  - key: "radio.thetis.volume"
+    output: { surface: xtouch, channel: 9, fader: { touch_note: 112, curve: { log: { range_db: 60 } } } }
+  - key: "radio.thetis.rx1.meter.s"
+    output: { surface: xtouch, meter: { strip: 1, min: -121, max: -13 } }
+  - key: "radio.thetis.rx2.meter.s"
+    output: { surface: xtouch, meter: { strip: 2, min: -121, max: -13 } }
+  - { key: "radio.thetis.rx1.mute", output: { surface: xtouch, led: { note: 16 } } }
+  - { key: "radio.thetis.rx2.mute", output: { surface: xtouch, led: { note: 17 } } }
+  - { key: "radio.thetis.rx1.nr",   output: { surface: xtouch, led: { note: 8 } } }
+  - { key: "radio.thetis.rx1.nb",   output: { surface: xtouch, led: { note: 0 } } }
+  - key: "radio.thetis.tx.tune"
+    output: { surface: xtouch, led: { note: 95, blink_when: "radio.thetis.tx.meter.swr > 2" } }

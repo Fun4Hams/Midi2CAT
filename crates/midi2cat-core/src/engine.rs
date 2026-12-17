@@ -566,8 +566,20 @@ impl Engine {
                 .blink_when
                 .as_ref()
                 .is_some_and(|c| eval_condition(c, &self.state));
-            let v = if blink {
+            let profile = match self.profile.surfaces.get(&o.surface) {
+                Some(Surface::Midi { profile, .. } | Surface::Xctl { profile, .. }) => {
+                    profile.as_deref()
+                }
+                None => None,
+            };
+            // Mackie Control / Xctl: 0 off, 1 blink, 127 on.
+            let blink_value = if profile == Some("xtouch-universal") {
+                1
+            } else {
                 xtouch::LED_BLINK
+            };
+            let v = if blink {
+                blink_value
             } else if on {
                 xtouch::LED_ON
             } else {
@@ -585,6 +597,16 @@ impl Engine {
                 format!("cc{ch}/{}", bar.cc),
                 vec![0xB0 | ch, bar.cc, (norm * 127.0).round() as u8],
             )
+        } else if let Some(meter) = &o.meter {
+            let n = value.and_then(Value::as_f64).unwrap_or(meter.min);
+            let norm = ((n - meter.min) / (meter.max - meter.min)).clamp(0.0, 1.0);
+            let strip = meter.strip.clamp(1, 8) - 1;
+            // Meters decay on the device: always send.
+            fx.push(Effect::Midi {
+                surface: o.surface.clone(),
+                bytes: xtouch::universal::meter_message(strip, norm),
+            });
+            return;
         } else if let Some(fader) = &o.fader {
             if let Some(n) = fader.touch_note {
                 if self.touched.contains(&(o.surface.clone(), n)) {
@@ -627,11 +649,11 @@ impl Engine {
                 ),
                 _ => return,
             };
-            let Some(bytes) = self.display_bytes(&o.surface, display, &text, o.color.as_deref())
+            let Some(msgs) = self.display_bytes(&o.surface, display, &text, o.color.as_deref())
             else {
                 return;
             };
-            (format!("display/{display}"), bytes)
+            (format!("display/{display}"), msgs.concat())
         } else {
             return;
         };
@@ -640,10 +662,13 @@ impl Engine {
             return;
         }
         self.out_cache.insert(cache_key, bytes.clone());
-        fx.push(Effect::Midi {
-            surface: o.surface.clone(),
-            bytes,
-        });
+        // Displays may consist of several messages.
+        for m in split_midi(&bytes) {
+            fx.push(Effect::Midi {
+                surface: o.surface.clone(),
+                bytes: m,
+            });
+        }
     }
 
     fn display_bytes(
@@ -652,28 +677,69 @@ impl Engine {
         display: &str,
         text: &str,
         color: Option<&str>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Vec<Vec<u8>>> {
         let profile = match self.profile.surfaces.get(surface)? {
             Surface::Midi { profile, .. } | Surface::Xctl { profile, .. } => profile.as_deref(),
         };
+        let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
+        let (upper, lower) = (upper.trim(), lower.trim());
         match (profile, display) {
             (Some("xtouch-one"), "segments") => {
-                Some(xtouch::segment_sysex(xtouch::DEFAULT_DEVICE_ID, text))
+                Some(vec![xtouch::segment_sysex(xtouch::DEFAULT_DEVICE_ID, text)])
             }
-            (Some("xtouch-one"), "lcd") => {
-                let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
-                Some(xtouch::lcd_sysex(
-                    xtouch::DEFAULT_DEVICE_ID,
+            (Some("xtouch-one"), "lcd") => Some(vec![xtouch::lcd_sysex(
+                xtouch::DEFAULT_DEVICE_ID,
+                parse_color(color),
+                upper,
+                lower,
+                false,
+                false,
+            )]),
+            (Some("xtouch-universal"), "timecode") => {
+                Some(xtouch::universal::timecode_messages(text))
+            }
+            (Some("xtouch-universal"), "assignment") => {
+                Some(xtouch::universal::assignment_messages(text))
+            }
+            (Some("xtouch-universal"), d) if d.starts_with("scribble") => {
+                let strip: u8 = d
+                    .trim_start_matches("scribble")
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=8).contains(n))?;
+                Some(vec![xtouch::universal::scribble_sysex(
+                    strip - 1,
                     parse_color(color),
-                    upper.trim(),
-                    lower.trim(),
                     false,
-                    false,
-                ))
+                    upper,
+                    lower,
+                )])
             }
             _ => None,
         }
     }
+}
+
+/// Split concatenated MIDI messages.
+fn split_midi(data: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < data.len() {
+        let len = match data[i] {
+            0xF0 => data[i..]
+                .iter()
+                .position(|&b| b == 0xF7)
+                .map(|p| p + 1)
+                .unwrap_or(data.len() - i),
+            0x80..=0xBF | 0xE0..=0xEF => 3,
+            0xC0..=0xDF => 2,
+            _ => 1,
+        };
+        let end = (i + len).min(data.len());
+        out.push(data[i..end].to_vec());
+        i = end;
+    }
+    out
 }
 
 fn parse_color(c: Option<&str>) -> LcdColor {

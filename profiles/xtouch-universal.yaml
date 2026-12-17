@@ -1,0 +1,30 @@
+# Surface profile: Behringer X-Touch (Universal) / X-Touch Extender in
+# Mackie Control mode (USB "MC", Ethernet "Xctl/MC").
+# Sources: Mackie Control protocol, community Xctl documentation
+# (github.com/dewiweb/XCTL_, ioBroker.x-touch). To be verified on hardware.
+
+name: X-Touch Universal (Mackie Control)
+port_match: "X-Touch"
+
+controls:
+  faders:       { pitch_bend_channels: [1, 9], touch_notes: [104, 112] }   # 9 = main fader
+  vpots:        { cc: [16, 23], encoding: sign_magnitude, push_notes: [32, 39] }
+  jog:          { cc: 60, encoding: sign_magnitude }
+  buttons:      { rec: [0, 7], solo: [8, 15], mute: [16, 23], select: [24, 31] }
+  transport:    { rewind: 91, forward: 92, stop: 93, play: 94, record: 95 }
+  function:     { f1_f8: [54, 61] }
+
+outputs:
+  button_led:   { note: same as button, off: 0, blink: 1, on: 127 }
+  fader_motor:  { pitch_bend_channels: [1, 9] }
+  vpot_ring:    { cc: [48, 55], value: "(mode << 4) | position(0..11), +64 = centre LED" }
+  meter:        { channel_pressure: "(strip << 4) | level(0..13)" }
+  scribble:     { sysex: "F0 00 00 66 58 (20+strip) color c1..c14 F7", colors: [black, red, green, yellow, blue, magenta, cyan, white] }
+  timecode:     { cc: [64, 73], order: right_to_left, dot: "+64" }
+  assignment:   { cc: [74, 75] }
+
+ethernet:
+  mode: "Xctl/MC"
+  host_port: 10111                       # the X-Touch sends to this port
+  ping_from_device: "F0 00 20 32 58 54 00 F7"
+  reply: "F0 00 00 66 14 00 F7"          # at least every 8 s

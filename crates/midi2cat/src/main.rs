@@ -22,6 +22,7 @@ mod mqtt_client;
 mod rigctld_client;
 mod runtime;
 mod tci_client;
+mod xctl_surface;
 
 #[derive(Parser)]
 #[command(version, about)]

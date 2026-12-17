@@ -215,3 +215,125 @@ mod tests {
         assert_eq!(m[6], segment_pattern('2'));
     }
 }
+
+/// Behringer X-Touch / X-Touch Extender (Mackie Control mode over USB, or
+/// Xctl over Ethernet).
+pub mod universal {
+    use super::LcdColor;
+
+    /// Colour scribble strip: `F0 00 00 66 58 (20+strip) color c1..c14 F7`.
+    /// `strip` is 0..=7; 7 characters per line.
+    pub fn scribble_sysex(
+        strip: u8,
+        color: LcdColor,
+        inverted: bool,
+        upper: &str,
+        lower: &str,
+    ) -> Vec<u8> {
+        let mut c = color as u8;
+        if inverted {
+            c |= 0x40;
+        }
+        let mut msg = vec![0xF0, 0x00, 0x00, 0x66, 0x58, 0x20 + (strip & 7), c];
+        for line in [upper, lower] {
+            let mut chars: Vec<u8> = line
+                .chars()
+                .map(|ch| {
+                    if ch.is_ascii() && !ch.is_ascii_control() {
+                        ch as u8
+                    } else {
+                        b'?'
+                    }
+                })
+                .take(7)
+                .collect();
+            chars.resize(7, b' ');
+            msg.extend(chars);
+        }
+        msg.push(0xF7);
+        msg
+    }
+
+    /// Mackie Control 7-segment character code (`.` handled by the caller).
+    fn mc_char(c: char) -> u8 {
+        let b = c.to_ascii_uppercase() as u32;
+        match b {
+            0x40..=0x5F => (b - 0x40) as u8,
+            0x20..=0x3F => b as u8,
+            _ => 0x20,
+        }
+    }
+
+    /// Mackie Control timecode display (10 digits): CC 0x40 (rightmost) …
+    /// 0x49 (leftmost) on channel 1. Text is right-aligned; `.` lights the
+    /// dot of the preceding digit.
+    pub fn timecode_messages(text: &str) -> Vec<Vec<u8>> {
+        digits_messages(text, 0x40, 10)
+    }
+
+    /// The 2-digit "assignment" display: CC 0x4A/0x4B.
+    pub fn assignment_messages(text: &str) -> Vec<Vec<u8>> {
+        digits_messages(text, 0x4A, 2)
+    }
+
+    fn digits_messages(text: &str, first_cc: u8, count: usize) -> Vec<Vec<u8>> {
+        let mut digits: Vec<u8> = Vec::new();
+        for c in text.chars() {
+            if c == '.' || c == ',' {
+                match digits.last_mut() {
+                    Some(d) if *d & 0x40 == 0 => *d |= 0x40,
+                    _ => digits.push(0x20 | 0x40),
+                }
+            } else {
+                digits.push(mc_char(c));
+            }
+        }
+        let skip = digits.len().saturating_sub(count);
+        let digits = &digits[skip..];
+        let pad = count - digits.len();
+        let mut full = vec![0x20u8; pad];
+        full.extend_from_slice(digits);
+        // CC first_cc is the rightmost digit.
+        full.iter()
+            .rev()
+            .enumerate()
+            .map(|(i, v)| vec![0xB0, first_cc + i as u8, *v])
+            .collect()
+    }
+
+    /// Channel meter: channel pressure `(strip << 4) | level`, level 0..=13
+    /// (12 = clip LED threshold area, 14 = clip on).
+    pub fn meter_message(strip: u8, level: f64) -> Vec<u8> {
+        let l = (level.clamp(0.0, 1.0) * 13.0).round() as u8;
+        vec![0xD0, ((strip & 7) << 4) | l]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn scribble() {
+            let m = scribble_sysex(2, LcdColor::Cyan, false, "VFO A", "7.074");
+            assert_eq!(&m[..7], &[0xF0, 0x00, 0x00, 0x66, 0x58, 0x22, 6]);
+            assert_eq!(m.len(), 22);
+        }
+
+        #[test]
+        fn timecode_right_aligned() {
+            let msgs = timecode_messages("14.074.000");
+            assert_eq!(msgs.len(), 10);
+            // Rightmost digit first: '0'.
+            assert_eq!(msgs[0], vec![0xB0, 0x40, b'0']);
+            // Digit 3 from the right is '4' with a dot.
+            assert_eq!(msgs[3], vec![0xB0, 0x43, b'4' | 0x40]);
+            // Leftmost two are blank.
+            assert_eq!(msgs[9], vec![0xB0, 0x49, 0x20]);
+        }
+
+        #[test]
+        fn meter() {
+            assert_eq!(meter_message(1, 1.0), vec![0xD0, 0x1D]);
+        }
+    }
+}

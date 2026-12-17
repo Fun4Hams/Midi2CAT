@@ -45,9 +45,15 @@ pub enum Surface {
         #[serde(default)]
         profile: Option<String>,
     },
-    /// Behringer X-Touch over Ethernet (Xctl mode).
+    /// Behringer X-Touch over Ethernet (Xctl mode): the device sends to
+    /// this computer on UDP port 10111; set this computer's IP as the
+    /// host/DAW address on the X-Touch.
     Xctl {
+        /// IP address of the X-Touch.
         address: String,
+        /// Local UDP port to listen on (default 10111).
+        #[serde(default)]
+        port: Option<u16>,
         #[serde(default)]
         profile: Option<String>,
     },
@@ -374,6 +380,9 @@ pub struct FeedbackOutput {
     pub bar: Option<BarOutput>,
     #[serde(default)]
     pub fader: Option<FaderOutput>,
+    /// Channel meter of a Mackie-style surface (strip 1..8).
+    #[serde(default)]
+    pub meter: Option<MeterOutput>,
     /// Named display of the surface profile, e.g. `lcd` or `segments`.
     /// For two-line displays, `|` separates the lines.
     #[serde(default)]
@@ -399,6 +408,15 @@ pub struct LedOutput {
     /// Blink while this condition holds.
     #[serde(default)]
     pub blink_when: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeterOutput {
+    pub strip: u8,
+    #[serde(default)]
+    pub min: f64,
+    pub max: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
