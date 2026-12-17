@@ -26,8 +26,8 @@ function showTab(name) {
   if (name === "profile" && !$("#prof-text").value) loadProfileText();
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
+  if (name === "commands") renderCommands();
 }
-if (location.hash.length > 1) showTab(location.hash.slice(1));
 
 // ---------------------------------------------------------------- api
 async function api(method, path, body, text = false) {
@@ -273,8 +273,117 @@ function updateKeyList() {
     const a = m.action, k = a?.set?.key || a?.step?.key || a?.toggle || a?.cycle?.key;
     if (k) keyListSet.add(k);
   }
-  $("#key-list").innerHTML = [...keyListSet].sort().map((k) => `<option value="${esc(k)}">`).join("");
+  const keys = new Map([...keyListSet].map((k) => [k, keyInfo(k)?.desc || ""]));
+  for (const [ep, e] of Object.entries(app.profile?.endpoints || {})) {
+    for (const c of app.catalog?.keys || []) {
+      if (c.key.includes("<") || !c.kinds.includes(e.kind)) continue;
+      const k = `radio.${ep}.${c.key}`;
+      if (!keys.has(k)) keys.set(k, c.desc);
+    }
+  }
+  $("#key-list").innerHTML = [...keys].sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, d]) => `<option value="${esc(k)}" label="${esc(d)}">`).join("");
 }
+
+// ---------------------------------------------------------------- command reference
+app.catalog = null;
+fetch("/commands.json").then((r) => r.json()).then((c) => {
+  app.catalog = c;
+  updateKeyList();
+  if ($("#tab-commands").classList.contains("active")) renderCommands();
+}).catch(() => {});
+
+/// Catalog entry for a state key such as radio.thetis.rx2.vfo.b.freq.
+function keyInfo(full) {
+  if (!app.catalog) return null;
+  let k = full.replace(/^radio\.[^.]+\./, "");
+  const find = (x) => app.catalog.keys.find((c) => c.key === x);
+  if (k.startsWith("tci.")) return find("tci.<command>");
+  if (k.startsWith("cat.")) return find("cat.<COMMAND>");
+  return find(k) || find(k.replace(/^rx\d+\./, "rx1.")) ||
+    find(k.replace(/^rx\d+\./, "rx1.").replace(/\.vfo\.[ab]\./, ".vfo.a."));
+}
+
+function endpointKind(ep) { return app.profile?.endpoints?.[ep]?.kind; }
+
+/// Catalog entry for a raw command, by the endpoint's protocol.
+function commandInfo(kind, text) {
+  if (!app.catalog || !text) return null;
+  const t = text.trim();
+  if (kind === "tci") {
+    const name = t.split(/[:;]/)[0].toLowerCase();
+    return app.catalog.tci.find((c) => c.cmd === name);
+  }
+  if (kind === "kenwood") {
+    const up = t.toUpperCase();
+    const code = up.startsWith("ZZ") ? up.slice(0, 4) : up.slice(0, 2);
+    return app.catalog.cat.find((c) => c.cmd === code);
+  }
+  if (kind === "rigctld") {
+    const head = t.replace(/^\+/, "").split(/\s/)[0];
+    return app.catalog.rigctld.find((c) => c.cmd.split(" ")[0] === head);
+  }
+  return null;
+}
+
+function commandsFor(kind) {
+  if (!app.catalog) return [];
+  if (kind === "tci") return app.catalog.tci.map((c) => [c.usage, c.desc]);
+  if (kind === "kenwood") return app.catalog.cat.map((c) => [c.usage || c.read, c.desc]);
+  if (kind === "rigctld") return app.catalog.rigctld.map((c) => [c.cmd, c.desc]);
+  return [];
+}
+
+let cmdListKind = null;
+function updateHints() {
+  const f = form.elements;
+  const ki = f.key.value ? keyInfo(f.key.value) : null;
+  $("#key-hint").innerHTML = ki ? `${esc(ki.desc)}${ki.values ? ` · <b>${esc(ki.values)}</b>` : ""}` :
+    f.key.value ? "" : 'Start typing for suggestions, or see the <a href="#commands">Commands</a> tab.';
+  const kind = endpointKind(f.endpoint.value);
+  if (kind !== cmdListKind) {
+    cmdListKind = kind;
+    $("#cmd-list").innerHTML = commandsFor(kind)
+      .map(([v, d]) => `<option value="${esc(v)}" label="${esc(d)}">`).join("");
+  }
+  const ci = commandInfo(kind, f.command.value);
+  const usage = ci ? (ci.usage || ci.cmd || "") : "";
+  $("#cmd-hint").innerHTML = ci
+    ? `${esc(ci.desc)}${usage ? ` · <code>${esc(usage)}</code>` : ""}${ci.values ? ` · <b>${esc(ci.values)}</b>` : ""}`
+    : f.command.value ? "Unknown command for this endpoint (it is sent anyway)."
+    : 'Start typing for suggestions, or see the <a href="#commands">Commands</a> tab.';
+}
+
+$("#cmd-filter").addEventListener("input", renderCommands);
+$("#cmd-kind").addEventListener("change", renderCommands);
+const CMD_INTRO = {
+  keys: "Keys are what set, toggle, step and cycle actions change: radio.<endpoint>.<key>, e.g. radio.thetis.rx1.nr. Midi2CAT translates them for TCI, CAT or rigctld, and feedback can watch them.",
+  tci: "Raw TCI commands for a \"Send a raw command\" action on a TCI endpoint. rx is the receiver (0 = RX1), channel the VFO (0 = A); switches are true/false.",
+  cat: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint (dialect zz for Thetis). n = one digit; a command with no digits is a plain action. From the Thetis source.",
+  rigctld: "Raw Hamlib rigctld commands for a \"Send a raw command\" action on a rigctld endpoint.",
+};
+function renderCommands() {
+  const kind = $("#cmd-kind").value;
+  const q = $("#cmd-filter").value.trim().toLowerCase();
+  $("#cmd-intro").textContent = CMD_INTRO[kind];
+  if (!app.catalog) { $("#cmd-body").innerHTML = '<tr><td colspan="3" class="muted">Loading…</td></tr>'; return; }
+  const rows = {
+    keys: app.catalog.keys.map((c) => [c.key, c.desc, [c.values, c.kinds.join(", ")].filter(Boolean).join(" · ")]),
+    tci: app.catalog.tci.map((c) => [c.usage, c.desc, ""]),
+    cat: app.catalog.cat.map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : "", c.dialect === "ts2000" ? "TS-2000" : ""].filter(Boolean).join(" · ")]),
+    rigctld: app.catalog.rigctld.map((c) => [c.cmd, c.desc, c.read ? `read: ${c.read}` : ""]),
+  }[kind].filter((r) => !q || r.join(" ").toLowerCase().includes(q));
+  $("#cmd-body").innerHTML = rows.map(([c, d, v]) =>
+    `<tr data-copy="${esc(c)}"><td>${esc(c)}</td><td>${esc(d)}</td><td class="vals">${esc(v)}</td></tr>`).join("")
+    || '<tr><td colspan="3" class="muted">Nothing found.</td></tr>';
+}
+$("#cmd-body").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-copy]");
+  if (!tr) return;
+  navigator.clipboard?.writeText(tr.dataset.copy).then(() => {
+    tr.classList.add("flash"); setTimeout(() => tr.classList.remove("flash"), 400);
+  }).catch(() => {});
+});
 
 // ---------------------------------------------------------------- mappings
 $("#map-filter").addEventListener("input", renderMappings);
@@ -536,6 +645,7 @@ function updateForm() {
   $("[data-fb=led]", form).classList.toggle("hidden", !led);
   $("[data-fb=fader]", form).classList.toggle("hidden", !fader);
   $("[data-fb=none]", form).classList.toggle("hidden", led || fader);
+  updateHints();
   const built = buildMapping();
   $("#learn-preview").textContent = built.error ? built.error : toYaml(built.mapping) + (built.feedback ? "\nfeedback:\n" + toYaml(built.feedback) : "");
 }
@@ -779,4 +889,9 @@ $("#ports").addEventListener("click", (e) => {
   if (p && navigator.clipboard) navigator.clipboard.writeText(p.textContent);
 });
 
+if (location.hash.length > 1) showTab(location.hash.slice(1));
+window.addEventListener("hashchange", () => {
+  const t = location.hash.slice(1);
+  if (t && $("#tab-" + t) && !$("#tab-" + t).classList.contains("active")) showTab(t);
+});
 connect();

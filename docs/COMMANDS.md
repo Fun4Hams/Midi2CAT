@@ -2,7 +2,14 @@
 
 Every radio value is a state key `radio.<endpoint>.<key>`, e.g.
 `radio.thetis.rx1.vfo.a.freq`. Mappings set keys, feedback rules watch them.
-The **State** tab of the web UI lists all keys a radio has sent.
+The **State** tab of the web UI lists all keys a radio has sent, and the
+**Commands** tab is a searchable reference of all keys and of the raw TCI,
+Thetis/Kenwood CAT and rigctld commands. The learn form shows the same hints
+while you type a key or a command.
+
+The reference is `crates/midi2cat/web/commands.json`, built by
+`tools/build_catalog.py <OpenHPSDR-Thetis checkout>`: the CAT list comes
+from the Thetis source, the rest is written in that script.
 
 `rx1`, `rx2` are the receivers (TCI receiver 0, 1); `vfo.a`/`vfo.b` are the
 channels/VFOs of a receiver. Switches are `true`/`false`, volumes 0..1

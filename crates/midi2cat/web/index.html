@@ -15,6 +15,7 @@
     <button data-tab="monitor">Monitor</button>
     <button data-tab="state">State</button>
     <button data-tab="profile">Profile</button>
+    <button data-tab="commands">Commands</button>
   </nav>
   <div id="conn" class="pill down">offline</div>
 </header>
@@ -99,13 +100,15 @@
             </select>
           </label>
           <label data-act="set toggle step cycle">Key <input name="key" list="key-list" placeholder="radio.thetis.rx1.vfo.a.freq"></label>
+          <p data-act="set toggle step cycle" class="hint" id="key-hint"></p>
           <label data-act="set">Value <input name="value" placeholder="empty = control position; {pressed} = on while held"></label>
           <label data-act="step">Step size <input name="step" type="number" step="any" value="10"></label>
           <label data-act="step">Limits <span class="pair"><input name="min" type="number" step="any" placeholder="min"> to <input name="max" type="number" step="any" placeholder="max"></span></label>
           <label data-act="step" class="check"><input type="checkbox" name="accel" checked> Accelerate when turned fast</label>
           <label data-act="cycle">Values <input name="values" placeholder="LSB, USB, CWU, AM"></label>
           <label data-act="raw mqtt_publish http_request">Endpoint <select name="endpoint"></select></label>
-          <label data-act="raw">Command <input name="command" placeholder="ZZTU1;  ({value} = control value)"></label>
+          <label data-act="raw">Command <input name="command" list="cmd-list" placeholder="ZZTU1;  ({value} = control value)"></label>
+          <p data-act="raw" class="hint" id="cmd-hint"></p>
           <label data-act="mqtt_publish">Topic <input name="topic" placeholder="shack/amp/power"></label>
           <label data-act="mqtt_publish">Payload <input name="payload" placeholder="{value}"></label>
           <label data-act="mqtt_publish" class="check"><input type="checkbox" name="retain"> Retain</label>
@@ -181,8 +184,27 @@
       </aside>
     </div>
   </section>
+  <!-- Commands -->
+  <section id="tab-commands" class="tab">
+    <div class="toolbar">
+      <input id="cmd-filter" type="search" placeholder="Search commands, e.g. band, noise, ZZBD…">
+      <select id="cmd-kind">
+        <option value="keys">Midi2CAT keys (set, toggle, step, cycle)</option>
+        <option value="tci">TCI commands (raw)</option>
+        <option value="cat">Thetis / Kenwood CAT (raw)</option>
+        <option value="rigctld">Hamlib rigctld (raw)</option>
+      </select>
+      <span class="muted small">Click a row to copy it.</span>
+    </div>
+    <p class="muted small" id="cmd-intro"></p>
+    <table class="list cmds">
+      <thead><tr><th>Command</th><th>What it does</th><th>Values</th></tr></thead>
+      <tbody id="cmd-body"></tbody>
+    </table>
+  </section>
 </main>
 <datalist id="key-list"></datalist>
+<datalist id="cmd-list"></datalist>
 <script src="/app.js"></script>
 </body>
 </html>

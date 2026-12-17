@@ -84,6 +84,10 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
             "/style.css",
             get(|| async { static_file("text/css", STYLE_CSS) }),
         )
+        .route(
+            "/commands.json",
+            get(|| async { static_file("application/json", COMMANDS_JSON) }),
+        )
         .route("/api/state", get(all_state))
         .route("/api/state/{key}", get(one_state).put(set_state))
         .route("/api/mappings", post(add_mapping))
@@ -125,6 +129,8 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
+/// Command reference, built by tools/build_catalog.py.
+const COMMANDS_JSON: &str = include_str!("../web/commands.json");
 
 fn static_file(mime: &'static str, body: &'static str) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, mime)], body)

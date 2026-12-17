@@ -147,3 +147,10 @@ table.state td.val input { width: 100%; font: 12px var(--mono); }
   .monitor .row .src { display: none; }
   .monitor .row .k { display: none; }
 }
+
+.hint { margin: -6px 0 4px; font-size: 12px; color: var(--muted); grid-column: 1 / -1; min-height: 0; }
+.hint:empty { display: none; }
+.hint b { color: inherit; }
+table.cmds td:first-child { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
+table.cmds tr { cursor: pointer; }
+table.cmds td.vals { color: var(--muted); font-size: 12px; }

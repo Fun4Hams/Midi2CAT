@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build crates/midi2cat/web/commands.json, the command reference of the web UI.
+
+Usage: tools/build_catalog.py <path to an OpenHPSDR-Thetis checkout>
+
+The Thetis ZZ/Kenwood CAT list comes from Thetis's own source
+(Console/CAT/CATCommands.cs comments and CATStructs.xml, GPL). Everything
+else is written here by hand.
+"""
+import json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "..", "crates", "midi2cat", "web", "commands.json")
+
+# --- Midi2CAT state keys (radio.<endpoint>.<key>) -----------------------------
+# (key, description, values/unit, which endpoint kinds support it)
+ALL = ["tci", "kenwood", "rigctld"]
+TCI = ["tci"]
+KEYS = [
+    ("rx1.vfo.a.freq", "Frequency of VFO A of receiver 1", "Hz", ALL),
+    ("rx1.vfo.b.freq", "Frequency of VFO B of receiver 1 (TCI: second channel)", "Hz", ALL),
+    ("rx2.vfo.a.freq", "Frequency of receiver 2", "Hz", TCI),
+    ("rx1.vfo.a.if", "IF offset of the channel (read only)", "Hz", TCI),
+    ("rx1.mode", "Operating mode", "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, DIGL, DIGU, DRM, SPEC", ALL),
+    ("rx1.filter.low", "Lower filter edge", "Hz", TCI),
+    ("rx1.filter.high", "Upper filter edge", "Hz", TCI),
+    ("rx1.filter.width", "Filter width; keeps the edge at the carrier", "Hz", TCI),
+    ("volume", "Master volume (AF gain)", "0..1", ALL),
+    ("rx1.volume", "Volume of receiver 1", "0..1", TCI),
+    ("mute", "Mute all audio", "true/false", ALL),
+    ("rx1.mute", "Mute receiver 1", "true/false", TCI),
+    ("rx1.nr", "Noise reduction on/off (NR1)", "true/false", ALL),
+    ("rx1.nr_level", "Which noise reduction (Thetis); 0 switches it off", "0..4 (NR, NR2, NR3, NR4)", TCI),
+    ("rx1.nb", "Noise blanker on/off", "true/false", ALL),
+    ("rx1.nb_level", "Which noise blanker (Thetis); 0 switches it off", "0..2", TCI),
+    ("rx1.nb2", "Second noise blanker (Zeus)", "true/false", TCI),
+    ("rx1.nb_param", "Noise blanker level (AetherSDR)", "0..100", TCI),
+    ("rx1.anf", "Automatic notch filter", "true/false", ["tci", "rigctld"]),
+    ("rx1.anc", "Automatic noise canceller", "true/false", TCI),
+    ("rx1.apf", "Audio peak filter (CW)", "true/false", TCI),
+    ("rx1.bin", "Binaural (pseudo stereo)", "true/false", TCI),
+    ("rx1.dse", "Digital surround effect", "true/false", TCI),
+    ("rx1.nf", "Manual notch filters", "true/false", TCI),
+    ("rx1.enable", "Receiver on/off", "true/false", TCI),
+    ("rx1.sql", "Squelch on/off", "true/false", TCI),
+    ("rx1.sql_level", "Squelch threshold", "dB", TCI),
+    ("rx1.rit", "RIT on/off", "true/false", TCI),
+    ("rx1.rit_offset", "RIT offset", "Hz", TCI),
+    ("rx1.xit", "XIT on/off", "true/false", TCI),
+    ("rx1.xit_offset", "XIT offset", "Hz", TCI),
+    ("rx1.split", "Split operation", "true/false", ALL),
+    ("rx1.dds", "Centre (DDS) frequency of the panorama", "Hz", TCI),
+    ("rx1.agc", "AGC mode", "off, fast, normal, slow, long, custom", TCI),
+    ("rx1.agc_gain", "AGC gain / RF gain", "dB", TCI),
+    ("rx1.agc_auto", "Automatic AGC (Thetis)", "true/false", TCI),
+    ("rx1.att", "Step attenuator (Thetis)", "dB", TCI),
+    ("rx1.att_enable", "Step attenuator on/off (Thetis)", "true/false", TCI),
+    ("rx1.preamp_att", "Preamp / attenuator setting (Thetis)", "dB", TCI),
+    ("rx1.preamp", "Preamplifier (Zeus)", "dB", TCI),
+    ("rx1.attenuator", "Attenuator (Zeus)", "dB", TCI),
+    ("rx1.antenna", "RX antenna (Zeus)", "0..2 = ANT1..3", TCI),
+    ("rx1.ctun", "Click tune / CTUN (Thetis)", "true/false", TCI),
+    ("rx1.fm_deviation", "FM deviation (Thetis)", "Hz", TCI),
+    ("rx1.lock", "Lock the receiver's tuning", "true/false", TCI),
+    ("rx1.vfo.a.lock", "Lock one VFO", "true/false", TCI),
+    ("rx1.vfo.a.balance", "Audio balance of the channel", "dB", TCI),
+    ("rx1.tx_enable", "Whether this receiver can transmit (read only)", "true/false", TCI),
+    ("vfo.sync", "Keep VFO A and B in sync (Thetis)", "true/false", TCI),
+    ("vfo.swap", "Swap VFO A and B (Thetis); set to anything", "", TCI),
+    ("tx.ptt", "Transmit (PTT)", "true/false", ALL),
+    ("tx.tune", "Tune carrier", "true/false", ["tci", "kenwood"]),
+    ("tx.drive", "TX drive / power", "0..100", ALL),
+    ("tx.tune_drive", "Drive while tuning", "0..100", TCI),
+    ("tx.freq", "TX frequency (read only)", "Hz", TCI),
+    ("tx.monitor", "TX monitor on/off", "true/false", TCI),
+    ("tx.monitor_volume", "TX monitor volume", "0..1", TCI),
+    ("tx.profile", "TX profile name (Thetis)", "text", TCI),
+    ("tx.filter.low", "TX filter low edge (Thetis, read only)", "Hz", TCI),
+    ("tx.filter.high", "TX filter high edge (Thetis, read only)", "Hz", TCI),
+    ("tx.mic_level", "Microphone level (AetherSDR)", "0..100", TCI),
+    ("tx.gain", "TCI TX audio gain (AetherSDR)", "0..100", TCI),
+    ("cw.speed", "CW keyer speed", "WPM", TCI),
+    ("cw.macro_speed", "CW macro speed", "WPM", TCI),
+    ("cw.macro_stop", "Stop sending a CW macro; set to anything", "", TCI),
+    ("digl_offset", "DIGL offset", "Hz", TCI),
+    ("digu_offset", "DIGU offset", "Hz", TCI),
+    ("rx1.meter.s", "S-meter (read only)", "dBm", ALL),
+    ("rx1.meter.s_avg", "S-meter average (Thetis, read only)", "dBm", TCI),
+    ("rx1.meter.s_peak", "S-meter peak (Thetis, read only)", "dBm", TCI),
+    ("tx.meter.power", "Forward power (read only)", "W", ALL),
+    ("tx.meter.power_peak", "Peak power (read only)", "W", TCI),
+    ("tx.meter.swr", "SWR (read only)", "", ["tci", "rigctld"]),
+    ("tx.meter.mic", "Mic level (read only)", "dB", TCI),
+    ("info.device", "Radio model (read only)", "text", TCI),
+    ("info.protocol", "TCI protocol name and version (read only)", "text", TCI),
+    ("tci.<command>", "Any other TCI command, e.g. tci.rx_fancy_enable.0", "as the command", TCI),
+    ("cat.<COMMAND>", "Any other CAT command, e.g. cat.ZZAP", "as the command", ["kenwood"]),
+]
+
+# --- TCI commands (raw), descriptions written for Midi2CAT ------------------
+TCI_CMDS = [
+    ("vfo", "rx,channel,freq", "Set or report the frequency of a channel (VFO) in Hz"),
+    ("modulation", "rx,mode", "Set or report the mode (lsb, usb, cw, am, nfm, digu, …)"),
+    ("rx_filter_band", "rx,low,high", "Set or report the receive filter edges in Hz"),
+    ("trx", "rx,on[,source]", "Transmit on/off"),
+    ("tune", "rx,on", "Tune carrier on/off"),
+    ("drive", "[rx,]0..100", "TX drive"),
+    ("tune_drive", "[rx,]0..100", "Drive while tuning"),
+    ("volume", "dB", "Master volume (−60..0 dB)"),
+    ("rx_volume", "rx,channel,dB", "Volume of a receiver"),
+    ("mute", "on", "Mute all audio"),
+    ("rx_mute", "rx,on", "Mute a receiver"),
+    ("rx_nr_enable", "rx,on", "Noise reduction"),
+    ("rx_nb_enable", "rx,on", "Noise blanker"),
+    ("rx_nb_param", "rx,level,…", "Noise blanker parameters"),
+    ("rx_anf_enable", "rx,on", "Automatic notch filter"),
+    ("rx_anc_enable", "rx,on", "Automatic noise canceller"),
+    ("rx_apf_enable", "rx,on", "Audio peak filter"),
+    ("rx_bin_enable", "rx,on", "Binaural audio"),
+    ("rx_dse_enable", "rx,on", "Digital surround"),
+    ("rx_nf_enable", "rx,on", "Manual notch filters"),
+    ("rx_enable", "rx,on", "Receiver on/off"),
+    ("rx_channel_enable", "rx,channel,on", "Second channel (VFO B) on/off"),
+    ("rx_balance", "rx,channel,dB", "Audio balance"),
+    ("sql_enable", "rx,on", "Squelch on/off"),
+    ("sql_level", "rx,dB", "Squelch threshold"),
+    ("rit_enable", "rx,on", "RIT on/off"),
+    ("rit_offset", "rx,Hz", "RIT offset"),
+    ("xit_enable", "rx,on", "XIT on/off"),
+    ("xit_offset", "rx,Hz", "XIT offset"),
+    ("split_enable", "rx,on", "Split"),
+    ("dds", "rx,Hz", "Centre frequency of the panorama"),
+    ("if", "rx,channel,Hz", "IF offset of a channel"),
+    ("if_limits", "min,max", "Allowed IF range (from the radio)"),
+    ("agc_mode", "rx,mode", "AGC mode: off, fast, normal, slow, long, custom"),
+    ("agc_gain", "rx,dB", "AGC gain"),
+    ("lock", "rx,on", "Lock tuning"),
+    ("vfo_lock", "rx,channel,on", "Lock one VFO"),
+    ("mon_enable", "on", "TX monitor"),
+    ("mon_volume", "dB", "TX monitor volume"),
+    ("cw_keyer_speed", "wpm", "CW keyer speed"),
+    ("cw_macros_speed", "wpm", "CW macro speed"),
+    ("cw_macros_speed_up", "step", "Increase CW macro speed"),
+    ("cw_macros_speed_down", "step", "Decrease CW macro speed"),
+    ("cw_macros_delay", "ms", "Delay before a CW macro"),
+    ("cw_macros", "rx,text", "Send text as CW"),
+    ("cw_msg", "rx,before,callsign,after", "Send a CW message with a callsign"),
+    ("cw_macros_stop", "", "Stop sending CW"),
+    ("digl_offset", "Hz", "DIGL offset"),
+    ("digu_offset", "Hz", "DIGU offset"),
+    ("ctcss_enable", "rx,on", "CTCSS on/off"),
+    ("ctcss_mode", "rx,mode", "CTCSS mode"),
+    ("ctcss_rx_tone", "rx,index", "CTCSS receive tone"),
+    ("ctcss_tx_tone", "rx,index", "CTCSS transmit tone"),
+    ("ctcss_level", "rx,level", "CTCSS level"),
+    ("rx_sensors_enable", "on,ms", "Ask for S-meter reports every ms"),
+    ("tx_sensors_enable", "on,ms", "Ask for TX meter reports every ms"),
+    ("spot", "call,mode,Hz,color,text", "Put a spot on the panorama"),
+    ("spot_delete", "call", "Remove a spot"),
+    ("spot_clear", "", "Remove all spots"),
+    ("app_focus", "on", "Bring the SDR program to the front"),
+    ("audio_samplerate", "Hz", "Sample rate of the audio stream"),
+    ("audio_start", "rx", "Start the audio stream"),
+    ("audio_stop", "rx", "Stop the audio stream"),
+    ("tx_footswitch", "rx,on", "Footswitch state (read only)"),
+    ("start", "", "Start the radio"),
+    ("stop", "", "Stop the radio"),
+    # Thetis
+    ("rx_nr_enable_ex", "rx,on,1..4", "Thetis: pick NR, NR2, NR3 or NR4"),
+    ("rx_nb_enable_ex", "rx,on,1..2", "Thetis: pick NB or NB2"),
+    ("agc_auto_ex", "rx,on", "Thetis: automatic AGC"),
+    ("rx_step_att_ex", "rx,dB", "Thetis: step attenuator"),
+    ("rx_step_att_enabled_ex", "rx,on", "Thetis: step attenuator on/off"),
+    ("rx_preamp_att_ex", "rx,dB", "Thetis: preamp / attenuator"),
+    ("rx_ctun_ex", "rx,on", "Thetis: click tune"),
+    ("fm_deviation_ex", "rx,Hz", "Thetis: FM deviation"),
+    ("vfo_sync_ex", "on", "Thetis: keep VFO A and B in sync"),
+    ("vfo_swap_ex", "", "Thetis: swap VFO A and B"),
+    ("tx_profile_ex", "name", "Thetis: TX profile"),
+    ("tx_filter_band_ex", "low,high", "Thetis: TX filter (read only)"),
+    ("rx_channel_sensors_ex", "rx,channel,dBm,avg,peak", "Thetis: S-meter values"),
+    # AetherSDR / Zeus
+    ("mic_level", "0..100", "AetherSDR: microphone level"),
+    ("tx_gain", "0..100", "AetherSDR: TCI TX audio gain"),
+    ("rx_nb2_enable", "rx,on", "Zeus: second noise blanker"),
+    ("preamp", "rx,dB", "Zeus: preamplifier"),
+    ("attenuator", "rx,dB", "Zeus: attenuator"),
+    ("rx_antenna", "rx,0..2", "Zeus: receive antenna"),
+]
+
+# --- Hamlib rigctld (raw) ----------------------------------------------------
+RIGCTLD = [
+    ("F <Hz>", "Set frequency", "f"),
+    ("M <mode> <passband>", "Set mode, e.g. M USB 0 (0 = keep passband)", "m"),
+    ("V <VFOA|VFOB>", "Select VFO", "v"),
+    ("T <0|1>", "PTT off/on", "t"),
+    ("S <0|1> <VFOB>", "Split off/on with the TX VFO", "s"),
+    ("I <Hz>", "Set split TX frequency", "i"),
+    ("L <level> <value>", "Set a level: AF, RF, SQL, RFPOWER (0..1), MICGAIN, KEYSPD, NR, AGC, ATT, PREAMP …", "l <level>"),
+    ("U <func> <0|1>", "Switch a function: NB, NR, ANF, MUTE, COMP, VOX, TUNER, LOCK, RIT, XIT …", "u <func>"),
+    ("J <Hz>", "RIT offset", "j"),
+    ("Z <Hz>", "XIT offset", "z"),
+    ("G <op>", "VFO operation: CPY, XCHG, UP, DOWN, BAND_UP, BAND_DOWN, TUNE …", ""),
+    ("b <text>", "Send CW text", ""),
+    ("E <ch>", "Select memory channel", "e"),
+]
+
+# Value hints for a few ZZ commands (from the Thetis source).
+ZZ_VALUES = {
+    "ZZMD": "00 LSB, 01 USB, 02 DSB, 03 CWL, 04 CWU, 05 FM, 06 AM, 07 DIGU, 08 SPEC, 09 DIGL, 10 SAM, 11 DRM",
+    "ZZME": "as ZZMD (RX2)",
+    "ZZBS": "band in metres: 160, 080, 060, 040, 030, 020, 017, 015, 012, 010, 006, 002, 888 (GEN), 999 (WWV)",
+    "ZZBT": "as ZZBS (RX2)",
+    "ZZFA": "11 digits, Hz",
+    "ZZFB": "11 digits, Hz",
+    "ZZGT": "0 fixed, 1 long, 2 slow, 3 med, 4 fast, 5 custom",
+    "ZZNR": "0 off, 1 on",
+    "ZZNA": "0 off, 1 on",
+    "ZZTX": "0 RX, 1 TX",
+    "ZZTU": "0 off, 1 tune",
+}
+
+
+def zz_commands(thetis):
+    cat = os.path.join(thetis, "Project Files", "Source", "Console", "CAT")
+    src = open(os.path.join(cat, "CATCommands.cs"), encoding="utf-8", errors="replace").read().splitlines()
+    comments = {}
+    for i, line in enumerate(src):
+        m = re.match(r"\s*public string ((?:ZZ)?[A-Z][A-Z0-9])\s*\(", line)
+        if not m or m.group(1) in comments:
+            continue
+        com, j = [], i - 1
+        while j >= 0 and len(com) < 6:
+            t = src[j].strip()
+            if t.startswith("//"):
+                com.insert(0, t.lstrip("/").strip())
+            elif t or com:
+                break
+            j -= 1
+        com = [c for c in com if c and not re.match(r"^(\[|MW0LGE|-?W2PA|G8NJJ|OBSOLETE|added|modified|todo)", c, re.I)]
+        text = re.sub(r"\s+", " ", " ".join(com)).strip()
+        text = re.split(r"\s*</?(summary|param|returns)", text)[0]  # XML doc comments
+        text = re.sub(r"\b(MW0LGE|W2PA|G8NJJ)[_\w.\[\]]*", "", text)
+        text = re.sub(r"\s+", " ", text).strip(" -:")
+        if text:
+            comments[m.group(1)] = text
+    xml = open(os.path.join(cat, "CATStructs.xml"), encoding="utf-8").read()
+    out = []
+    for code, desc, active, nset, nget, nans in re.findall(
+        r'<catstruct code="(\w+)">\s*<desc>(.*?)</desc>\s*<active>(\w+)</active>\s*'
+        r"<nsetparms>(-?\d+)</nsetparms>\s*<ngetparms>(-?\d+)</ngetparms>\s*<nansparms>(-?\d+)</nansparms>", xml):
+        if active != "true":
+            continue
+        nset, nans = int(nset), int(nans)
+        text = comments.get(code) or desc[:1].upper() + desc[1:]
+        if nset == 0 and nans <= 0:
+            usage = f"{code};"
+        elif nset > 0:
+            usage = f"{code}{'n' * nset};" if nset <= 12 else f"{code}<{nset} characters>;"
+        else:
+            usage = ""
+        out.append({
+            "cmd": code,
+            "desc": text,
+            "usage": usage,
+            "read": f"{code};" if nans > 0 else "",
+            "values": ZZ_VALUES.get(code, ""),
+            "dialect": "zz" if code.startswith("ZZ") else "ts2000",
+        })
+    out.sort(key=lambda c: c["cmd"])
+    return out
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    data = {
+        "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in KEYS],
+        "tci": [{"cmd": c, "args": a, "desc": d, "usage": f"{c}:{a};" if a else f"{c};"} for c, a, d in TCI_CMDS],
+        "cat": zz_commands(sys.argv[1]),
+        "rigctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in RIGCTLD],
+    }
+    with open(OUT, "w") as f:
+        json.dump(data, f, indent=0, ensure_ascii=False)
+        f.write("\n")
+    print(f"{OUT}: {len(data['keys'])} keys, {len(data['tci'])} TCI, {len(data['cat'])} CAT, {len(data['rigctld'])} rigctld")
+
+
+main()
