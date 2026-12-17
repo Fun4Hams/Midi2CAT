@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod demo;
+mod runtime;
+mod tci_client;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -34,6 +36,13 @@ enum Command {
     },
     /// Load and validate a profile.
     Check { profile: PathBuf },
+    /// Run the bridge with a profile.
+    Run {
+        profile: PathBuf,
+        /// Print MIDI, state changes and protocol traffic.
+        #[arg(short, long)]
+        verbose: bool,
+    },
     /// Try the X-Touch One (in "CChg"/"CChgRel" mode) without a radio.
     DemoXtouchOne {
         #[arg(short, long, default_value = "X-Touch One")]
@@ -49,6 +58,7 @@ fn main() -> Result<()> {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
         Command::Check { profile } => check(profile),
+        Command::Run { profile, verbose } => runtime::run(&profile, verbose),
         Command::DemoXtouchOne { port, device_id } => demo::run(&port, device_id),
     }
 }

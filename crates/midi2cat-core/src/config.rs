@@ -206,6 +206,10 @@ pub enum Action {
         snap: bool,
         #[serde(default)]
         acceleration: Option<AccelerationConfig>,
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
     },
     Toggle(String),
     Cycle {
@@ -265,9 +269,13 @@ pub struct FeedbackOutput {
     pub bar: Option<BarOutput>,
     #[serde(default)]
     pub fader: Option<FaderOutput>,
-    /// Named display of the surface profile, e.g. `scribble` or `segments`.
+    /// Named display of the surface profile, e.g. `lcd` or `segments`.
+    /// For two-line displays, `|` separates the lines.
     #[serde(default)]
     pub display: Option<String>,
+    /// Backlight colour for displays that have one.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,6 +306,15 @@ pub struct BarOutput {
 pub struct FaderOutput {
     #[serde(default)]
     pub curve: Curve,
+    /// Value range of the state key mapped to the full fader travel.
+    #[serde(default)]
+    pub range: Option<(f64, f64)>,
+    /// Fader position as a 7-bit CC; without it a 14-bit pitch bend is sent.
+    #[serde(default)]
+    pub cc: Option<u8>,
+    /// Touch-sensor note: the motor is not driven while it is held.
+    #[serde(default)]
+    pub touch_note: Option<u8>,
 }
 
 impl Profile {

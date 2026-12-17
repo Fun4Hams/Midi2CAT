@@ -8,6 +8,9 @@
 pub mod config;
 pub mod curve;
 pub mod encoder;
+pub mod engine;
+pub mod expr;
 pub mod midi;
 pub mod state;
+pub mod tci;
 pub mod xtouch;

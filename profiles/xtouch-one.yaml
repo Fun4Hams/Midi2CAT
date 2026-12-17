@@ -16,6 +16,8 @@ controls:
   footswitch:   { cc: 64, press: 127, release: 0 }
 
 outputs:
+  # LED colours are fixed per button (yellow, green, blue or red); only
+  # off / blink / on can be controlled.
   button_led:   { cc: [0, 34], off: 0, blink: 64, on: 127 }
   fader_motor:  { cc: 70, range: [0, 127] }
   encoder_ring: { cc: 80, range: [0, 127] }   # one LED lit, left to right

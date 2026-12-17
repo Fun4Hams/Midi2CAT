@@ -1,0 +1,960 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The mapping engine: MIDI in → actions → state changes → feedback.
+//!
+//! The engine is pure logic. It is fed MIDI messages, state updates from
+//! endpoints and clock ticks, and returns [`Effect`]s for the I/O layer to
+//! carry out. Times are monotonic milliseconds supplied by the caller,
+//! which makes the engine fully testable.
+
+use crate::config::{
+    Action, ButtonMode, Control, Feedback, Input, Mapping, PressType, Profile, Surface,
+};
+use crate::curve::{Takeover, TakeoverState};
+use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
+use crate::expr::{eval_condition, format_value, render_template, template_keys};
+use crate::midi::MidiMessage;
+use crate::state::{StateStore, Value};
+use crate::xtouch::{self, LcdColor};
+use std::collections::{HashMap, HashSet};
+
+/// Something the I/O layer has to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Send raw MIDI bytes to a surface.
+    Midi { surface: String, bytes: Vec<u8> },
+    /// Set a canonical key on an endpoint (`key` is the full state key).
+    Set {
+        endpoint: String,
+        key: String,
+        value: Value,
+    },
+    /// Send a raw protocol command to an endpoint.
+    Raw { endpoint: String, command: String },
+    MqttPublish {
+        endpoint: String,
+        topic: String,
+        payload: String,
+        retain: bool,
+    },
+    Http {
+        endpoint: String,
+        method: String,
+        path: String,
+        body: Option<String>,
+    },
+    /// Something worth showing in the monitor.
+    Log(String),
+}
+
+/// After the engine changes a key, read-backs that differ are ignored for
+/// this long, so stale echoes cannot pull a jog wheel or fader back.
+pub const ECHO_HOLD_MS: f64 = 300.0;
+/// Motor faders are not moved for this long after their own movement.
+pub const FADER_HOLD_MS: f64 = 500.0;
+const DOUBLE_PRESS_MS: f64 = 350.0;
+
+#[derive(Default)]
+struct MappingRt {
+    decoder: Option<RelativeDecoder>,
+    accel: Option<Accelerator>,
+    takeover: TakeoverState,
+    pressed_at: Option<f64>,
+    long_fired: bool,
+    last_press: Option<f64>,
+}
+
+/// What the matched control delivered.
+#[derive(Debug, Clone, Copy)]
+struct Hit {
+    raw: u8,
+    norm: f64,
+    pressed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Ctx {
+    pressed: bool,
+    value: Option<f64>,
+    ticks: i32,
+    now: f64,
+}
+
+struct FeedbackRt {
+    rule: Feedback,
+    deps: Vec<String>,
+}
+
+pub struct Engine {
+    profile: Profile,
+    state: StateStore,
+    rt: Vec<MappingRt>,
+    feedback: Vec<FeedbackRt>,
+    local_set_ms: HashMap<String, f64>,
+    out_cache: HashMap<String, Vec<u8>>,
+    touched: HashSet<(String, u8)>,
+}
+
+impl Engine {
+    pub fn new(profile: Profile) -> Self {
+        let rt = profile
+            .mappings
+            .iter()
+            .map(|m| {
+                let mut r = MappingRt::default();
+                if let Control::Relative { encoding } = &m.control {
+                    r.decoder = Some(RelativeDecoder::new(encoding.clone()));
+                }
+                if let Some(cfg) = find_acceleration(&m.action) {
+                    r.accel = Some(Accelerator::new(cfg));
+                }
+                r
+            })
+            .collect();
+        let feedback = profile
+            .feedback
+            .iter()
+            .map(|f| {
+                let mut deps = Vec::new();
+                if let Some(k) = &f.key {
+                    deps.push(k.clone());
+                }
+                if let Some(t) = &f.text {
+                    deps.extend(template_keys(t));
+                }
+                if let Some(cond) = f.output.led.as_ref().and_then(|l| l.blink_when.as_ref()) {
+                    deps.push(condition_key(cond));
+                }
+                FeedbackRt {
+                    rule: f.clone(),
+                    deps,
+                }
+            })
+            .collect();
+        Self {
+            profile,
+            state: StateStore::default(),
+            rt,
+            feedback,
+            local_set_ms: HashMap::new(),
+            out_cache: HashMap::new(),
+            touched: HashSet::new(),
+        }
+    }
+
+    pub fn state(&self) -> &StateStore {
+        &self.state
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// Render every feedback rule once (startup, reconnect of a surface).
+    pub fn refresh_all(&mut self, surface: Option<&str>, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for i in 0..self.feedback.len() {
+            if surface.is_some_and(|s| s != self.feedback[i].rule.output.surface) {
+                continue;
+            }
+            self.render_feedback(i, now, true, &mut fx);
+        }
+        fx
+    }
+
+    /// A MIDI message arrived from `surface`.
+    pub fn handle_midi(&mut self, surface: &str, msg: &MidiMessage, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        self.track_touch(surface, msg, now, &mut fx);
+        for idx in 0..self.profile.mappings.len() {
+            let m = &self.profile.mappings[idx];
+            let Some(hit) = match_input(&m.input, surface, msg) else {
+                continue;
+            };
+            if let Some(cond) = &m.when {
+                if !eval_condition(cond, &self.state) {
+                    continue;
+                }
+            }
+            let m = m.clone();
+            self.run_mapping(idx, &m, hit, now, &mut fx);
+        }
+        fx
+    }
+
+    /// A state update arrived from an endpoint (or from MQTT/HTTP).
+    pub fn handle_state(&mut self, key: &str, value: Value, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        if let Some(t) = self.local_set_ms.get(key) {
+            if now - t < ECHO_HOLD_MS && self.state.get(key) != Some(&value) {
+                return fx;
+            }
+        }
+        if self.state.set(key, value) {
+            for (i, m) in self.profile.mappings.iter().enumerate() {
+                if action_key(&m.action) == Some(key) {
+                    self.rt[i].takeover.value_changed_externally();
+                }
+            }
+            self.feedback_for(key, now, &mut fx);
+        }
+        fx
+    }
+
+    /// Call regularly (e.g. every 20 ms) for long presses.
+    pub fn tick(&mut self, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for idx in 0..self.profile.mappings.len() {
+            let m = &self.profile.mappings[idx];
+            if let Control::Button {
+                on: PressType::Long,
+                long_ms,
+                ..
+            } = m.control
+            {
+                let r = &self.rt[idx];
+                if let Some(t) = r.pressed_at {
+                    if !r.long_fired && now - t >= long_ms as f64 {
+                        self.rt[idx].long_fired = true;
+                        let action = m.action.clone();
+                        let ctx = Ctx {
+                            pressed: true,
+                            now,
+                            ..Default::default()
+                        };
+                        self.run_action(idx, &action, ctx, &mut fx);
+                    }
+                }
+            }
+        }
+        fx
+    }
+
+    fn track_touch(&mut self, surface: &str, msg: &MidiMessage, now: f64, fx: &mut Vec<Effect>) {
+        let (note, down) = match *msg {
+            MidiMessage::NoteOn { note, .. } => (note, true),
+            MidiMessage::NoteOff { note, .. } => (note, false),
+            _ => return,
+        };
+        let is_touch = self.feedback.iter().any(|f| {
+            f.rule.output.surface == surface
+                && f.rule.output.fader.as_ref().and_then(|x| x.touch_note) == Some(note)
+        });
+        if !is_touch {
+            return;
+        }
+        let k = (surface.to_string(), note);
+        if down {
+            self.touched.insert(k);
+        } else {
+            self.touched.remove(&k);
+            // Put the fader where the value really is.
+            for i in 0..self.feedback.len() {
+                let o = &self.feedback[i].rule.output;
+                if o.surface == surface && o.fader.as_ref().and_then(|x| x.touch_note) == Some(note)
+                {
+                    self.render_feedback(i, now + FADER_HOLD_MS, true, fx);
+                }
+            }
+        }
+    }
+
+    fn run_mapping(&mut self, idx: usize, m: &Mapping, hit: Hit, now: f64, fx: &mut Vec<Effect>) {
+        match &m.control {
+            Control::Button { mode, on, .. } => {
+                let pressed = hit.pressed.unwrap_or(hit.raw >= 64);
+                let r = &mut self.rt[idx];
+                let held_for = r.pressed_at.map(|t| now - t);
+                let double = pressed && r.last_press.is_some_and(|t| now - t < DOUBLE_PRESS_MS);
+                if pressed {
+                    r.pressed_at = Some(now);
+                    r.long_fired = false;
+                    r.last_press = Some(now);
+                } else {
+                    r.pressed_at = None;
+                }
+                let long_ms = match m.control {
+                    Control::Button { long_ms, .. } => long_ms as f64,
+                    _ => 0.0,
+                };
+                let fire = match on {
+                    PressType::Press => {
+                        pressed || (*mode == ButtonMode::Momentary && uses_pressed(&m.action))
+                    }
+                    PressType::Release => !pressed,
+                    PressType::Short => !pressed && held_for.is_some_and(|d| d < long_ms),
+                    PressType::Long => false, // handled in tick()
+                    PressType::Double => double,
+                };
+                if !fire {
+                    return;
+                }
+                let ctx = Ctx {
+                    pressed,
+                    value: Some(hit.norm),
+                    now,
+                    ..Default::default()
+                };
+                if *mode == ButtonMode::Latching {
+                    if let Action::Set {
+                        key,
+                        value: Some(v),
+                    } = &m.action
+                    {
+                        if v.contains("{pressed}") {
+                            let a = Action::Toggle(key.clone());
+                            self.run_action(idx, &a, ctx, fx);
+                            return;
+                        }
+                    }
+                }
+                self.run_action(idx, &m.action, ctx, fx);
+            }
+            Control::Absolute {
+                curve,
+                takeover,
+                invert,
+                range,
+            } => {
+                let mut pos = hit.norm;
+                if *invert {
+                    pos = 1.0 - pos;
+                }
+                let (lo, hi) = range.unwrap_or((0.0, 1.0));
+                if *takeover != Takeover::Jump {
+                    if let Some(cur) = action_key(&m.action)
+                        .and_then(|k| self.state.get(k))
+                        .and_then(Value::as_f64)
+                    {
+                        let cur_pos = curve.inverse(((cur - lo) / (hi - lo)).clamp(0.0, 1.0));
+                        if self.rt[idx]
+                            .takeover
+                            .filter(*takeover, pos, cur_pos, 0.02)
+                            .is_none()
+                        {
+                            return;
+                        }
+                    }
+                }
+                let value = lo + curve.apply(pos) * (hi - lo);
+                let ctx = Ctx {
+                    pressed: true,
+                    value: Some(value),
+                    now,
+                    ..Default::default()
+                };
+                self.run_action(idx, &m.action, ctx, fx);
+            }
+            Control::Relative { .. } => {
+                let ticks = self.rt[idx]
+                    .decoder
+                    .as_mut()
+                    .map(|d| d.decode(hit.raw))
+                    .unwrap_or(0);
+                if ticks == 0 {
+                    return;
+                }
+                let ctx = Ctx {
+                    pressed: true,
+                    ticks,
+                    now,
+                    ..Default::default()
+                };
+                self.run_action(idx, &m.action, ctx, fx);
+            }
+        }
+    }
+
+    fn run_action(&mut self, idx: usize, action: &Action, ctx: Ctx, fx: &mut Vec<Effect>) {
+        match action {
+            Action::Set { key, value } => {
+                let v = match value {
+                    None => match ctx.value {
+                        Some(n) => Value::Number(n),
+                        None => return,
+                    },
+                    Some(t) => parse_value_template(t, ctx),
+                };
+                self.set_key(key, v, ctx.now, fx);
+            }
+            Action::Step {
+                key,
+                base,
+                mode_key,
+                snap: do_snap,
+                min,
+                max,
+                ..
+            } => {
+                let Some(cur) = self.state.get(key).and_then(Value::as_f64) else {
+                    fx.push(Effect::Log(format!(
+                        "{key}: current value unknown yet, step ignored"
+                    )));
+                    return;
+                };
+                let mode = mode_key
+                    .as_ref()
+                    .and_then(|k| self.state.get(k))
+                    .map(|v| v.to_string());
+                let step = base.for_mode(mode.as_deref());
+                let moved = match self.rt[idx].accel.as_mut() {
+                    Some(a) => a.apply(ctx.ticks, ctx.now),
+                    None => ctx.ticks as f64,
+                };
+                let mut new = cur + moved * step;
+                if *do_snap {
+                    new = snap(new, step);
+                }
+                if let Some(lo) = min {
+                    new = new.max(*lo);
+                }
+                if let Some(hi) = max {
+                    new = new.min(*hi);
+                }
+                self.set_key(key, Value::Number(new), ctx.now, fx);
+            }
+            Action::Toggle(key) => {
+                let cur = self.state.get(key).map(Value::as_bool).unwrap_or(false);
+                self.set_key(key, Value::Bool(!cur), ctx.now, fx);
+            }
+            Action::Cycle { key, values } => {
+                if values.is_empty() {
+                    return;
+                }
+                let cur = self
+                    .state
+                    .get(key)
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+                let next = values
+                    .iter()
+                    .position(|v| v.eq_ignore_ascii_case(&cur))
+                    .map(|i| (i + 1) % values.len())
+                    .unwrap_or(0);
+                self.set_key(key, Value::Text(values[next].clone()), ctx.now, fx);
+            }
+            Action::Raw { endpoint, command } => {
+                let state = &self.state;
+                let command =
+                    render_template(&command.replace("{value}", &fmt_ctx_value(ctx)), state);
+                fx.push(Effect::Raw {
+                    endpoint: endpoint.clone(),
+                    command,
+                });
+            }
+            Action::MqttPublish {
+                endpoint,
+                topic,
+                payload,
+                retain,
+            } => {
+                let payload = render_template(
+                    &payload.replace("{value}", &fmt_ctx_value(ctx)),
+                    &self.state,
+                );
+                fx.push(Effect::MqttPublish {
+                    endpoint: endpoint.clone(),
+                    topic: topic.clone(),
+                    payload,
+                    retain: *retain,
+                });
+            }
+            Action::HttpRequest {
+                endpoint,
+                method,
+                path,
+                body,
+            } => {
+                let body = body.as_ref().map(|b| {
+                    render_template(&b.replace("{value}", &fmt_ctx_value(ctx)), &self.state)
+                });
+                fx.push(Effect::Http {
+                    endpoint: endpoint.clone(),
+                    method: method.clone(),
+                    path: path.clone(),
+                    body,
+                });
+            }
+            Action::Macro(list) => {
+                for a in list {
+                    self.run_action(idx, a, ctx, fx);
+                }
+            }
+            Action::Script(name) => fx.push(Effect::Log(format!(
+                "script '{name}': scripting not available yet"
+            ))),
+            Action::Layer { set } => {
+                self.set_key("var.layer", Value::Text(set.clone()), ctx.now, fx)
+            }
+        }
+    }
+
+    fn set_key(&mut self, key: &str, value: Value, now: f64, fx: &mut Vec<Effect>) {
+        self.local_set_ms.insert(key.to_string(), now);
+        let changed = self.state.set(key, value.clone());
+        if let Some(endpoint) = key.strip_prefix("radio.").and_then(|r| r.split('.').next()) {
+            fx.push(Effect::Set {
+                endpoint: endpoint.to_string(),
+                key: key.to_string(),
+                value,
+            });
+        }
+        if changed {
+            self.feedback_for(key, now, fx);
+        }
+    }
+
+    fn feedback_for(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
+        for i in 0..self.feedback.len() {
+            if self.feedback[i].deps.iter().any(|d| d == key) {
+                self.render_feedback(i, now, false, fx);
+            }
+        }
+    }
+
+    fn render_feedback(&mut self, i: usize, now: f64, force: bool, fx: &mut Vec<Effect>) {
+        let f = &self.feedback[i].rule;
+        let o = &f.output;
+        let ch = o.channel.unwrap_or(1).clamp(1, 16) - 1;
+        let value = f.key.as_ref().and_then(|k| self.state.get(k));
+        let (addr, bytes) = if let Some(led) = &o.led {
+            let on = value.map(Value::as_bool).unwrap_or(false);
+            let blink = led
+                .blink_when
+                .as_ref()
+                .is_some_and(|c| eval_condition(c, &self.state));
+            let v = if blink {
+                xtouch::LED_BLINK
+            } else if on {
+                xtouch::LED_ON
+            } else {
+                xtouch::LED_OFF
+            };
+            match (led.cc, led.note) {
+                (Some(cc), _) => (format!("cc{ch}/{cc}"), vec![0xB0 | ch, cc, v]),
+                (None, Some(n)) => (format!("note{ch}/{n}"), vec![0x90 | ch, n, v]),
+                _ => return,
+            }
+        } else if let Some(bar) = &o.bar {
+            let n = value.and_then(Value::as_f64).unwrap_or(bar.min);
+            let norm = ((n - bar.min) / (bar.max - bar.min)).clamp(0.0, 1.0);
+            (
+                format!("cc{ch}/{}", bar.cc),
+                vec![0xB0 | ch, bar.cc, (norm * 127.0).round() as u8],
+            )
+        } else if let Some(fader) = &o.fader {
+            if let Some(n) = fader.touch_note {
+                if self.touched.contains(&(o.surface.clone(), n)) {
+                    return;
+                }
+            }
+            if let Some(t) = f.key.as_ref().and_then(|k| self.local_set_ms.get(k)) {
+                if now - t < FADER_HOLD_MS {
+                    return;
+                }
+            }
+            let Some(n) = value.and_then(Value::as_f64) else {
+                return;
+            };
+            let (lo, hi) = fader.range.unwrap_or((0.0, 1.0));
+            let pos = fader.curve.inverse(((n - lo) / (hi - lo)).clamp(0.0, 1.0));
+            match fader.cc {
+                Some(cc) => (
+                    format!("cc{ch}/{cc}"),
+                    vec![0xB0 | ch, cc, (pos * 127.0).round() as u8],
+                ),
+                None => {
+                    let v = (pos * 16383.0).round() as u16;
+                    (
+                        format!("pb{ch}"),
+                        vec![0xE0 | ch, (v & 0x7F) as u8, (v >> 7) as u8],
+                    )
+                }
+            }
+        } else if let Some(display) = &o.display {
+            let text = match (&f.text, &f.key) {
+                (Some(t), _) => render_template(t, &self.state),
+                (None, Some(k)) => format_value(
+                    value,
+                    if k.ends_with("freq") {
+                        Some("freq")
+                    } else {
+                        None
+                    },
+                ),
+                _ => return,
+            };
+            let Some(bytes) = self.display_bytes(&o.surface, display, &text, o.color.as_deref())
+            else {
+                return;
+            };
+            (format!("display/{display}"), bytes)
+        } else {
+            return;
+        };
+        let cache_key = format!("{}/{addr}", o.surface);
+        if !force && self.out_cache.get(&cache_key) == Some(&bytes) {
+            return;
+        }
+        self.out_cache.insert(cache_key, bytes.clone());
+        fx.push(Effect::Midi {
+            surface: o.surface.clone(),
+            bytes,
+        });
+    }
+
+    fn display_bytes(
+        &self,
+        surface: &str,
+        display: &str,
+        text: &str,
+        color: Option<&str>,
+    ) -> Option<Vec<u8>> {
+        let profile = match self.profile.surfaces.get(surface)? {
+            Surface::Midi { profile, .. } | Surface::Xctl { profile, .. } => profile.as_deref(),
+        };
+        match (profile, display) {
+            (Some("xtouch-one"), "segments") => {
+                Some(xtouch::segment_sysex(xtouch::DEFAULT_DEVICE_ID, text))
+            }
+            (Some("xtouch-one"), "lcd") => {
+                let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
+                Some(xtouch::lcd_sysex(
+                    xtouch::DEFAULT_DEVICE_ID,
+                    parse_color(color),
+                    upper.trim(),
+                    lower.trim(),
+                    false,
+                    false,
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn parse_color(c: Option<&str>) -> LcdColor {
+    match c.map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("black") => LcdColor::Black,
+        Some("red") => LcdColor::Red,
+        Some("green") => LcdColor::Green,
+        Some("yellow") => LcdColor::Yellow,
+        Some("blue") => LcdColor::Blue,
+        Some("magenta") => LcdColor::Magenta,
+        Some("cyan") => LcdColor::Cyan,
+        _ => LcdColor::White,
+    }
+}
+
+fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
+    if input.surface != surface {
+        return None;
+    }
+    let ch_ok = |c: u8| input.channel.is_none_or(|want| want == c);
+    match *msg {
+        MidiMessage::ControlChange { channel, cc, value }
+            if input.cc == Some(cc) && ch_ok(channel) =>
+        {
+            Some(Hit {
+                raw: value,
+                norm: value as f64 / 127.0,
+                pressed: None,
+            })
+        }
+        MidiMessage::NoteOn {
+            channel,
+            note,
+            velocity,
+        } if input.note == Some(note) && ch_ok(channel) => Some(Hit {
+            raw: velocity,
+            norm: velocity as f64 / 127.0,
+            pressed: Some(true),
+        }),
+        MidiMessage::NoteOff { channel, note, .. }
+            if input.note == Some(note) && ch_ok(channel) =>
+        {
+            Some(Hit {
+                raw: 0,
+                norm: 0.0,
+                pressed: Some(false),
+            })
+        }
+        MidiMessage::PitchBend { channel, value } if input.pitch_bend && ch_ok(channel) => {
+            Some(Hit {
+                raw: (value >> 7) as u8,
+                norm: value as f64 / 16383.0,
+                pressed: None,
+            })
+        }
+        MidiMessage::ProgramChange { channel, program }
+            if input.program == Some(program) && ch_ok(channel) =>
+        {
+            Some(Hit {
+                raw: 127,
+                norm: 1.0,
+                pressed: Some(true),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn find_acceleration(a: &Action) -> Option<AccelerationConfig> {
+    match a {
+        Action::Step { acceleration, .. } => acceleration.clone(),
+        Action::Macro(list) => list.iter().find_map(find_acceleration),
+        _ => None,
+    }
+}
+
+fn action_key(a: &Action) -> Option<&str> {
+    match a {
+        Action::Set { key, .. } | Action::Step { key, .. } | Action::Cycle { key, .. } => Some(key),
+        Action::Toggle(key) => Some(key),
+        _ => None,
+    }
+}
+
+fn uses_pressed(a: &Action) -> bool {
+    match a {
+        Action::Set { value: Some(v), .. } => v.contains("{pressed}"),
+        Action::Macro(list) => list.iter().any(uses_pressed),
+        _ => false,
+    }
+}
+
+fn condition_key(cond: &str) -> String {
+    let c = cond.trim().trim_start_matches('!');
+    let end = c.find(|ch: char| "=!<> ".contains(ch)).unwrap_or(c.len());
+    c[..end].to_string()
+}
+
+fn fmt_ctx_value(ctx: Ctx) -> String {
+    match ctx.value {
+        Some(v) => format_value(Some(&Value::Number(v)), None),
+        None => ctx.ticks.to_string(),
+    }
+}
+
+fn parse_value_template(t: &str, ctx: Ctx) -> Value {
+    let t = t.trim();
+    match t {
+        "{pressed}" => Value::Bool(ctx.pressed),
+        "{value}" => Value::Number(ctx.value.unwrap_or(0.0)),
+        "true" | "on" => Value::Bool(true),
+        "false" | "off" => Value::Bool(false),
+        _ => t
+            .parse::<f64>()
+            .map(Value::Number)
+            .unwrap_or_else(|_| Value::Text(t.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROFILE: &str = r#"
+surfaces:
+  x1: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+endpoints:
+  sdr: { kind: tci, url: "ws://localhost:40001" }
+mappings:
+  - input: { surface: x1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: radio.sdr.rx1.vfo.a.freq
+        mode_key: radio.sdr.rx1.mode
+        base: { default: 10, CW: 5 }
+        snap: true
+        acceleration: { table: [[0, 1], [6, 5], [11, 25], [16, 100]] }
+  - input: { surface: x1, cc: 70 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: radio.sdr.rx1.volume } }
+  - input: { surface: x1, cc: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: radio.sdr.rx1.nr }
+  - input: { surface: x1, cc: 8 }
+    control: { kind: button }
+    action: { set: { key: radio.sdr.tx.tune, value: "{pressed}" } }
+  - when: var.shift
+    input: { surface: x1, cc: 0 }
+    control: { kind: button }
+    action: { cycle: { key: radio.sdr.rx1.mode, values: [LSB, USB, CW] } }
+  - input: { surface: x1, cc: 1 }
+    control: { kind: button, on: long, long_ms: 500 }
+    action: { set: { key: var.shift, value: "true" } }
+feedback:
+  - key: radio.sdr.rx1.nr
+    output: { surface: x1, led: { cc: 16 } }
+  - key: radio.sdr.rx1.volume
+    output: { surface: x1, fader: { cc: 70, touch_note: 110, curve: { log: { range_db: 60 } } } }
+  - key: radio.sdr.rx1.vfo.a.freq
+    output: { surface: x1, display: segments }
+  - key: radio.sdr.tx.swr
+    output: { surface: x1, led: { cc: 5, blink_when: "radio.sdr.tx.swr > 2" } }
+"#;
+
+    fn engine() -> Engine {
+        Engine::new(Profile::from_yaml(PROFILE).unwrap())
+    }
+
+    fn cc(cc: u8, value: u8) -> MidiMessage {
+        MidiMessage::ControlChange {
+            channel: 1,
+            cc,
+            value,
+        }
+    }
+
+    fn sets(fx: &[Effect]) -> Vec<(String, Value)> {
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::Set { key, value, .. } => Some((key.clone(), value.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn midi(fx: &[Effect]) -> Vec<Vec<u8>> {
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::Midi { bytes, .. } => Some(bytes.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jog_steps_by_mode_and_shows_frequency() {
+        let mut e = engine();
+        e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(7_074_003.0), 0.0);
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("CW".into()), 0.0);
+        let fx = e.handle_midi("x1", &cc(88, 65), 1000.0);
+        assert_eq!(
+            sets(&fx),
+            vec![(
+                "radio.sdr.rx1.vfo.a.freq".into(),
+                Value::Number(7_074_010.0)
+            )]
+        );
+        assert_eq!(midi(&fx), vec![xtouch::segment_sysex(0x41, "7.074.010")]);
+        let fx = e.handle_midi("x1", &cc(88, 1), 3000.0);
+        assert_eq!(sets(&fx)[0].1, Value::Number(7_074_005.0));
+    }
+
+    #[test]
+    fn fast_jog_accelerates() {
+        let mut e = engine();
+        e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(14_000_000.0), 0.0);
+        let mut t = 1000.0;
+        let mut last = 0.0;
+        for _ in 0..40 {
+            t += 50.0; // 20 ticks per second, the X-Touch maximum
+            let fx = e.handle_midi("x1", &cc(88, 65), t);
+            last = sets(&fx)[0].1.as_f64().unwrap();
+        }
+        let prev = last;
+        t += 50.0;
+        let fx = e.handle_midi("x1", &cc(88, 65), t);
+        assert_eq!(sets(&fx)[0].1.as_f64().unwrap() - prev, 1000.0); // 100 × 10 Hz
+    }
+
+    #[test]
+    fn stale_echo_is_ignored_during_spin() {
+        let mut e = engine();
+        e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(14_000_000.0), 0.0);
+        e.handle_midi("x1", &cc(88, 65), 1000.0);
+        e.handle_midi("x1", &cc(88, 65), 1500.0);
+        // An old echo arrives: ignored.
+        e.handle_state(
+            "radio.sdr.rx1.vfo.a.freq",
+            Value::Number(14_000_010.0),
+            1510.0,
+        );
+        assert_eq!(
+            e.state().get("radio.sdr.rx1.vfo.a.freq"),
+            Some(&Value::Number(14_000_020.0))
+        );
+        // Later changes from the radio are taken.
+        e.handle_state(
+            "radio.sdr.rx1.vfo.a.freq",
+            Value::Number(7_000_000.0),
+            2000.0,
+        );
+        assert_eq!(
+            e.state().get("radio.sdr.rx1.vfo.a.freq"),
+            Some(&Value::Number(7_000_000.0))
+        );
+    }
+
+    #[test]
+    fn fader_sets_log_volume_and_motor_follows_radio() {
+        let mut e = engine();
+        let fx = e.handle_midi("x1", &cc(70, 127), 0.0);
+        assert_eq!(sets(&fx)[0].1, Value::Number(1.0));
+        // No motor feedback while the user moves the fader.
+        assert!(midi(&fx).is_empty());
+        // The radio changes the volume later: motor moves to −30 dB = half way.
+        let fx = e.handle_state(
+            "radio.sdr.rx1.volume",
+            Value::Number(10f64.powf(-1.5)),
+            2000.0,
+        );
+        assert_eq!(midi(&fx), vec![vec![0xB0, 70, 64]]);
+        // While touched, no motor movement.
+        e.handle_midi(
+            "x1",
+            &MidiMessage::NoteOn {
+                channel: 1,
+                note: 110,
+                velocity: 127,
+            },
+            3000.0,
+        );
+        let fx = e.handle_state("radio.sdr.rx1.volume", Value::Number(1.0), 3100.0);
+        assert!(midi(&fx).is_empty());
+    }
+
+    #[test]
+    fn latching_button_toggles_and_led_follows() {
+        let mut e = engine();
+        let fx = e.handle_midi("x1", &cc(16, 127), 0.0);
+        assert_eq!(sets(&fx)[0].1, Value::Bool(true));
+        assert_eq!(midi(&fx), vec![vec![0xB0, 16, 127]]);
+        assert!(e.handle_midi("x1", &cc(16, 0), 100.0).is_empty());
+        // Switched off in the SDR software: LED follows.
+        let fx = e.handle_state("radio.sdr.rx1.nr", Value::Bool(false), 1000.0);
+        assert_eq!(midi(&fx), vec![vec![0xB0, 16, 0]]);
+    }
+
+    #[test]
+    fn momentary_button_holds_value_while_pressed() {
+        let mut e = engine();
+        let fx = e.handle_midi("x1", &cc(8, 127), 0.0);
+        assert_eq!(sets(&fx)[0].1, Value::Bool(true));
+        let fx = e.handle_midi("x1", &cc(8, 0), 300.0);
+        assert_eq!(sets(&fx)[0].1, Value::Bool(false));
+    }
+
+    #[test]
+    fn long_press_sets_layer_and_condition_applies() {
+        let mut e = engine();
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("LSB".into()), 0.0);
+        // Without shift the mode button does nothing.
+        assert!(sets(&e.handle_midi("x1", &cc(0, 127), 10.0)).is_empty());
+        e.handle_midi("x1", &cc(1, 127), 100.0);
+        assert!(e.tick(400.0).is_empty());
+        e.tick(700.0);
+        assert_eq!(e.state().get("var.shift"), Some(&Value::Bool(true)));
+        let fx = e.handle_midi("x1", &cc(0, 127), 800.0);
+        assert_eq!(sets(&fx)[0].1, Value::Text("USB".into()));
+    }
+
+    #[test]
+    fn swr_alarm_blinks() {
+        let mut e = engine();
+        let fx = e.handle_state("radio.sdr.tx.swr", Value::Number(3.0), 0.0);
+        assert_eq!(midi(&fx), vec![vec![0xB0, 5, xtouch::LED_BLINK]]);
+    }
+}

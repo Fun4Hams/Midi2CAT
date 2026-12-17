@@ -1,9 +1,14 @@
-# Example profile: X-Touch One + an SDR via TCI.
+# Example profile: X-Touch One + Thetis via TCI.
 #
-# Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
-# hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
-# the knob three times to confirm. In this mode every element sends a fixed
-# CC (see profiles/xtouch-one.yaml) and the encoder sends relative steps.
+# 1. Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
+#    hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
+#    the knob three times to confirm.
+# 2. Enable the TCI server in Thetis and enter its address below. If Thetis
+#    runs on another computer, use that computer's IP address.
+# 3. cargo run -- run examples/thetis-xtouch-one.yaml --verbose
+#
+# Button numbers (CC 0..34) are listed by `cargo run -- monitor`; change
+# them to the buttons you like.
 
 name: Thetis + X-Touch One
 
@@ -14,78 +19,108 @@ surfaces:
     profile: xtouch-one
 
 endpoints:
-  sdr:
+  thetis:
     kind: tci
-    url: "ws://127.0.0.1:40001"   # adjust to the TCI port of your SDR software
-  shack:
-    kind: mqtt
-    url: "mqtt://192.168.1.10:1883"
-    prefix: "shack"
+    url: "ws://127.0.0.1:50001"   # address and TCI port of Thetis
 
 mappings:
+  # --- Tuning -------------------------------------------------------------
   - name: Tune VFO A (jog wheel)
-    input: { surface: xtouch1, channel: 1, cc: 88 }
+    input: { surface: xtouch1, cc: 88 }
     control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
     action:
       step:
-        key: "radio.sdr.rx1.vfo.a.freq"
-        mode_key: "radio.sdr.rx1.mode"
-        base: { default: 10, CW: 5, AM: 100, FM: 1250 }
+        key: "radio.thetis.rx1.vfo.a.freq"
+        mode_key: "radio.thetis.rx1.mode"
+        base: { default: 10, CW: 5, AM: 100, SAM: 100, FM: 1250, NFM: 1250 }
         snap: true
-        # The jog wheel sends at most about 20 messages per second,
-        # so the table tops out below that.
+        min: 0
+        # The jog wheel sends at most about 20 messages per second.
         acceleration:
           table: [[0, 1], [6, 5], [11, 25], [16, 100]]
           hold_ms: 200
 
-  - name: Filter width (encoder, relative mode)
-    input: { surface: xtouch1, channel: 1, cc: 80 }
+  # --- Encoder: filter width, or drive while SHIFT is held -----------------
+  - name: Filter width
+    when: "!var.shift"
+    input: { surface: xtouch1, cc: 80 }
     control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
-    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50 } }
+    action: { step: { key: "radio.thetis.rx1.filter.width", base: 50, min: 50, max: 10000 } }
 
-  - name: Volume (audio taper)
-    input: { surface: xtouch1, channel: 1, cc: 70 }
+  - name: Drive (with SHIFT)
+    when: "var.shift"
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.thetis.tx.drive", base: 1, min: 0, max: 100 } }
+
+  - name: SHIFT (hold)
+    input: { surface: xtouch1, cc: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "var.shift", value: "{pressed}" } }
+
+  # --- Fader: master volume with audio taper -------------------------------
+  - name: Volume
+    input: { surface: xtouch1, cc: 70 }
     control:
       kind: absolute
       curve: { log: { range_db: 60 } }
-      takeover: jump
-    action: { set: { key: "radio.sdr.rx1.volume" } }
+    action: { set: { key: "radio.thetis.volume" } }
 
-  - name: Noise reduction on/off
-    input: { surface: xtouch1, cc: 16 }
+  # --- Buttons -------------------------------------------------------------
+  - name: Mode
+    input: { surface: xtouch1, cc: 1 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.thetis.rx1.mode", values: [LSB, USB, CW, AM, DIGU] } }
+
+  - name: Noise reduction
+    input: { surface: xtouch1, cc: 2 }
     control: { kind: button, mode: latching }
-    action: { toggle: "radio.sdr.rx1.nr" }
+    action: { toggle: "radio.thetis.rx1.nr" }
 
-  - name: Mode cycle
-    input: { surface: xtouch1, cc: 0 }
-    control: { kind: button, mode: momentary }
-    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CW, AM, DIGU] } }
+  - name: Noise blanker
+    input: { surface: xtouch1, cc: 3 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.nb" }
 
-  - name: Tune (only while held)
+  - name: Auto notch
+    input: { surface: xtouch1, cc: 4 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.anf" }
+
+  - name: Split
+    input: { surface: xtouch1, cc: 5 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.rx1.split" }
+
+  - name: Mute
+    input: { surface: xtouch1, cc: 6 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.thetis.mute" }
+
+  - name: Tune carrier (only while held)
     input: { surface: xtouch1, cc: 8 }
     control: { kind: button, mode: momentary }
-    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+    action: { set: { key: "radio.thetis.tx.tune", value: "{pressed}" } }
 
-  - name: Next antenna (MQTT)
-    input: { surface: xtouch1, cc: 24 }
-    control: { kind: button, on: short }
-    action: { mqtt_publish: { endpoint: shack, topic: "antenna/next", payload: "1" } }
-
-  - name: PTT (foot switch)
+  - name: PTT (foot switch, only while held)
     input: { surface: xtouch1, cc: 64 }
     control: { kind: button, mode: momentary }
-    action: { set: { key: "radio.sdr.tx.ptt", value: "{pressed}" } }
+    action: { set: { key: "radio.thetis.tx.ptt", value: "{pressed}" } }
 
 feedback:
-  - key: "radio.sdr.rx1.nr"
-    output: { surface: xtouch1, led: { cc: 16 } }
-  - key: "radio.sdr.tx.tune"
-    output: { surface: xtouch1, led: { cc: 8 } }
-  - key: "radio.sdr.rx1.volume"
-    output: { surface: xtouch1, channel: 1, fader: { curve: { log: { range_db: 60 } } } }
-  - key: "radio.sdr.meter.s"
-    output: { surface: xtouch1, bar: { cc: 90, max: 1 } }
-  - key: "radio.sdr.rx1.vfo.a.freq"
+  - { key: "radio.thetis.rx1.nr",    output: { surface: xtouch1, led: { cc: 2 } } }
+  - { key: "radio.thetis.rx1.nb",    output: { surface: xtouch1, led: { cc: 3 } } }
+  - { key: "radio.thetis.rx1.anf",   output: { surface: xtouch1, led: { cc: 4 } } }
+  - { key: "radio.thetis.rx1.split", output: { surface: xtouch1, led: { cc: 5 } } }
+  - { key: "radio.thetis.mute",      output: { surface: xtouch1, led: { cc: 6 } } }
+  - { key: "var.shift",              output: { surface: xtouch1, led: { cc: 0 } } }
+  - key: "radio.thetis.tx.tune"
+    output: { surface: xtouch1, led: { cc: 8, blink_when: "radio.thetis.tx.meter.swr > 2" } }
+  - key: "radio.thetis.volume"
+    output: { surface: xtouch1, fader: { cc: 70, touch_note: 110, curve: { log: { range_db: 60 } } } }
+  - key: "radio.thetis.rx1.meter.s"           # S1 = -121 dBm … S9+60 = -13 dBm
+    output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
+  - key: "radio.thetis.rx1.vfo.a.freq"
     output: { surface: xtouch1, display: segments }
-  - text: "{radio.sdr.rx1.mode}"
-    output: { surface: xtouch1, display: lcd }
+  - text: "{radio.thetis.rx1.mode}|{radio.thetis.rx1.filter.width:int}"
+    output: { surface: xtouch1, display: lcd, color: cyan }
