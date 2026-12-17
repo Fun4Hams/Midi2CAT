@@ -1,0 +1,121 @@
+# Example: Behringer X-Touch Mini + an SDR via TCI (Thetis, ExpertSDR,
+# AetherSDR, …). UNTESTED on hardware: numbers come from the X-Touch Mini
+# documentation (see profiles/xtouch-mini.yaml). Check them with
+# `midi2cat monitor --port "X-TOUCH MINI"` or use MIDI-learn in the web UI.
+#
+# Preparation in the free X-TOUCH Editor (Standard mode, Layer A):
+#  - set encoder 1 to a relative mode (needed for endless tuning); the
+#    encoding below is a guess, MIDI-learn shows the right one,
+#  - leave the buttons momentary.
+#
+# For a radio via Hamlib, replace the endpoint with
+#   sdr: { kind: rigctld, address: "127.0.0.1:4532" }
+
+name: SDR + X-Touch Mini
+
+surfaces:
+  mini:
+    kind: midi
+    port: "X-TOUCH MINI"
+    profile: xtouch-mini
+
+endpoints:
+  sdr:
+    kind: tci
+    url: "ws://127.0.0.1:50001"
+
+mappings:
+  # Encoder 1: VFO A, accelerated (relative mode required)
+  - name: Tune VFO A
+    input: { surface: mini, channel: 11, cc: 1 }
+    control: { kind: relative, encoding: binary_offset }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 20 }
+
+  # Encoders 2..4 in the factory absolute mode: the bridge uses the
+  # difference between two values, so they still work like endless knobs
+  # until they reach 0 or 127.
+  - name: Filter width
+    input: { surface: mini, channel: 11, cc: 2 }
+    control: { kind: relative, encoding: { absolute_delta: { wrap: false } } }
+    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+  - name: RIT offset
+    input: { surface: mini, channel: 11, cc: 3 }
+    control: { kind: relative, encoding: { absolute_delta: { wrap: false } } }
+    action: { step: { key: "radio.sdr.rx1.rit_offset", base: 10, min: -9990, max: 9990 } }
+  - name: Drive
+    input: { surface: mini, channel: 11, cc: 4 }
+    control: { kind: absolute, range: [0, 100] }
+    action: { set: { key: "radio.sdr.tx.drive" } }
+
+  # Encoder pushes
+  - name: RIT on/off (push encoder 3)
+    input: { surface: mini, channel: 11, note: 2 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.rit" }
+
+  # Fader: volume with audio taper
+  - name: Volume
+    input: { surface: mini, channel: 11, cc: 9 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.sdr.volume" } }
+
+  # Top row buttons (notes 8..15)
+  - name: Mode
+    input: { surface: mini, channel: 11, note: 8 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: NR
+    input: { surface: mini, channel: 11, note: 9 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: NB
+    input: { surface: mini, channel: 11, note: 10 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nb" }
+  - name: ANF
+    input: { surface: mini, channel: 11, note: 11 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.anf" }
+  - name: Split
+    input: { surface: mini, channel: 11, note: 12 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+  - name: Mute
+    input: { surface: mini, channel: 11, note: 15 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.mute" }
+
+  # Bottom row: REC (note 23) = tune carrier while held
+  - name: Tune (hold)
+    input: { surface: mini, channel: 11, note: 23 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+feedback:
+  # Button LEDs: global channel 1, notes 0..15 (0..7 top row), 0 off, 1 on, 2 blink
+  - { key: "radio.sdr.rx1.nr",    output: { surface: mini, channel: 1, led: { note: 1, on_value: 1 } } }
+  - { key: "radio.sdr.rx1.nb",    output: { surface: mini, channel: 1, led: { note: 2, on_value: 1 } } }
+  - { key: "radio.sdr.rx1.anf",   output: { surface: mini, channel: 1, led: { note: 3, on_value: 1 } } }
+  - { key: "radio.sdr.rx1.split", output: { surface: mini, channel: 1, led: { note: 4, on_value: 1 } } }
+  - { key: "radio.sdr.mute",      output: { surface: mini, channel: 1, led: { note: 7, on_value: 1 } } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: mini, channel: 1, led: { note: 15, on_value: 1, blink_value: 2, blink_when: "radio.sdr.tx.meter.swr > 2" } }
+  # LED rings: global channel 1, CC 9..16, positions 1..13
+  - key: "radio.sdr.rx1.filter.width"
+    output: { surface: mini, channel: 1, bar: { cc: 10, min: 50, max: 4000, out_range: [1, 13] } }
+  - key: "radio.sdr.tx.drive"
+    output: { surface: mini, channel: 1, bar: { cc: 12, min: 0, max: 100, out_range: [1, 13] } }
+  # S-meter on the ring of encoder 8
+  - key: "radio.sdr.rx1.meter.s"
+    output: { surface: mini, channel: 1, bar: { cc: 16, min: -121, max: -13, out_range: [1, 13] } }

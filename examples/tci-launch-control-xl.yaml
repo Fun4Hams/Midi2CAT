@@ -1,0 +1,105 @@
+# Example: Novation Launch Control XL (MK1/MK2, factory template 1) + an
+# SDR via TCI: 24 knobs, 8 faders and 16 colour buttons for a two-receiver
+# SDR and the transmitter.
+# UNTESTED on hardware (see profiles/novation-launch-control-xl.yaml).
+# Select factory template 1 (hold Factory, press track focus button 1);
+# it sends on MIDI channel 9.
+
+name: SDR + Launch Control XL
+
+surfaces:
+  lcxl: { kind: midi, port: "Launch Control XL", profile: novation-launch-control-xl }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Faders 1/2: RX1/RX2 volume, fader 8: drive (pots with end stops)
+  - name: RX1 volume
+    input: { surface: lcxl, channel: 9, cc: 77 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.volume" } }
+  - name: RX2 volume
+    input: { surface: lcxl, channel: 9, cc: 78 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } }, takeover: pickup }
+    action: { set: { key: "radio.sdr.rx2.volume" } }
+  - name: Drive
+    input: { surface: lcxl, channel: 9, cc: 84 }
+    control: { kind: absolute, range: [0, 100], takeover: pickup }
+    action: { set: { key: "radio.sdr.tx.drive" } }
+
+  # Knob rows: send A = filter width, send B = squelch, pan = RIT
+  - name: RX1 filter width
+    input: { surface: lcxl, channel: 9, cc: 13 }
+    control: { kind: absolute, range: [100, 4000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.filter.width" } }
+  - name: RX2 filter width
+    input: { surface: lcxl, channel: 9, cc: 14 }
+    control: { kind: absolute, range: [100, 4000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx2.filter.width" } }
+  - name: RX1 squelch level
+    input: { surface: lcxl, channel: 9, cc: 29 }
+    control: { kind: absolute, range: [-140, 0], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.sql_level" } }
+  - name: RX1 RIT offset
+    input: { surface: lcxl, channel: 9, cc: 49 }
+    control: { kind: absolute, range: [-1000, 1000], takeover: pickup }
+    action: { set: { key: "radio.sdr.rx1.rit_offset" } }
+
+  # Track focus row (notes 41..44, 57..60)
+  - name: RX1 NR
+    input: { surface: lcxl, channel: 9, note: 41 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: RX2 NR
+    input: { surface: lcxl, channel: 9, note: 42 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx2.nr" }
+  - name: Tune (hold)
+    input: { surface: lcxl, channel: 9, note: 60 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+  # Track control row (notes 73..76, 89..92)
+  - name: RX1 mute
+    input: { surface: lcxl, channel: 9, note: 73 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.mute" }
+  - name: RX2 mute
+    input: { surface: lcxl, channel: 9, note: 74 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx2.mute" }
+  - name: USB
+    input: { surface: lcxl, channel: 9, note: 89 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "USB" } }
+  - name: LSB
+    input: { surface: lcxl, channel: 9, note: 90 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "LSB" } }
+  - name: CW
+    input: { surface: lcxl, channel: 9, note: 91 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "CWU" } }
+  - name: DIGU
+    input: { surface: lcxl, channel: 9, note: 92 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "DIGU" } }
+
+feedback:
+  # velocity = 16 × green + red + 12: off 12, green 60, red 15, amber 63, yellow 62
+  - { key: "radio.sdr.rx1.nr",   output: { surface: lcxl, channel: 9, led: { note: 41, on_value: 60, off_value: 12 } } }
+  - { key: "radio.sdr.rx2.nr",   output: { surface: lcxl, channel: 9, led: { note: 42, on_value: 60, off_value: 12 } } }
+  - { key: "radio.sdr.rx1.mute", output: { surface: lcxl, channel: 9, led: { note: 73, on_value: 15, off_value: 12 } } }
+  - { key: "radio.sdr.rx2.mute", output: { surface: lcxl, channel: 9, led: { note: 74, on_value: 15, off_value: 12 } } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: lcxl, channel: 9, led: { note: 60, on_value: 15, off_value: 28, blink_value: 11, blink_when: "radio.sdr.tx.meter.swr > 2" } }
+  # Mode buttons light amber for the active mode
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lcxl, channel: 9, led: { note: 89, on_when: "radio.sdr.rx1.mode == USB", on_value: 63, off_value: 12 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lcxl, channel: 9, led: { note: 90, on_when: "radio.sdr.rx1.mode == LSB", on_value: 63, off_value: 12 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lcxl, channel: 9, led: { note: 91, on_when: "radio.sdr.rx1.mode == CWU", on_value: 63, off_value: 12 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lcxl, channel: 9, led: { note: 92, on_when: "radio.sdr.rx1.mode == DIGU", on_value: 63, off_value: 12 } }

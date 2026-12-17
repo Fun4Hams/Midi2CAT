@@ -1,0 +1,27 @@
+# Surface profile: Akai Professional MIDImix (factory map).
+# Source: akai-midimix (npm, Web-MIDI wrapper), MIDImix user guide.
+# UNTESTED on hardware.
+
+name: Akai MIDImix
+port_match: "MIDI Mix"
+
+controls:
+  channel: 1
+  # Three pots per strip (top to bottom) and a fader, strips 1..8.
+  knobs:
+    row1: [16, 20, 24, 28, 46, 50, 54, 58]
+    row2: [17, 21, 25, 29, 47, 51, 55, 59]
+    row3: [18, 22, 26, 30, 48, 52, 56, 60]
+  faders:   [19, 23, 27, 31, 49, 53, 57, 61]
+  master:   62
+  # Notes (note on 127 / note off):
+  mute:     [1, 4, 7, 10, 13, 16, 19, 22]
+  solo:     [2, 5, 8, 11, 14, 17, 20, 23]   # mute buttons while SOLO is held
+  rec_arm:  [3, 6, 9, 12, 15, 18, 21, 24]
+  bank_left: 25
+  bank_right: 26
+  solo_button: 27                           # no LED
+  # Pots and faders are absolute with end stops: use `takeover: pickup`.
+
+outputs:
+  button_led: { note: same as button, channel: 1, off: 0, on: 127 }

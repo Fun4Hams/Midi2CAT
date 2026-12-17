@@ -57,6 +57,17 @@ pub enum Surface {
         #[serde(default)]
         profile: Option<String>,
     },
+    /// Elgato Stream Deck (USB HID). Keys and dials appear as MIDI notes
+    /// and CCs on channel 1; see `streamdeck.rs`.
+    Streamdeck {
+        /// Serial number, to pick one of several Stream Decks. Without it
+        /// the first one found is used.
+        #[serde(default)]
+        serial: Option<String>,
+        /// Key brightness in percent (default 70).
+        #[serde(default)]
+        brightness: Option<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,6 +488,21 @@ pub struct LedOutput {
     /// Blink while this condition holds.
     #[serde(default)]
     pub blink_when: Option<String>,
+    /// Velocity / CC value sent for "on". Default 127. Colour pads use it
+    /// as the colour (e.g. Launchpad palette index, APC mini colour).
+    #[serde(default)]
+    pub on_value: Option<u8>,
+    /// Value sent for "off". Default 0 (some pads use it as a dim colour).
+    #[serde(default)]
+    pub off_value: Option<u8>,
+    /// Value sent for "blink". Default: the surface profile's blink value
+    /// (64 for the X-Touch One, 1 for Mackie Control surfaces).
+    #[serde(default)]
+    pub blink_value: Option<u8>,
+    /// MIDI channel (1..16) used for blinking, for devices that blink on
+    /// another channel (Launchpad Mini MK3: 2). Default: the output channel.
+    #[serde(default)]
+    pub blink_channel: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -495,6 +521,10 @@ pub struct BarOutput {
     #[serde(default)]
     pub min: f64,
     pub max: f64,
+    /// Raw values sent for `min` and `max`; default `[0, 127]`. For LED
+    /// rings with a few positions, e.g. `[1, 13]` on the X-Touch Mini.
+    #[serde(default)]
+    pub out_range: Option<(u8, u8)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

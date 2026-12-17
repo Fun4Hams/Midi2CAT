@@ -1,0 +1,27 @@
+# Surface profile: Arturia BeatStep (original, not BeatStep Pro) in
+# CNTRL mode.
+# Sources: BeatStep manual, Arturia MIDI Control Center, modality-team
+# controller description. UNTESTED on hardware.
+#
+# Every control can be reassigned in Arturia's MIDI Control Center. The
+# bridge works best with all 16 encoders set to "Relative #1" (binary
+# offset: 64 = no movement, 65.. = clockwise, 63.. = counter-clockwise).
+# Factory CC numbers below are typical; check yours with `midi2cat monitor`
+# or MIDI-learn in the web UI.
+
+name: Arturia BeatStep
+port_match: "Arturia BeatStep"
+
+controls:
+  channel: 1                     # global channel, change with CHAN + pad
+  encoders:  { cc: [10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72], relative_1: binary_offset }
+  big_knob:  { cc: 7 }
+  pads:      { top: [44, 51], bottom: [36, 43], velocity: true }   # notes; can be set to CC/toggle
+  transport: { stop: MMC, play: MMC }   # set them to notes in MIDI Control Center to use them
+
+outputs:
+  # Pad LEDs are only reachable by sysex (F0 00 20 6B 7F 42 02 00 10 <pad> <colour> F7,
+  # colours 00 off, 01 red, 10 blue, 11 magenta). Not yet supported by the
+  # bridge; set the pads to "toggle" in MIDI Control Center to have the
+  # BeatStep light them itself.
+  none: {}

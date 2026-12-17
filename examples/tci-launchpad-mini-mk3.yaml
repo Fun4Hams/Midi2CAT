@@ -1,0 +1,156 @@
+# Example: Novation Launchpad Mini MK3 + an SDR via TCI: an 8 × 8 pad
+# grid as band and mode selector with coloured feedback.
+# UNTESTED on hardware (see profiles/novation-launchpad-mini-mk3.yaml).
+#
+# Put the Launchpad into Programmer mode first: hold Session briefly, then
+# press the orange Scene Launch button. Use the "LPMiniMK3 MIDI" port
+# (the second one), not "LPMiniMK3 DAW".
+#
+# Pad notes: 10 × row + column, row 1 at the bottom: 11..18 … 81..88.
+# LED colour = velocity (palette): 5 red, 9 orange, 13 yellow, 21 green,
+# 45 blue, 1 dim white. Channel 2 flashes.
+
+name: SDR + Launchpad Mini MK3
+
+surfaces:
+  lp: { kind: midi, port: "LPMiniMK3 MIDI", profile: novation-launchpad-mini-mk3 }
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Row 8 and 7 (top): bands, FT8 frequencies
+  - name: 160 m
+    input: { surface: lp, note: 81 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "1840000" } }
+  - name: 80 m
+    input: { surface: lp, note: 82 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "3573000" } }
+  - name: 60 m
+    input: { surface: lp, note: 83 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "5357000" } }
+  - name: 40 m
+    input: { surface: lp, note: 84 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "7074000" } }
+  - name: 30 m
+    input: { surface: lp, note: 85 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "10136000" } }
+  - name: 20 m
+    input: { surface: lp, note: 86 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "14074000" } }
+  - name: 17 m
+    input: { surface: lp, note: 87 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "18100000" } }
+  - name: 15 m
+    input: { surface: lp, note: 88 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "21074000" } }
+  - name: 12 m
+    input: { surface: lp, note: 71 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "24915000" } }
+  - name: 10 m
+    input: { surface: lp, note: 72 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "28074000" } }
+  - name: 6 m
+    input: { surface: lp, note: 73 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "50313000" } }
+  - name: 2 m
+    input: { surface: lp, note: 74 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "144174000" } }
+
+  # Row 6: modes
+  - name: LSB
+    input: { surface: lp, note: 61 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "LSB" } }
+  - name: USB
+    input: { surface: lp, note: 62 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "USB" } }
+  - name: CWL
+    input: { surface: lp, note: 63 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "CWL" } }
+  - name: CWU
+    input: { surface: lp, note: 64 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "CWU" } }
+  - name: AM
+    input: { surface: lp, note: 65 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "AM" } }
+  - name: FM
+    input: { surface: lp, note: 66 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "FM" } }
+  - name: DIGL
+    input: { surface: lp, note: 67 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "DIGL" } }
+  - name: DIGU
+    input: { surface: lp, note: 68 }
+    control: { kind: button }
+    action: { set: { key: "radio.sdr.rx1.mode", value: "DIGU" } }
+
+  # Row 1 (bottom): functions
+  - name: NR
+    input: { surface: lp, note: 11 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: NB
+    input: { surface: lp, note: 12 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nb" }
+  - name: ANF
+    input: { surface: lp, note: 13 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.anf" }
+  - name: Split
+    input: { surface: lp, note: 14 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+  - name: Mute
+    input: { surface: lp, note: 17 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.mute" }
+  - name: Tune (hold)
+    input: { surface: lp, note: 18 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+
+feedback:
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 61, on_when: "radio.sdr.rx1.mode == LSB", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 62, on_when: "radio.sdr.rx1.mode == USB", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 63, on_when: "radio.sdr.rx1.mode == CWL", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 64, on_when: "radio.sdr.rx1.mode == CWU", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 65, on_when: "radio.sdr.rx1.mode == AM", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 66, on_when: "radio.sdr.rx1.mode == FM", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 67, on_when: "radio.sdr.rx1.mode == DIGL", on_value: 21, off_value: 1 } }
+  - key: "radio.sdr.rx1.mode"
+    output: { surface: lp, led: { note: 68, on_when: "radio.sdr.rx1.mode == DIGU", on_value: 21, off_value: 1 } }
+  - { key: "radio.sdr.rx1.nr",    output: { surface: lp, led: { note: 11, on_value: 5, off_value: 1 } } }
+  - { key: "radio.sdr.rx1.nb",    output: { surface: lp, led: { note: 12, on_value: 5, off_value: 1 } } }
+  - { key: "radio.sdr.rx1.anf",   output: { surface: lp, led: { note: 13, on_value: 5, off_value: 1 } } }
+  - { key: "radio.sdr.rx1.split", output: { surface: lp, led: { note: 14, on_value: 9, off_value: 1 } } }
+  - { key: "radio.sdr.mute",      output: { surface: lp, led: { note: 17, on_value: 5, off_value: 1 } } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: lp, led: { note: 18, on_value: 5, off_value: 13, blink_value: 5, blink_channel: 2, blink_when: "radio.sdr.tx.meter.swr > 2" } }

@@ -54,6 +54,9 @@ pub enum EndpointCmd {
 pub enum SurfaceOut {
     Midi(MidiOutputConnection),
     Udp(Arc<std::net::UdpSocket>, std::net::SocketAddr),
+    /// A surface thread that is not MIDI (Stream Deck) and decodes the bytes.
+    #[allow(dead_code)] // unused without the `streamdeck` feature
+    Channel(std::sync::mpsc::Sender<Vec<u8>>),
 }
 
 impl SurfaceOut {
@@ -64,6 +67,9 @@ impl SurfaceOut {
             }
             SurfaceOut::Udp(sock, addr) => {
                 let _ = sock.send_to(bytes, *addr);
+            }
+            SurfaceOut::Channel(tx) => {
+                let _ = tx.send(bytes.to_vec());
             }
         }
     }
@@ -134,6 +140,20 @@ impl Generation {
                     std::thread::spawn(move || {
                         crate::xctl_surface::run(name, addr, port, tx, outs, stop)
                     })
+                }
+                #[cfg(feature = "streamdeck")]
+                Surface::Streamdeck { serial, brightness } => {
+                    let (serial, brightness) = (serial.clone(), *brightness);
+                    std::thread::spawn(move || {
+                        crate::streamdeck_surface::run(name, serial, brightness, tx, outs, stop)
+                    })
+                }
+                #[cfg(not(feature = "streamdeck"))]
+                Surface::Streamdeck { .. } => {
+                    let _ = tx.send(Event::Log(format!(
+                        "surface {name}: this build has no Stream Deck support"
+                    )));
+                    continue;
                 }
             });
         }
