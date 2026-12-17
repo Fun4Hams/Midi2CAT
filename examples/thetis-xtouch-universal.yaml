@@ -95,6 +95,16 @@ mappings:
     input: { surface: xtouch, note: 24 }
     control: { kind: button }
     action: { cycle: { key: "radio.thetis.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  # Rear panel: foot switches send notes 102/103, the expression pedal CC 46
+  - name: PTT (foot switch 1, hold)
+    input: { surface: xtouch, note: 102 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.thetis.tx.ptt", value: "{pressed}" } }
+  - name: RX1 volume (expression pedal)
+    input: { surface: xtouch, cc: 46 }
+    control: { kind: absolute, curve: { log: { range_db: 60 } } }
+    action: { set: { key: "radio.thetis.rx1.volume" } }
+
   - name: Tune (hold)
     input: { surface: xtouch, note: 95 }    # transport REC
     control: { kind: button, mode: momentary }
