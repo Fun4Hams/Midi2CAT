@@ -30,6 +30,8 @@ pub struct Profile {
     pub mappings: Vec<Mapping>,
     #[serde(default)]
     pub feedback: Vec<Feedback>,
+    #[serde(default)]
+    pub server: Option<ServerConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,26 +59,86 @@ pub enum Endpoint {
     Tci {
         url: String,
     },
+    /// Hamlib rigctld, e.g. `address: "127.0.0.1:4532"`.
     Rigctld {
         address: String,
+        /// Poll interval while idle; 5× faster while you operate or transmit.
+        #[serde(default = "default_poll_ms")]
+        poll_ms: u64,
     },
+    /// Kenwood-style CAT (`FA00014074000;`) over TCP or serial.
+    /// `dialect: zz` speaks the Thetis/PowerSDR `ZZ` command set.
     Kenwood {
         #[serde(default)]
         address: Option<String>,
         #[serde(default)]
         serial: Option<SerialPort>,
-    },
-    SerialRaw {
-        serial: SerialPort,
+        #[serde(default)]
+        dialect: KenwoodDialect,
+        #[serde(default = "default_poll_ms")]
+        poll_ms: u64,
     },
     Mqtt {
+        /// `mqtt://host:1883`
         url: String,
         #[serde(default)]
-        prefix: Option<String>,
+        client_id: Option<String>,
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+        /// Topics to subscribe to; they appear as `mqtt.<endpoint>.<topic>`
+        /// (with `/` turned into `.`). Wildcards `+` and `#` work.
+        #[serde(default)]
+        subscribe: Vec<String>,
     },
     Http {
         base_url: String,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+        /// Values polled from the device: `http.<endpoint>.<name>`.
+        #[serde(default)]
+        poll: Vec<HttpPoll>,
     },
+}
+
+fn default_poll_ms() -> u64 {
+    500
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KenwoodDialect {
+    /// Kenwood TS-2000 style, used by many transceivers.
+    #[default]
+    Ts2000,
+    /// Thetis / PowerSDR `ZZ` commands.
+    Zz,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpPoll {
+    pub name: String,
+    pub path: String,
+    #[serde(default = "default_http_poll_ms")]
+    pub interval_ms: u64,
+    /// JSON pointer into the response, e.g. `/status/temperature`.
+    /// Without it the whole body is the value.
+    #[serde(default)]
+    pub json: Option<String>,
+}
+
+fn default_http_poll_ms() -> u64 {
+    2000
+}
+
+/// The bridge's own HTTP server (REST API, later the web UI).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    /// e.g. `127.0.0.1:8080`; use `0.0.0.0:8080` for access from the LAN.
+    pub listen: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,7 +287,7 @@ pub fn mode_family(mode: &str) -> String {
     let m = mode.to_ascii_uppercase();
     match m.as_str() {
         "CWL" | "CWU" | "CWR" => "CW".into(),
-        "DIGL" | "DIGU" | "DATA-L" | "DATA-U" => "DIG".into(),
+        "DIGL" | "DIGU" | "DATA-L" | "DATA-U" | "PKTUSB" | "PKTLSB" => "DIG".into(),
         "NFM" | "WFM" => "FM".into(),
         _ => m,
     }

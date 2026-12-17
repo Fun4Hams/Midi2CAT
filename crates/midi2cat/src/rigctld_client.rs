@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Hamlib rigctld client: request/response over TCP with adaptive polling.
+
+use crate::endpoint_util::{drain, Reporter};
+use crate::runtime::{EndpointCmd, Event};
+use midi2cat_core::rigctl::{self, Query, FAST_QUERIES, SLOW_QUERIES, TX_QUERIES};
+use midi2cat_core::state::Value;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct Conn {
+    reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    writer: tokio::net::tcp::OwnedWriteHalf,
+}
+
+impl Conn {
+    /// Send one command, return the answer lines up to and including `RPRT`.
+    async fn ask(&mut self, cmd: &str, rep: &Reporter) -> std::io::Result<Vec<String>> {
+        rep.traffic(format!("-> {cmd}"));
+        self.writer.write_all(format!("{cmd}\n").as_bytes()).await?;
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            let n = tokio::time::timeout(ANSWER_TIMEOUT, self.reader.read_line(&mut line))
+                .await
+                .map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer from rigctld")
+                })??;
+            if n == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "rigctld closed the connection",
+                ));
+            }
+            let line = line.trim_end().to_string();
+            rep.traffic(format!("<- {line}"));
+            let done = line.starts_with("RPRT");
+            lines.push(line);
+            if done {
+                return Ok(lines);
+            }
+        }
+    }
+}
+
+pub async fn run(
+    name: String,
+    address: String,
+    poll_ms: u64,
+    mut cmds: UnboundedReceiver<EndpointCmd>,
+    events: UnboundedSender<Event>,
+) {
+    let rep = Reporter::new(&name, "radio", events);
+    let mut backoff = Duration::from_millis(500);
+    loop {
+        let stream = match TcpStream::connect(&address).await {
+            Ok(s) => s,
+            Err(e) => {
+                rep.log(format!("cannot connect to rigctld at {address}: {e}"));
+                drain(None, &mut cmds);
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(5));
+                continue;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        backoff = Duration::from_millis(500);
+        rep.log(format!("connected to rigctld at {address}"));
+        let (r, w) = stream.into_split();
+        let mut conn = Conn {
+            reader: BufReader::new(r),
+            writer: w,
+        };
+        if let Err(e) = session(&mut conn, &rep, poll_ms, &mut cmds).await {
+            rep.log(format!("disconnected: {e}"));
+        }
+        tokio::time::sleep(backoff).await;
+    }
+}
+
+async fn session(
+    conn: &mut Conn,
+    rep: &Reporter,
+    poll_ms: u64,
+    cmds: &mut UnboundedReceiver<EndpointCmd>,
+) -> std::io::Result<()> {
+    let mut mode: Option<String> = None;
+    let mut ptt = false;
+    let mut last_activity = Instant::now() - Duration::from_secs(60);
+    let mut cycle: u64 = 0;
+    let mut pending = None;
+    loop {
+        // 1. Send queued changes (newest value per key).
+        let batch = drain(pending.take(), cmds);
+        if !batch.is_empty() {
+            last_activity = Instant::now();
+        }
+        for (key, value) in &batch.sets {
+            let Some(suffix) = rep.suffix(key) else {
+                continue;
+            };
+            if let Some(cmd) = rigctl::encode(suffix, value, mode.as_deref()) {
+                let answer = conn.ask(&cmd, rep).await?;
+                if answer.last().is_some_and(|l| l != "RPRT 0") {
+                    rep.log(format!("{cmd}: {}", answer.last().unwrap()));
+                }
+                if suffix == "rx1.mode" {
+                    mode = Some(value.to_string().to_ascii_uppercase());
+                }
+            }
+        }
+        for raw in &batch.raws {
+            conn.ask(raw, rep).await?;
+        }
+
+        // 2. Poll.
+        let mut queries: Vec<Query> = FAST_QUERIES.to_vec();
+        if cycle.is_multiple_of(4) {
+            queries.extend_from_slice(SLOW_QUERIES);
+        }
+        if ptt {
+            queries.extend_from_slice(TX_QUERIES);
+        }
+        for q in queries {
+            let answer = conn.ask(&q.command(), rep).await?;
+            for (suffix, value) in q.parse(&answer) {
+                match (suffix.as_str(), &value) {
+                    ("rx1.mode", Value::Text(m)) => mode = Some(m.clone()),
+                    ("tx.ptt", Value::Bool(p)) => ptt = *p,
+                    _ => {}
+                }
+                rep.state(&suffix, value);
+            }
+            // Changes from the controller go first.
+            if let Ok(c) = cmds.try_recv() {
+                pending = Some(c);
+                break;
+            }
+        }
+        cycle += 1;
+
+        // 3. Wait: fast while operating or transmitting.
+        if pending.is_some() {
+            continue;
+        }
+        let active = ptt || last_activity.elapsed() < Duration::from_secs(3);
+        let wait = Duration::from_millis(if active {
+            (poll_ms / 5).max(50)
+        } else {
+            poll_ms
+        });
+        tokio::select! {
+            c = cmds.recv() => match c {
+                Some(c) => pending = Some(c),
+                None => return Ok(()),
+            },
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    async fn wait_for(rx: &mut UnboundedReceiver<Event>, want: f64) {
+        loop {
+            let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let Event::State { key, value } = ev {
+                if key == "radio.rig.rx1.vfo.a.freq" && value == Value::Number(want) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Minimal rigctld: answers +f/+F and RPRT -11 for everything else.
+    #[tokio::test]
+    async fn polls_and_sets_frequency() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let (r, mut w) = sock.into_split();
+            let mut lines = BufReader::new(r).lines();
+            let mut freq = 7_074_000i64;
+            while let Ok(Some(l)) = lines.next_line().await {
+                let answer = if l == "+f" {
+                    format!("get_freq:\nFrequency: {freq}\nRPRT 0\n")
+                } else if let Some(f) = l.strip_prefix("+F ") {
+                    freq = f.parse().unwrap();
+                    format!("set_freq: {f}\nRPRT 0\n")
+                } else {
+                    format!("{l}:\nRPRT -11\n")
+                };
+                w.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+
+        let (cmd_tx, cmd_rx) = unbounded_channel();
+        let (ev_tx, mut ev_rx) = unbounded_channel();
+        tokio::spawn(run("rig".into(), addr.to_string(), 100, cmd_rx, ev_tx));
+        wait_for(&mut ev_rx, 7_074_000.0).await;
+        cmd_tx
+            .send(EndpointCmd::Set {
+                key: "radio.rig.rx1.vfo.a.freq".into(),
+                value: Value::Number(14_074_000.0),
+            })
+            .unwrap();
+        wait_for(&mut ev_rx, 14_074_000.0).await;
+    }
+}

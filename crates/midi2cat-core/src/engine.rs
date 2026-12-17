@@ -203,6 +203,13 @@ impl Engine {
         fx
     }
 
+    /// Set a key as if a control had done it (REST API, scripts).
+    pub fn set_external(&mut self, key: &str, value: Value, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        self.set_key(key, value, now, &mut fx);
+        fx
+    }
+
     /// Call regularly (e.g. every 20 ms) for long presses.
     pub fn tick(&mut self, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
@@ -499,7 +506,10 @@ impl Engine {
     fn set_key(&mut self, key: &str, value: Value, now: f64, fx: &mut Vec<Effect>) {
         self.local_set_ms.insert(key.to_string(), now);
         let changed = self.state.set(key, value.clone());
-        if let Some(endpoint) = key.strip_prefix("radio.").and_then(|r| r.split('.').next()) {
+        let routed = key
+            .strip_prefix("radio.")
+            .or_else(|| key.strip_prefix("mqtt."));
+        if let Some(endpoint) = routed.and_then(|r| r.split('.').next()) {
             fx.push(Effect::Set {
                 endpoint: endpoint.to_string(),
                 key: key.to_string(),

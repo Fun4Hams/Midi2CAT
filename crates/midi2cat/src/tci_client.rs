@@ -4,7 +4,6 @@
 
 use crate::runtime::{EndpointCmd, Event};
 use futures_util::{SinkExt, StreamExt};
-use midi2cat_core::state::Value;
 use midi2cat_core::tci::TciCodec;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -88,35 +87,24 @@ pub async fn run(
 /// Encode a batch of commands, keeping only the newest value per key while
 /// preserving the order of first appearance.
 pub fn coalesce(codec: &TciCodec, batch: Vec<EndpointCmd>) -> Vec<String> {
-    let mut order: Vec<String> = Vec::new();
-    let mut latest: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
-    let mut out = Vec::new();
-    let mut raws = Vec::new();
-    for c in batch {
-        match c {
-            EndpointCmd::Set { key, value } => {
-                if !latest.contains_key(&key) {
-                    order.push(key.clone());
-                }
-                latest.insert(key, value);
-            }
-            EndpointCmd::Raw(r) => raws.push(r),
-        }
-    }
-    for k in order {
-        if let Some(line) = codec.encode(&k, &latest[&k]) {
-            out.push(line);
-        }
-    }
-    for r in raws {
-        out.push(if r.ends_with(';') { r } else { format!("{r};") });
-    }
+    let b = crate::endpoint_util::coalesce(batch);
+    let mut out: Vec<String> = b
+        .sets
+        .iter()
+        .filter_map(|(k, v)| codec.encode(k, v))
+        .collect();
+    out.extend(
+        b.raws
+            .into_iter()
+            .map(|r| if r.ends_with(';') { r } else { format!("{r};") }),
+    );
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use midi2cat_core::state::Value;
     use tokio::net::TcpListener;
     use tokio::sync::mpsc::unbounded_channel;
 

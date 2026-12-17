@@ -81,7 +81,36 @@ async fn serve(profile: Profile, verbose: bool) -> Result<()> {
                     ev_tx.clone(),
                 ));
             }
-            _ => println!("endpoint {name}: this kind is not supported yet (coming in step 3)"),
+            Endpoint::Rigctld { address, poll_ms } => {
+                let (tx, rx) = unbounded_channel();
+                endpoints.insert(name.clone(), tx);
+                tokio::spawn(crate::rigctld_client::run(
+                    name.clone(),
+                    address.clone(),
+                    *poll_ms,
+                    rx,
+                    ev_tx.clone(),
+                ));
+            }
+            Endpoint::Kenwood {
+                address,
+                serial,
+                dialect,
+                poll_ms,
+            } => {
+                let (tx, rx) = unbounded_channel();
+                endpoints.insert(name.clone(), tx);
+                tokio::spawn(crate::kenwood_client::run(
+                    name.clone(),
+                    address.clone(),
+                    serial.clone(),
+                    *dialect,
+                    *poll_ms,
+                    rx,
+                    ev_tx.clone(),
+                ));
+            }
+            _ => println!("endpoint {name}: this kind is not supported yet"),
         }
     }
 

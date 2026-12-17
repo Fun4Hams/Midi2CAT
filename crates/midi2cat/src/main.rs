@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod demo;
+mod endpoint_util;
+mod kenwood_client;
+mod rigctld_client;
 mod runtime;
 mod tci_client;
 
