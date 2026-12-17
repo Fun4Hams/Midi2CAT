@@ -295,6 +295,43 @@ pub mod universal {
         m
     }
 
+    /// Timecode display in pure Xctl mode (Ethernet): raw segment bitmaps
+    /// on CC 98..107 (left to right), CC 114..123 for a digit with its dot.
+    pub fn xctl_timecode_messages(text: &str) -> Vec<Vec<u8>> {
+        xctl_digits_messages(text, 98, 10)
+    }
+
+    /// The 2-digit assignment display in Xctl mode: CC 96/97 (112/113 with dot).
+    pub fn xctl_assignment_messages(text: &str) -> Vec<Vec<u8>> {
+        xctl_digits_messages(text, 96, 2)
+    }
+
+    fn xctl_digits_messages(text: &str, first_cc: u8, count: usize) -> Vec<Vec<u8>> {
+        // (segments, dot) per digit, right-aligned.
+        let mut digits: Vec<(u8, bool)> = Vec::new();
+        for c in text.chars() {
+            if c == '.' || c == ',' {
+                match digits.last_mut() {
+                    Some(d) if !d.1 => d.1 = true,
+                    _ => digits.push((0, true)),
+                }
+            } else {
+                digits.push((super::segment_pattern(c), false));
+            }
+        }
+        let skip = digits.len().saturating_sub(count);
+        let digits = &digits[skip..];
+        let mut full = vec![(0u8, false); count - digits.len()];
+        full.extend_from_slice(digits);
+        full.iter()
+            .enumerate()
+            .map(|(i, (seg, dot))| {
+                let cc = first_cc + i as u8 + if *dot { 16 } else { 0 };
+                vec![0xB0, cc, seg & 0x7F]
+            })
+            .collect()
+    }
+
     /// Mackie Control 7-segment character code (`.` handled by the caller).
     fn mc_char(c: char) -> u8 {
         let b = c.to_ascii_uppercase() as u32;
@@ -390,6 +427,18 @@ mod universal_tests {
         assert_eq!(&m[0][7..14], b"RX2    ");
         assert_eq!(m[1][6], 56 + 14);
         assert_eq!(*m[1].last().unwrap(), 0xF7);
+    }
+
+    #[test]
+    fn xctl_timecode() {
+        let m = xctl_timecode_messages("14.074.000");
+        assert_eq!(m.len(), 10);
+        // "14.074.000" is 8 digits: two blanks first.
+        assert_eq!(m[0], vec![0xB0, 98, 0]);
+        assert_eq!(m[2], vec![0xB0, 100, crate::xtouch::segment_pattern('1')]);
+        // '4' carries the dot: CC 101 + 16.
+        assert_eq!(m[3], vec![0xB0, 117, crate::xtouch::segment_pattern('4')]);
+        assert_eq!(m[9], vec![0xB0, 107, crate::xtouch::segment_pattern('0')]);
     }
 
     #[test]

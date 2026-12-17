@@ -917,6 +917,13 @@ impl Engine {
                 false,
                 false,
             )]),
+            // Ethernet (pure Xctl mode) has its own 7-segment messages.
+            (p, "timecode") if is_mackie(p) && xctl => {
+                Some(xtouch::universal::xctl_timecode_messages(text))
+            }
+            (p, "assignment") if is_mackie(p) && xctl => {
+                Some(xtouch::universal::xctl_assignment_messages(text))
+            }
             (p, "timecode") if is_mackie(p) => Some(xtouch::universal::timecode_messages(text)),
             (p, "assignment") if is_mackie(p) => Some(xtouch::universal::assignment_messages(text)),
             (p, d) if is_mackie(p) && d.starts_with("scribble") => {
