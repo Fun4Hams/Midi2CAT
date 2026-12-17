@@ -26,6 +26,14 @@ pub enum Event {
         value: Value,
     },
     Log(String),
+    /// A command from an MQTT bridge (checked against `bridge.commands`).
+    Remote {
+        endpoint: String,
+        key: String,
+        value: Value,
+    },
+    /// An MQTT bridge (re)connected: publish the full state.
+    BridgeUp(String),
     /// Protocol traffic, shown with `--verbose`.
     Traffic(String),
     Api(crate::api::ApiRequest),
@@ -163,6 +171,7 @@ impl Generation {
                     username,
                     password,
                     subscribe,
+                    bridge,
                 } => {
                     let cfg = crate::mqtt_client::MqttSettings {
                         url,
@@ -170,6 +179,7 @@ impl Generation {
                         username,
                         password,
                         subscribe,
+                        bridge,
                     };
                     tokio::spawn(crate::mqtt_client::run(name, cfg, rx, ev))
                 }
@@ -258,7 +268,26 @@ impl Ctx {
             self.engine.seed_state(&k, v);
         }
         let now = self.now();
-        let fx = self.engine.refresh_all(None, now);
+        let mut fx = self.engine.refresh_all(None, now);
+        let bridged: Vec<String> = self
+            .engine
+            .profile()
+            .endpoints
+            .iter()
+            .filter(|(_, e)| {
+                matches!(
+                    e,
+                    Endpoint::Mqtt {
+                        bridge: Some(_),
+                        ..
+                    }
+                )
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        for name in bridged {
+            fx.extend(self.engine.bridge_snapshot(&name, now));
+        }
         self.dispatch_all(fx);
         Ok(if restart {
             "profile reloaded, connections restarted".into()
@@ -348,6 +377,13 @@ async fn serve(
                         ctx.engine.handle_state(&key, value, now)
                     }
                     Event::Log(s) => { ctx.log(&s); Vec::new() }
+                    Event::Remote { endpoint, key, value } => {
+                        if verbose {
+                            println!("MQTT {endpoint} set {key} = {value}");
+                        }
+                        ctx.engine.remote_set(&endpoint, &key, value, now)
+                    }
+                    Event::BridgeUp(endpoint) => ctx.engine.bridge_snapshot(&endpoint, now),
                     Event::Api(crate::api::ApiRequest::Reload(reply)) => {
                         let _ = reply.send(ctx.reload_and_report());
                         Vec::new()

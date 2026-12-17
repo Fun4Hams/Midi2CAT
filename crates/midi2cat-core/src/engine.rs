@@ -8,7 +8,8 @@
 
 use crate::config::mode_family;
 use crate::config::{
-    Action, ButtonMode, Control, Feedback, Input, Mapping, PressType, Profile, Surface, Surfaces,
+    Action, ButtonMode, Control, Endpoint, Feedback, Input, Mapping, MqttBridge, PressType,
+    Profile, Surface, Surfaces,
 };
 use crate::curve::{Takeover, TakeoverState};
 use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
@@ -100,6 +101,27 @@ pub struct Engine {
     touched: HashSet<(String, u8)>,
     /// Scribble strip colours per surface (MC mode sends all 8 at once).
     strip_colors: std::cell::RefCell<HashMap<String, [u8; 8]>>,
+    /// MQTT endpoints that mirror the state store.
+    bridges: Vec<BridgeRt>,
+    /// PTT/TUNE keys the bridge keyed, and since when.
+    keyed_since: HashMap<String, f64>,
+}
+
+struct BridgeRt {
+    endpoint: String,
+    cfg: MqttBridge,
+    /// Key → (time, value) of the last message.
+    sent: HashMap<String, (f64, Value)>,
+    /// Keys that changed while throttled.
+    pending: HashSet<String>,
+}
+
+fn is_tx_key(key: &str) -> bool {
+    key.starts_with("radio.") && (key.ends_with(".tx.ptt") || key.ends_with(".tx.tune"))
+}
+
+fn is_drive_key(key: &str) -> bool {
+    key.starts_with("radio.") && (key.ends_with(".tx.drive") || key.ends_with(".tx.tune_drive"))
 }
 
 impl Engine {
@@ -145,7 +167,24 @@ impl Engine {
                 FeedbackRt { rule: f, deps }
             })
             .collect();
+        let bridges = profile
+            .endpoints
+            .iter()
+            .filter_map(|(name, e)| match e {
+                Endpoint::Mqtt {
+                    bridge: Some(b), ..
+                } => Some(BridgeRt {
+                    endpoint: name.clone(),
+                    cfg: b.clone(),
+                    sent: HashMap::new(),
+                    pending: HashSet::new(),
+                }),
+                _ => None,
+            })
+            .collect();
         Self {
+            bridges,
+            keyed_since: HashMap::new(),
             profile,
             state: StateStore::default(),
             rt,
@@ -223,9 +262,68 @@ impl Engine {
                     self.rt[i].takeover.value_changed_externally();
                 }
             }
-            self.feedback_for(key, now, &mut fx);
+            self.state_changed(key, now, &mut fx);
         }
         fx
+    }
+
+    /// A command arrived from the MQTT bridge of `endpoint`. It is carried
+    /// out like a control's action, if the bridge accepts that key.
+    pub fn remote_set(&mut self, endpoint: &str, key: &str, value: Value, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        let accepted = self
+            .bridges
+            .iter()
+            .any(|b| b.endpoint == endpoint && b.cfg.accepts(key));
+        if !accepted {
+            fx.push(Effect::Log(format!(
+                "[{endpoint}] command for {key} ignored: not listed in bridge.commands"
+            )));
+            return fx;
+        }
+        self.set_key(key, value, now, &mut fx);
+        fx
+    }
+
+    /// Publish every bridged key of `endpoint` (after it connected).
+    pub fn bridge_snapshot(&mut self, endpoint: &str, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for b in self.bridges.iter_mut().filter(|b| b.endpoint == endpoint) {
+            b.pending.clear();
+            b.sent.clear();
+            for (k, v) in self.state.iter() {
+                if bridge_wants(b, k) {
+                    publish(b, k, v, now, &mut fx);
+                }
+            }
+        }
+        fx
+    }
+
+    /// Bridge outputs and safety bookkeeping for a changed key, then
+    /// feedback.
+    fn state_changed(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
+        if is_tx_key(key) && !self.state.get(key).is_some_and(Value::as_bool) {
+            self.keyed_since.remove(key);
+        }
+        if let Some(v) = self.state.get(key) {
+            for b in self.bridges.iter_mut() {
+                if !bridge_wants(b, key) {
+                    continue;
+                }
+                let due = b
+                    .sent
+                    .get(key)
+                    .is_none_or(|(t, _)| now - t >= b.cfg.interval_ms as f64);
+                if due {
+                    b.pending.remove(key);
+                    publish(b, key, v, now, fx);
+                } else {
+                    b.pending.insert(key.to_string());
+                }
+            }
+        }
+        self.feedback_for(key, now, fx);
     }
 
     /// Set a key as if a control had done it (REST API, scripts).
@@ -259,6 +357,8 @@ impl Engine {
     /// Call regularly (e.g. every 20 ms) for long presses.
     pub fn tick(&mut self, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        self.tick_safety(now, &mut fx);
+        self.tick_bridges(now, &mut fx);
         for idx in 0..self.profile.mappings.len() {
             let m = &self.profile.mappings[idx];
             if let Control::Button {
@@ -283,6 +383,46 @@ impl Engine {
             }
         }
         fx
+    }
+
+    fn tick_safety(&mut self, now: f64, fx: &mut Vec<Effect>) {
+        let Some(limit) = self.profile.safety.ptt_timeout_s.filter(|t| *t > 0.0) else {
+            return;
+        };
+        let expired: Vec<String> = self
+            .keyed_since
+            .iter()
+            .filter(|(_, t)| now - **t >= limit * 1000.0)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in expired {
+            self.keyed_since.remove(&k);
+            fx.push(Effect::Log(format!(
+                "safety: {k} released after the {limit} s PTT timeout"
+            )));
+            self.set_key(&k, Value::Bool(false), now, fx);
+        }
+    }
+
+    fn tick_bridges(&mut self, now: f64, fx: &mut Vec<Effect>) {
+        for b in self.bridges.iter_mut() {
+            if b.pending.is_empty() {
+                continue;
+            }
+            let interval = b.cfg.interval_ms as f64;
+            let due: Vec<String> = b
+                .pending
+                .iter()
+                .filter(|k| b.sent.get(*k).is_none_or(|(t, _)| now - t >= interval))
+                .cloned()
+                .collect();
+            for k in due {
+                b.pending.remove(&k);
+                if let Some(v) = self.state.get(&k) {
+                    publish(b, &k, v, now, fx);
+                }
+            }
+        }
     }
 
     fn track_touch(&mut self, surface: &str, msg: &MidiMessage, now: f64, fx: &mut Vec<Effect>) {
@@ -549,7 +689,22 @@ impl Engine {
         }
     }
 
-    fn set_key(&mut self, key: &str, value: Value, now: f64, fx: &mut Vec<Effect>) {
+    fn set_key(&mut self, key: &str, mut value: Value, now: f64, fx: &mut Vec<Effect>) {
+        if let Some(max) = self.profile.safety.max_drive {
+            if is_drive_key(key) && value.as_f64().is_some_and(|n| n > max) {
+                fx.push(Effect::Log(format!(
+                    "safety: {key} limited to {max} (asked for {value})"
+                )));
+                value = Value::Number(max);
+            }
+        }
+        if is_tx_key(key) {
+            if value.as_bool() {
+                self.keyed_since.entry(key.to_string()).or_insert(now);
+            } else {
+                self.keyed_since.remove(key);
+            }
+        }
         self.local_set_ms.insert(key.to_string(), now);
         match &self.current_surface {
             Some(sf) => self.local_src.insert(key.to_string(), sf.clone()),
@@ -567,7 +722,7 @@ impl Engine {
             });
         }
         if changed {
-            self.feedback_for(key, now, fx);
+            self.state_changed(key, now, fx);
         }
     }
 
@@ -851,6 +1006,29 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
         }
         _ => None,
     }
+}
+
+/// Whether a bridge mirrors this key. Keys that come from the bridge's
+/// own endpoint are never sent back to it.
+fn bridge_wants(b: &BridgeRt, key: &str) -> bool {
+    b.cfg.publishes(key)
+        && !key
+            .strip_prefix("mqtt.")
+            .and_then(|r| r.strip_prefix(b.endpoint.as_str()))
+            .is_some_and(|r| r.starts_with('.'))
+}
+
+fn publish(b: &mut BridgeRt, key: &str, v: &Value, now: f64, fx: &mut Vec<Effect>) {
+    if b.sent.get(key).is_some_and(|(_, last)| last == v) {
+        return;
+    }
+    b.sent.insert(key.to_string(), (now, v.clone()));
+    fx.push(Effect::MqttPublish {
+        endpoint: b.endpoint.clone(),
+        topic: b.cfg.state_topic(key),
+        payload: v.to_string(),
+        retain: b.cfg.retain,
+    });
 }
 
 fn find_acceleration(a: &Action) -> Option<AccelerationConfig> {
@@ -1200,5 +1378,194 @@ feedback:
         let mut e = engine();
         let fx = e.handle_state("radio.sdr.tx.swr", Value::Number(3.0), 0.0);
         assert_eq!(midi(&fx), vec![vec![0xB0, 5, xtouch::LED_BLINK]]);
+    }
+
+    const BRIDGED: &str = r#"
+surfaces:
+  x1: { kind: midi, port: "X-Touch One" }
+endpoints:
+  sdr: { kind: tci, url: "ws://localhost:40001" }
+  broker:
+    kind: mqtt
+    url: "mqtt://localhost"
+    subscribe: ["shack/#"]
+    bridge:
+      topic: m2c
+      publish: ["radio.*", "mqtt.*"]
+      commands: ["radio.sdr.rx1.vfo.a.freq", "radio.sdr.tx.*"]
+      interval_ms: 100
+safety: { ptt_timeout_s: 60, max_drive: 40 }
+mappings:
+  - input: { surface: x1, note: 1 }
+    control: { kind: button, mode: latching }
+    action: { set: { key: radio.sdr.tx.ptt, value: "{pressed}" } }
+"#;
+
+    fn bridged() -> Engine {
+        Engine::new(Profile::from_yaml(BRIDGED).unwrap())
+    }
+
+    fn published(fx: &[Effect]) -> Vec<(String, String)> {
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::MqttPublish { topic, payload, .. } => {
+                    Some((topic.clone(), payload.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bridge_publishes_changes_only() {
+        let mut e = bridged();
+        let fx = e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(7_074_000.0), 0.0);
+        assert_eq!(
+            published(&fx),
+            vec![("m2c/radio/sdr/rx1/vfo/a/freq".into(), "7074000".into())]
+        );
+        // Same value again: nothing.
+        let fx = e.handle_state(
+            "radio.sdr.rx1.vfo.a.freq",
+            Value::Number(7_074_000.0),
+            500.0,
+        );
+        assert!(published(&fx).is_empty());
+        let fx = e.handle_state("radio.sdr.tx.ptt", Value::Bool(true), 500.0);
+        assert_eq!(
+            published(&fx),
+            vec![("m2c/radio/sdr/tx/ptt".into(), "ON".into())]
+        );
+        // The bridge's own MQTT keys are not echoed; other keys are not
+        // published unless listed.
+        let fx = e.handle_state("mqtt.broker.shack.antenna", Value::Number(2.0), 500.0);
+        assert!(published(&fx).is_empty());
+        let fx = e.handle_state("var.layer", Value::Text("B".into()), 500.0);
+        assert!(published(&fx).is_empty());
+    }
+
+    #[test]
+    fn bridge_throttles_fast_values() {
+        let mut e = bridged();
+        let k = "radio.sdr.rx1.meter.s";
+        assert_eq!(
+            published(&e.handle_state(k, Value::Number(-90.0), 0.0)).len(),
+            1
+        );
+        assert!(published(&e.handle_state(k, Value::Number(-80.0), 20.0)).is_empty());
+        assert!(published(&e.handle_state(k, Value::Number(-70.0), 40.0)).is_empty());
+        assert!(published(&e.tick(60.0)).is_empty());
+        // The latest value goes out once the interval is over.
+        assert_eq!(
+            published(&e.tick(100.0)),
+            vec![("m2c/radio/sdr/rx1/meter/s".into(), "-70".into())]
+        );
+        assert!(published(&e.tick(200.0)).is_empty());
+    }
+
+    #[test]
+    fn bridge_snapshot_sends_everything() {
+        let mut e = bridged();
+        e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(14e6), 0.0);
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("USB".into()), 0.0);
+        let mut got = published(&e.bridge_snapshot("broker", 10.0));
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("m2c/radio/sdr/rx1/mode".into(), "USB".into()),
+                ("m2c/radio/sdr/rx1/vfo/a/freq".into(), "14000000".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn remote_commands_are_checked() {
+        let mut e = bridged();
+        let fx = e.remote_set(
+            "broker",
+            "radio.sdr.rx1.vfo.a.freq",
+            Value::Number(7e6),
+            0.0,
+        );
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.rx1.vfo.a.freq".into(), Value::Number(7e6))]
+        );
+        // The new value is also confirmed on the state topic.
+        assert_eq!(published(&fx).len(), 1);
+        let fx = e.remote_set(
+            "broker",
+            "radio.sdr.rx1.mode",
+            Value::Text("CW".into()),
+            0.0,
+        );
+        assert!(sets(&fx).is_empty());
+        assert!(matches!(&fx[0], Effect::Log(m) if m.contains("not listed")));
+        // Unknown bridge.
+        assert!(sets(&e.remote_set("x", "radio.sdr.tx.ptt", Value::Bool(true), 0.0)).is_empty());
+    }
+
+    #[test]
+    fn drive_ceiling_holds_for_every_source() {
+        let mut e = bridged();
+        let fx = e.remote_set("broker", "radio.sdr.tx.drive", Value::Number(100.0), 0.0);
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.tx.drive".into(), Value::Number(40.0))]
+        );
+        let fx = e.set_external("radio.sdr.tx.tune_drive", Value::Number(80.0), 0.0);
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.tx.tune_drive".into(), Value::Number(40.0))]
+        );
+        let fx = e.set_external("radio.sdr.tx.drive", Value::Number(25.0), 0.0);
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.tx.drive".into(), Value::Number(25.0))]
+        );
+    }
+
+    #[test]
+    fn ptt_timeout_releases_keyed_tx() {
+        let mut e = bridged();
+        e.remote_set("broker", "radio.sdr.tx.ptt", Value::Bool(true), 1000.0);
+        assert!(sets(&e.tick(60_000.0)).is_empty());
+        let fx = e.tick(61_000.0);
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.tx.ptt".into(), Value::Bool(false))]
+        );
+        assert!(sets(&e.tick(200_000.0)).is_empty());
+
+        // Released in time: no timeout later.
+        e.remote_set("broker", "radio.sdr.tx.ptt", Value::Bool(true), 300_000.0);
+        e.handle_state("radio.sdr.tx.ptt", Value::Bool(false), 301_000.0);
+        assert!(sets(&e.tick(400_000.0)).is_empty());
+
+        // Keyed from a control: same rule.
+        let on = MidiMessage::NoteOn {
+            channel: 0,
+            note: 1,
+            velocity: 127,
+        };
+        e.handle_midi("x1", &on, 500_000.0);
+        assert_eq!(e.state().get("radio.sdr.tx.ptt"), Some(&Value::Bool(true)));
+        let fx = e.tick(560_000.0);
+        assert_eq!(
+            sets(&fx),
+            vec![("radio.sdr.tx.ptt".into(), Value::Bool(false))]
+        );
+    }
+
+    #[test]
+    fn glob_patterns() {
+        use crate::config::glob_match;
+        assert!(glob_match("radio.*", "radio.sdr.rx1.mode"));
+        assert!(glob_match("radio.*.meter.*", "radio.sdr.rx1.meter.s"));
+        assert!(!glob_match("radio.*.meter.*", "radio.sdr.rx1.mode"));
+        assert!(glob_match("radio.sdr.tx.ptt", "radio.sdr.tx.ptt"));
+        assert!(!glob_match("radio.sdr.tx", "radio.sdr.tx.ptt"));
+        assert!(glob_match("*", "anything"));
     }
 }

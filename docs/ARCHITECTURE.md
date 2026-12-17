@@ -205,6 +205,45 @@ Device specifics (sysex headers, LED ring encodings, display layouts) live in
 **surface profiles** (data files), not in code. Profiles for the X-Touch One
 and the X-Touch Universal ship with the bridge.
 
+### 3.7 MQTT bridge (state ↔ MQTT)
+
+An `mqtt` endpoint with a `bridge` section mirrors the state store to MQTT
+and takes commands from it, so Home Assistant, Node-RED, dashboards, a PA
+or an antenna switch can follow the radio and drive it.
+
+```yaml
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+  broker:
+    kind: mqtt
+    url: "mqtt://192.168.1.10:1883"
+    bridge:
+      topic: midi2cat                 # base topic (default)
+      publish: ["radio.*"]            # keys to publish (default), `*` = anything
+      commands:                       # keys MQTT may set; nothing by default
+        - "radio.sdr.rx1.vfo.a.freq"
+        - "radio.sdr.rx1.mode"
+        - "radio.sdr.tx.ptt"
+      retain: true                    # default
+      interval_ms: 200                # at most one message per key and interval
+```
+
+- **State out**: a key `radio.sdr.rx1.vfo.a.freq` goes to
+  `midi2cat/radio/sdr/rx1/vfo/a/freq` whenever it changes, whichever side
+  changed it (radio, control, REST, MQTT). Payloads are plain: numbers,
+  text, `ON`/`OFF` for switches. Fast values such as meters are throttled
+  to `interval_ms`, and the latest value is always sent at the end. When
+  the broker connection comes up, every published key is sent once.
+- **Commands in**: a message on `midi2cat/set/radio/sdr/rx1/vfo/a/freq`
+  sets that key exactly as a control would, so it is routed to the radio,
+  drives the controller's feedback, and is confirmed on the state topic.
+  Keys not listed in `commands` are refused and logged. `ON`/`OFF`,
+  `true`/`false` and numbers are understood; JSON is not taken here.
+- **Availability**: `midi2cat/status` is `online` (retained), and the
+  broker sets it to `offline` (last will) when the bridge disappears.
+- Keys that come from the same endpoint's own subscriptions
+  (`mqtt.<endpoint>.…`) are never published back to it.
+
 ## 4. Real-time behaviour
 
 - MIDI input threads (`midir` callbacks) timestamp each message and push it
@@ -225,8 +264,17 @@ and the X-Touch Universal ship with the bridge.
 ## 5. Safety
 
 - PTT/tune actions can be restricted to `momentary` (only while held).
-- Optional TX timeout per endpoint.
-- Power/drive ceiling per radio; any action that would exceed it is clamped.
+- TX timeout and drive ceiling, set once for all sources (controls, REST
+  API, MQTT commands):
+
+  ```yaml
+  safety:
+    ptt_timeout_s: 180   # release PTT/TUNE the bridge keyed after 3 minutes
+    max_drive: 50        # tx.drive and tx.tune_drive are clamped to 50 (0..100)
+  ```
+
+  The timeout only releases transmissions the bridge itself started, not
+  one started with the radio's own PTT. *(Implemented.)*
 - On loss of a MIDI device while PTT is held, the bridge releases PTT.
 
 ## 6. Configuration

@@ -10,6 +10,11 @@ name: rigctld + X-Touch One + station
 server:
   listen: "127.0.0.1:8737"   # web UI and REST API (this is the default)
 
+# Hold for every source of commands: controls, REST and MQTT.
+safety:
+  ptt_timeout_s: 180   # release PTT/TUNE the bridge keyed after 3 minutes
+  max_drive: 50        # RF power / drive ceiling, 0..100
+
 surfaces:
   xtouch1: { kind: midi, port: "X-Touch One", profile: xtouch-one }
 
@@ -30,6 +35,12 @@ endpoints:
     kind: mqtt
     url: "mqtt://192.168.1.10:1883"
     subscribe: ["shack/antenna/state", "shack/rotor/#"]
+    # Mirror the radio to MQTT (midi2cat/radio/rig/rx1/vfo/a/freq, …) and
+    # accept commands on midi2cat/set/radio/rig/... for the listed keys.
+    bridge:
+      topic: midi2cat
+      publish: ["radio.*"]
+      commands: ["radio.rig.rx1.vfo.a.freq", "radio.rig.rx1.mode", "radio.rig.tx.ptt"]
 
   amp:
     kind: http

@@ -32,6 +32,24 @@ pub struct Profile {
     pub feedback: Vec<Feedback>,
     #[serde(default)]
     pub server: Option<ServerConfig>,
+    /// Limits that hold for every source of commands: controls, the REST
+    /// API and MQTT.
+    #[serde(default)]
+    pub safety: Safety,
+}
+
+/// Transmit safety limits.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Safety {
+    /// Release PTT and TUNE that the bridge keyed after this many seconds.
+    /// Off when not set.
+    #[serde(default)]
+    pub ptt_timeout_s: Option<f64>,
+    /// Ceiling for `tx.drive` and `tx.tune_drive` (0..100). Higher values
+    /// are lowered to this, whichever control or topic asks for them.
+    #[serde(default)]
+    pub max_drive: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +115,9 @@ pub enum Endpoint {
         /// (with `/` turned into `.`). Wildcards `+` and `#` work.
         #[serde(default)]
         subscribe: Vec<String>,
+        /// Mirror the bridge's state to MQTT and take commands from it.
+        #[serde(default)]
+        bridge: Option<MqttBridge>,
     },
     Http {
         base_url: String,
@@ -106,6 +127,99 @@ pub enum Endpoint {
         #[serde(default)]
         poll: Vec<HttpPoll>,
     },
+}
+
+/// Two-way link between the state store and MQTT topics.
+///
+/// A state key `radio.sdr.rx1.vfo.a.freq` is published on
+/// `<topic>/radio/sdr/rx1/vfo/a/freq` whenever it changes, and a message
+/// on `<topic>/set/radio/sdr/rx1/vfo/a/freq` sets it, if `commands`
+/// allows that key. `<topic>/status` reads `online` or `offline`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MqttBridge {
+    /// Base topic, e.g. `midi2cat`.
+    #[serde(default = "default_bridge_topic")]
+    pub topic: String,
+    /// State keys to publish; `*` matches any run of characters.
+    #[serde(default = "default_bridge_publish")]
+    pub publish: Vec<String>,
+    /// State keys that MQTT messages may set (same patterns). Nothing is
+    /// accepted unless listed here.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// Publish state as retained messages.
+    #[serde(default = "default_true")]
+    pub retain: bool,
+    /// At most one message per key in this time; the latest value is sent
+    /// when it ends (keeps meters from flooding the broker).
+    #[serde(default = "default_bridge_interval")]
+    pub interval_ms: u64,
+}
+
+fn default_bridge_topic() -> String {
+    "midi2cat".into()
+}
+fn default_bridge_publish() -> Vec<String> {
+    vec!["radio.*".into()]
+}
+fn default_true() -> bool {
+    true
+}
+fn default_bridge_interval() -> u64 {
+    200
+}
+
+impl MqttBridge {
+    pub fn publishes(&self, key: &str) -> bool {
+        self.publish.iter().any(|p| glob_match(p, key))
+    }
+    pub fn accepts(&self, key: &str) -> bool {
+        self.commands.iter().any(|p| glob_match(p, key))
+    }
+    /// Topic a state key is published on.
+    pub fn state_topic(&self, key: &str) -> String {
+        format!(
+            "{}/{}",
+            self.topic.trim_end_matches('/'),
+            key.replace('.', "/")
+        )
+    }
+    /// Topic filter for commands.
+    pub fn command_filter(&self) -> String {
+        format!("{}/set/#", self.topic.trim_end_matches('/'))
+    }
+    pub fn status_topic(&self) -> String {
+        format!("{}/status", self.topic.trim_end_matches('/'))
+    }
+    /// The state key a command topic addresses.
+    pub fn command_key(&self, topic: &str) -> Option<String> {
+        let rest = topic
+            .strip_prefix(self.topic.trim_end_matches('/'))?
+            .strip_prefix("/set/")?;
+        let key = rest.trim_matches('/').replace('/', ".");
+        (!key.is_empty()).then_some(key)
+    }
+}
+
+/// Simple pattern match: `*` matches any run of characters (dots too).
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !text.starts_with(first) || text.len() < first.len() + last.len() || !text.ends_with(last) {
+        return false;
+    }
+    let mut rest = &text[first.len()..text.len() - last.len()];
+    for mid in &parts[1..parts.len() - 1] {
+        match rest.find(mid) {
+            Some(i) => rest = &rest[i + mid.len()..],
+            None => return false,
+        }
+    }
+    true
 }
 
 fn default_poll_ms() -> u64 {
@@ -568,6 +682,29 @@ impl Profile {
             }
             if f.key.is_none() == f.text.is_none() {
                 errors.push("feedback: needs exactly one of key or text".into());
+            }
+        }
+        if let Some(t) = self.safety.ptt_timeout_s {
+            if t <= 0.0 {
+                errors.push("safety: ptt_timeout_s must be above 0".into());
+            }
+        }
+        if let Some(d) = self.safety.max_drive {
+            if !(0.0..=100.0).contains(&d) {
+                errors.push("safety: max_drive must be 0..100".into());
+            }
+        }
+        for (name, e) in &self.endpoints {
+            if let Endpoint::Mqtt {
+                bridge: Some(b), ..
+            } = e
+            {
+                let t = b.topic.trim_matches('/');
+                if t.is_empty() || t.contains(['+', '#']) {
+                    errors.push(format!(
+                        "endpoint {name}: bridge.topic must be a plain topic like 'midi2cat'"
+                    ));
+                }
             }
         }
         if errors.is_empty() {

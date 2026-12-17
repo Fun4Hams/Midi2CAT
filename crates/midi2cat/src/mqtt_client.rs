@@ -4,10 +4,16 @@
 //! Incoming topic `a/b/c` on endpoint `shack` becomes the state key
 //! `mqtt.shack.a.b.c`; JSON payloads are flattened below it. Setting a
 //! key `mqtt.shack.a.b.c` publishes to `a/b/c`.
+//!
+//! With a `bridge` section the endpoint also mirrors the state store
+//! (published by the engine) and turns messages on `<topic>/set/...` into
+//! commands; `<topic>/status` is `online`, or `offline` via the last will.
 
 use crate::endpoint_util::{parse_payload, Reporter};
 use crate::runtime::{EndpointCmd, Event};
-use rumqttc::{AsyncClient, Event as MqttEvent, MqttOptions, Packet, QoS};
+use midi2cat_core::config::MqttBridge;
+use midi2cat_core::state::Value;
+use rumqttc::{AsyncClient, Event as MqttEvent, LastWill, MqttOptions, Packet, QoS};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -17,6 +23,18 @@ pub struct MqttSettings {
     pub username: Option<String>,
     pub password: Option<String>,
     pub subscribe: Vec<String>,
+    pub bridge: Option<MqttBridge>,
+}
+
+/// A bridge command: the state key and the value of a message on
+/// `<topic>/set/...`. Only plain values are taken.
+pub fn bridge_command(b: &MqttBridge, topic: &str, payload: &str) -> Option<(String, Value)> {
+    let key = b.command_key(topic)?;
+    let value = parse_payload(payload)
+        .into_iter()
+        .find(|(sub, _)| sub.is_empty())?
+        .1;
+    Some((key, value))
 }
 
 fn host_port(url: &str) -> (String, u16) {
@@ -49,6 +67,14 @@ pub async fn run(
     if let (Some(u), Some(p)) = (&cfg.username, &cfg.password) {
         opts.set_credentials(u, p);
     }
+    if let Some(b) = &cfg.bridge {
+        opts.set_last_will(LastWill::new(
+            b.status_topic(),
+            "offline",
+            QoS::AtLeastOnce,
+            true,
+        ));
+    }
     let (client, mut eventloop) = AsyncClient::new(opts, 100);
     let mut connected = false;
     loop {
@@ -62,10 +88,32 @@ pub async fn run(
                             rep.log(format!("subscribe {t}: {e}"));
                         }
                     }
+                    if let Some(b) = &cfg.bridge {
+                        if let Err(e) = client.subscribe(b.command_filter(), QoS::AtLeastOnce).await {
+                            rep.log(format!("subscribe {}: {e}", b.command_filter()));
+                        }
+                        let _ = client.try_publish(b.status_topic(), QoS::AtLeastOnce, true, "online");
+                        let _ = rep.events.send(Event::BridgeUp(name.clone()));
+                    }
                 }
                 Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
                     let text = String::from_utf8_lossy(&p.payload).to_string();
                     rep.traffic(format!("<- {} {}", p.topic, text));
+                    if let Some(b) = &cfg.bridge {
+                        if b.command_key(&p.topic).is_some() {
+                            match bridge_command(b, &p.topic, &text) {
+                                Some((key, value)) => {
+                                    let _ = rep.events.send(Event::Remote {
+                                        endpoint: name.clone(),
+                                        key,
+                                        value,
+                                    });
+                                }
+                                None => rep.log(format!("{}: payload must be a plain value", p.topic)),
+                            }
+                            continue;
+                        }
+                    }
                     let base = topic_to_key(&p.topic);
                     for (sub, value) in parse_payload(&text) {
                         rep.state(&format!("{base}{sub}"), value);
@@ -117,5 +165,23 @@ mod tests {
         );
         assert_eq!(host_port("mqtt://broker"), ("broker".into(), 1883));
         assert_eq!(topic_to_key("shack/antenna/state"), "shack.antenna.state");
+    }
+
+    #[test]
+    fn bridge_commands() {
+        let b: MqttBridge = serde_json::from_str(r#"{"topic":"m2c"}"#).unwrap();
+        assert_eq!(
+            bridge_command(&b, "m2c/set/radio/sdr/rx1/vfo/a/freq", "7074000"),
+            Some((
+                "radio.sdr.rx1.vfo.a.freq".into(),
+                Value::Number(7_074_000.0)
+            ))
+        );
+        assert_eq!(
+            bridge_command(&b, "m2c/set/radio/sdr/tx/ptt", "ON"),
+            Some(("radio.sdr.tx.ptt".into(), Value::Bool(true)))
+        );
+        assert_eq!(bridge_command(&b, "m2c/radio/sdr/tx/ptt", "ON"), None);
+        assert_eq!(bridge_command(&b, "m2c/set/radio/x", r#"{"a":1}"#), None);
     }
 }
