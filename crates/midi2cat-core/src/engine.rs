@@ -8,7 +8,7 @@
 
 use crate::config::mode_family;
 use crate::config::{
-    Action, ButtonMode, Control, Feedback, Input, Mapping, PressType, Profile, Surface,
+    Action, ButtonMode, Control, Feedback, Input, Mapping, PressType, Profile, Surface, Surfaces,
 };
 use crate::curve::{Takeover, TakeoverState};
 use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
@@ -91,6 +91,11 @@ pub struct Engine {
     rt: Vec<MappingRt>,
     feedback: Vec<FeedbackRt>,
     local_set_ms: HashMap<String, f64>,
+    /// Which surface last changed a key: only that surface's motor fader is
+    /// held back; the same fader on another surface follows at once.
+    local_src: HashMap<String, String>,
+    /// The surface whose MIDI message is being handled.
+    current_surface: Option<String>,
     out_cache: HashMap<String, Vec<u8>>,
     touched: HashSet<(String, u8)>,
     /// Scribble strip colours per surface (MC mode sends all 8 at once).
@@ -113,9 +118,17 @@ impl Engine {
                 r
             })
             .collect();
+        // A rule for several surfaces becomes one rule per surface.
         let feedback = profile
             .feedback
             .iter()
+            .flat_map(|f| {
+                f.output.surface.iter().map(move |sf| {
+                    let mut f = f.clone();
+                    f.output.surface = Surfaces::one(sf.clone());
+                    f
+                })
+            })
             .map(|f| {
                 let mut deps = Vec::new();
                 if let Some(k) = &f.key {
@@ -129,10 +142,7 @@ impl Engine {
                         deps.push(condition_key(cond));
                     }
                 }
-                FeedbackRt {
-                    rule: f.clone(),
-                    deps,
-                }
+                FeedbackRt { rule: f, deps }
             })
             .collect();
         Self {
@@ -141,6 +151,8 @@ impl Engine {
             rt,
             feedback,
             local_set_ms: HashMap::new(),
+            local_src: HashMap::new(),
+            current_surface: None,
             out_cache: HashMap::new(),
             strip_colors: Default::default(),
             touched: HashSet::new(),
@@ -165,7 +177,7 @@ impl Engine {
     pub fn refresh_all(&mut self, surface: Option<&str>, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
         for i in 0..self.feedback.len() {
-            if surface.is_some_and(|s| s != self.feedback[i].rule.output.surface) {
+            if surface.is_some_and(|s| self.feedback[i].rule.output.surface != s) {
                 continue;
             }
             self.render_feedback(i, now, true, &mut fx);
@@ -177,6 +189,7 @@ impl Engine {
     pub fn handle_midi(&mut self, surface: &str, msg: &MidiMessage, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
         self.track_touch(surface, msg, now, &mut fx);
+        self.current_surface = Some(surface.to_string());
         for idx in 0..self.profile.mappings.len() {
             let m = &self.profile.mappings[idx];
             let Some(hit) = match_input(&m.input, surface, msg) else {
@@ -190,6 +203,7 @@ impl Engine {
             let m = m.clone();
             self.run_mapping(idx, &m, hit, now, &mut fx);
         }
+        self.current_surface = None;
         fx
     }
 
@@ -537,6 +551,10 @@ impl Engine {
 
     fn set_key(&mut self, key: &str, value: Value, now: f64, fx: &mut Vec<Effect>) {
         self.local_set_ms.insert(key.to_string(), now);
+        match &self.current_surface {
+            Some(sf) => self.local_src.insert(key.to_string(), sf.clone()),
+            None => self.local_src.remove(key),
+        };
         let changed = self.state.set(key, value.clone());
         let routed = key
             .strip_prefix("radio.")
@@ -575,7 +593,7 @@ impl Engine {
                 .blink_when
                 .as_ref()
                 .is_some_and(|c| eval_condition(c, &self.state));
-            let profile = match self.profile.surfaces.get(&o.surface) {
+            let profile = match self.profile.surfaces.get(o.surface.as_str()) {
                 Some(Surface::Midi { profile, .. } | Surface::Xctl { profile, .. }) => {
                     profile.as_deref()
                 }
@@ -612,19 +630,25 @@ impl Engine {
             let strip = meter.strip.clamp(1, 8) - 1;
             // Meters decay on the device: always send.
             fx.push(Effect::Midi {
-                surface: o.surface.clone(),
+                surface: o.surface.as_str().to_string(),
                 bytes: xtouch::universal::meter_message(strip, norm),
             });
             return;
         } else if let Some(fader) = &o.fader {
             if let Some(n) = fader.touch_note {
-                if self.touched.contains(&(o.surface.clone(), n)) {
+                if self.touched.contains(&(o.surface.as_str().to_string(), n)) {
                     return;
                 }
             }
-            if let Some(t) = f.key.as_ref().and_then(|k| self.local_set_ms.get(k)) {
-                if now - t < FADER_HOLD_MS {
-                    return;
+            if let Some(k) = &f.key {
+                let from_here = self
+                    .local_src
+                    .get(k)
+                    .is_none_or(|sf| o.surface == sf.as_str());
+                if let Some(t) = self.local_set_ms.get(k) {
+                    if from_here && now - t < FADER_HOLD_MS {
+                        return;
+                    }
                 }
             }
             let Some(n) = value.and_then(Value::as_f64) else {
@@ -658,7 +682,8 @@ impl Engine {
                 ),
                 _ => return,
             };
-            let Some(msgs) = self.display_bytes(&o.surface, display, &text, o.color.as_deref())
+            let Some(msgs) =
+                self.display_bytes(o.surface.as_str(), display, &text, o.color.as_deref())
             else {
                 return;
             };
@@ -674,7 +699,7 @@ impl Engine {
         // Displays may consist of several messages.
         for m in split_midi(&bytes) {
             fx.push(Effect::Midi {
-                surface: o.surface.clone(),
+                surface: o.surface.as_str().to_string(),
                 bytes: m,
             });
         }
@@ -776,7 +801,7 @@ fn parse_color(c: Option<&str>) -> LcdColor {
 }
 
 fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
-    if input.surface != surface {
+    if !input.surface.contains(surface) {
         return None;
     }
     let ch_ok = |c: u8| input.channel.is_none_or(|want| want == c);
@@ -924,6 +949,63 @@ feedback:
   - key: radio.sdr.tx.swr
     output: { surface: x1, led: { cc: 5, blink_when: "radio.sdr.tx.swr > 2" } }
 "#;
+
+    #[test]
+    fn one_rule_for_two_surfaces() {
+        let p = Profile::from_yaml(
+            r#"
+surfaces:
+  usb: { kind: midi, port: "X-Touch", profile: xtouch-universal }
+  eth: { kind: xctl, address: "10.0.0.2", profile: xtouch-universal }
+mappings:
+  - input: { surface: [usb, eth], channel: 1, pitch_bend: true }
+    control: { kind: absolute }
+    action: { set: { key: radio.sdr.rx1.volume } }
+  - input: { surface: [usb, eth], note: 16 }
+    control: { kind: button, mode: latching }
+    action: { toggle: radio.sdr.rx1.mute }
+feedback:
+  - key: radio.sdr.rx1.volume
+    output: { surface: [usb, eth], channel: 1, fader: {} }
+  - key: radio.sdr.rx1.mute
+    output: { surface: [usb, eth], led: { note: 16 } }
+"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(p);
+        let to = |fx: &[Effect], sf: &str| -> Vec<Vec<u8>> {
+            fx.iter()
+                .filter_map(|f| match f {
+                    Effect::Midi { surface, bytes } if surface == sf => Some(bytes.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // A button on the Ethernet unit lights the LED on both.
+        let fx = e.handle_midi(
+            "eth",
+            &MidiMessage::NoteOn {
+                channel: 1,
+                note: 16,
+                velocity: 127,
+            },
+            0.0,
+        );
+        assert_eq!(to(&fx, "usb"), vec![vec![0x90, 16, 127]]);
+        assert_eq!(to(&fx, "eth"), vec![vec![0x90, 16, 127]]);
+        // Moving the USB fader moves the Ethernet fader, not the USB one.
+        let fx = e.handle_midi(
+            "usb",
+            &MidiMessage::PitchBend {
+                channel: 1,
+                value: 16383,
+            },
+            1000.0,
+        );
+        assert!(to(&fx, "usb").is_empty());
+        assert_eq!(to(&fx, "eth").len(), 1);
+        assert_eq!(to(&fx, "eth")[0][0], 0xE0);
+    }
 
     fn engine() -> Engine {
         Engine::new(Profile::from_yaml(PROFILE).unwrap())

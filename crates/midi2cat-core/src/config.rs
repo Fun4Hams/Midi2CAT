@@ -167,11 +167,79 @@ pub struct Mapping {
     pub action: Action,
 }
 
+/// A surface name or a list of names. Written as a plain string when there
+/// is only one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Surfaces(pub Vec<String>);
+
+impl Surfaces {
+    pub fn one(name: impl Into<String>) -> Self {
+        Surfaces(vec![name.into()])
+    }
+    pub fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|s| s == name)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &String> {
+        self.0.iter()
+    }
+    /// The first (for rules that were split per surface: the only) name.
+    pub fn as_str(&self) -> &str {
+        self.0.first().map(String::as_str).unwrap_or("")
+    }
+}
+
+impl std::fmt::Display for Surfaces {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.join(", "))
+    }
+}
+
+impl PartialEq<str> for Surfaces {
+    fn eq(&self, other: &str) -> bool {
+        self.0.len() == 1 && self.0[0] == other
+    }
+}
+
+impl PartialEq<&str> for Surfaces {
+    fn eq(&self, other: &&str) -> bool {
+        self == *other
+    }
+}
+
+impl Serialize for Surfaces {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.0.len() == 1 {
+            s.serialize_str(&self.0[0])
+        } else {
+            self.0.serialize(s)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Surfaces {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany {
+            One(String),
+            Many(Vec<String>),
+        }
+        Ok(match OneOrMany::deserialize(d)? {
+            OneOrMany::One(s) => Surfaces(vec![s]),
+            OneOrMany::Many(v) if !v.is_empty() => Surfaces(v),
+            OneOrMany::Many(_) => {
+                return Err(serde::de::Error::custom("surface: the list is empty"))
+            }
+        })
+    }
+}
+
 /// MIDI input matcher. Exactly one of `note`, `cc`, `pitch_bend`, `program`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
-    pub surface: String,
+    /// One surface name, or a list: `surface: [xtouch_usb, xtouch_eth]`.
+    pub surface: Surfaces,
     /// MIDI channel 1..=16; `None` matches any channel.
     #[serde(default)]
     pub channel: Option<u8>,
@@ -371,7 +439,8 @@ pub struct Feedback {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackOutput {
-    pub surface: String,
+    /// One surface name, or a list; the rule is shown on each of them.
+    pub surface: Surfaces,
     #[serde(default)]
     pub channel: Option<u8>,
     #[serde(default)]
@@ -448,6 +517,9 @@ impl Profile {
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
         // Single-key maps (`{ step: {...} }`) select enum variants, which
         // reads more naturally than YAML tags.
+        // Parsing into a plain value first rejects duplicate keys (YAML
+        // would otherwise keep only the last of two surfaces with one name).
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)?;
         let de = serde_yaml_ng::Deserializer::from_str(text);
         let p: Profile = serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?;
         p.validate()?;
@@ -462,8 +534,10 @@ impl Profile {
                 .name
                 .clone()
                 .unwrap_or_else(|| format!("mapping #{}", i + 1));
-            if !self.surfaces.contains_key(&m.input.surface) {
-                errors.push(format!("{label}: unknown surface '{}'", m.input.surface));
+            for sf in m.input.surface.iter() {
+                if !self.surfaces.contains_key(sf) {
+                    errors.push(format!("{label}: unknown surface '{sf}'"));
+                }
             }
             let kinds = [
                 m.input.note.is_some(),
@@ -487,8 +561,10 @@ impl Profile {
             self.check_action(&label, &m.action, &mut errors);
         }
         for f in &self.feedback {
-            if !self.surfaces.contains_key(&f.output.surface) {
-                errors.push(format!("feedback: unknown surface '{}'", f.output.surface));
+            for sf in f.output.surface.iter() {
+                if !self.surfaces.contains_key(sf) {
+                    errors.push(format!("feedback: unknown surface '{sf}'"));
+                }
             }
             if f.key.is_none() == f.text.is_none() {
                 errors.push("feedback: needs exactly one of key or text".into());
@@ -531,6 +607,42 @@ mod tests {
         let text = include_str!("../../../examples/thetis-xtouch-one.yaml");
         let p = Profile::from_yaml(text).expect("example must be valid");
         assert!(!p.mappings.is_empty());
+    }
+
+    #[test]
+    fn duplicate_names_are_rejected() {
+        let err = Profile::from_yaml(
+            "name: x\nsurfaces:\n  a: { kind: midi, port: p }\n  a: { kind: midi, port: q }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("duplicate"), "{err}");
+    }
+
+    #[test]
+    fn surface_lists() {
+        let p = Profile::from_yaml(
+            r#"name: x
+surfaces:
+  a: { kind: midi, port: p }
+  b: { kind: midi, port: q }
+mappings:
+  - input: { surface: [a, b], cc: 1 }
+    control: { kind: button }
+    action: { toggle: var.x }
+feedback:
+  - key: var.x
+    output: { surface: [a, b], led: { cc: 1 } }
+"#,
+        )
+        .unwrap();
+        assert!(p.mappings[0].input.surface.contains("b"));
+        let err = Profile::from_yaml(
+            "name: x\nsurfaces:\n  a: { kind: midi, port: p }\nmappings:\n  - input: { surface: [a, c], cc: 1 }\n    control: { kind: button }\n    action: { toggle: var.x }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unknown surface 'c'"), "{err}");
     }
 
     #[test]

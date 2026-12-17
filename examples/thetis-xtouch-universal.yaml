@@ -6,6 +6,10 @@
 #
 # Ethernet: on the X-Touch set the mode to Xctl/MC, enter this computer's
 # IP address as the DAW/host address, and use the `xctl` surface below.
+#
+# Two units at once: give each surface its own name (e.g. xtouch_usb and
+# xtouch_eth) and write `surface: [xtouch_usb, xtouch_eth]` in the mappings
+# and feedback rules that should work on both. Both units then stay in sync.
 
 name: Thetis + X-Touch Universal
 

@@ -282,7 +282,7 @@ function inputLabel(i) {
     : i.cc !== undefined && i.cc !== null ? `CC ${i.cc}`
     : i.pitch_bend ? "pitch bend"
     : i.program !== undefined && i.program !== null ? `program ${i.program}` : "?";
-  return `${i.surface} · ${what}${i.channel ? ` · ch ${i.channel}` : ""}`;
+  return `${[].concat(i.surface).join(" + ")} · ${what}${i.channel ? ` · ch ${i.channel}` : ""}`;
 }
 function controlLabel(c) {
   if (!c) return "";
@@ -349,7 +349,7 @@ $("#map-body").addEventListener("click", async (e) => {
 });
 
 function matches(input, ev) {
-  if (!input || input.surface !== ev.surface) return false;
+  if (!input || ![].concat(input.surface).includes(ev.surface)) return false;
   const m = ev.msg;
   if (input.channel && input.channel !== m.channel) return false;
   if (input.note !== undefined && input.note !== null) return (m.kind === "note_on" || m.kind === "note_off") && m.note === input.note;

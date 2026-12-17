@@ -74,6 +74,9 @@ cargo run -- run examples/thetis-xtouch-one.yaml --verbose
 
 # more examples: examples/rigctld-station.yaml, examples/thetis-xtouch-universal.yaml
 
+# several controllers: give each surface its own name and use
+# `surface: [usb_unit, eth_unit]` in mappings and feedback to drive both
+
 # validate a profile
 cargo run -- check examples/thetis-xtouch-one.yaml
 ```
