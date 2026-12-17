@@ -1,0 +1,165 @@
+# Radio commands and state keys
+
+Every radio value is a state key `radio.<endpoint>.<key>`, e.g.
+`radio.thetis.rx1.vfo.a.freq`. Mappings set keys, feedback rules watch them.
+The **State** tab of the web UI lists all keys a radio has sent.
+
+`rx1`, `rx2` are the receivers (TCI receiver 0, 1); `vfo.a`/`vfo.b` are the
+channels/VFOs of a receiver. Switches are `true`/`false`, volumes 0..1
+(linear amplitude; faders with `curve: { log: … }` feel right), frequencies
+in Hz.
+
+## TCI (Thetis, ExpertSDR, AetherSDR, Zeus and others)
+
+Sources: the TCI 1.6 specification
+([github.com/maksimus1210/TCI](https://github.com/maksimus1210/TCI)) and the
+TCI servers of Thetis ([mi0bot/OpenHPSDR-Thetis](https://github.com/mi0bot/OpenHPSDR-Thetis)),
+[AetherSDR](https://github.com/aethersdr/AetherSDR) and
+[Zeus station-engine](https://github.com/Zeus-SDR/station-engine).
+A server ignores commands it does not know, so a key that your software does
+not support simply does nothing.
+
+### TCI 1.6, all servers
+
+| Key | TCI command | Notes |
+|---|---|---|
+| `rx1.vfo.a.freq`, `rx1.vfo.b.freq` | `vfo` | Hz |
+| `rx1.vfo.a.if` | `if` | read only |
+| `rx1.mode` | `modulation` | `USB`, `LSB`, `CWU`, `AM`, `DIGU`, … |
+| `rx1.filter.low`, `.high`, `.width` | `rx_filter_band` | width keeps the edge at the carrier |
+| `rx1.volume`, `volume` | `rx_volume`, `volume` | 0..1 |
+| `mute`, `rx1.mute` | `mute`, `rx_mute` | |
+| `rx1.nr`, `.nb`, `.anf`, `.anc`, `.apf`, `.bin`, `.dse`, `.nf` | `rx_*_enable` | |
+| `rx1.enable`, `rx1.sql`, `rx1.sql_level` | `rx_enable`, `sql_enable`, `sql_level` | |
+| `rx1.rit`, `rx1.rit_offset`, `rx1.xit`, `rx1.xit_offset` | `rit_*`, `xit_*` | |
+| `rx1.split`, `rx1.dds` | `split_enable`, `dds` | |
+| `rx1.agc`, `rx1.agc_gain` | `agc_mode`, `agc_gain` | `off`, `fast`, `normal`, `slow`, `long`, `custom` |
+| `rx1.lock`, `rx1.vfo.a.lock` | `lock`, `vfo_lock` | |
+| `rx1.vfo.a.balance` | `rx_balance` | dB |
+| `rx1.tx_enable`, `tx.freq` | `tx_enable`, `tx_frequency` | read only |
+| `tx.ptt`, `tx.tune` | `trx`, `tune` | |
+| `tx.drive`, `tx.tune_drive` | `drive`, `tune_drive` | 0..100 |
+| `tx.monitor`, `tx.monitor_volume` | `mon_enable`, `mon_volume` | volume 0..1 |
+| `cw.speed`, `cw.macro_speed`, `cw.macro_stop` | `cw_keyer_speed`, `cw_macros_speed`, `cw_macros_stop` | WPM |
+| `digl_offset`, `digu_offset` | `digl_offset`, `digu_offset` | Hz |
+| `rx1.meter.s` | `rx_sensors`, `rx_smeter`, `rx_channel_sensors` | dBm |
+| `tx.meter.mic`, `.power`, `.power_peak`, `.swr` | `tx_sensors`, `tx_power`, `tx_swr` | |
+| `info.protocol`, `info.device`, `info.ready`, … | | read only |
+
+### Thetis extensions (`_ex`)
+
+| Key | TCI command | Notes |
+|---|---|---|
+| `rx1.agc_auto` | `agc_auto_ex` | |
+| `rx1.nr_level`, `rx1.nb_level` | `rx_nr_enable_ex`, `rx_nb_enable_ex` | which NR (1..4) / NB (1..2); setting it switches it on |
+| `rx1.att`, `rx1.att_enable` | `rx_step_att_ex`, `rx_step_att_enabled_ex` | step attenuator, dB |
+| `rx1.preamp_att` | `rx_preamp_att_ex` | |
+| `rx1.ctun`, `rx1.fm_deviation` | `rx_ctun_ex`, `fm_deviation_ex` | |
+| `rx1.meter.s_avg`, `rx1.meter.s_peak` | `rx_channel_sensors_ex` | dBm |
+| `vfo.sync`, `vfo.swap` | `vfo_sync_ex`, `vfo_swap_ex` | set `vfo.swap` to anything to swap |
+| `tx.profile` | `tx_profile_ex` | TX profile name |
+| `tx.filter.low`, `tx.filter.high` | `tx_filter_band_ex` | read only |
+
+### AetherSDR
+
+| Key | TCI command |
+|---|---|
+| `rx1.nb_param` | `rx_nb_param` (NB level 0..100) |
+| `tx.mic_level` | `mic_level` |
+| `tx.gain` | `tx_gain` (TCI TX audio gain 0..100) |
+
+### Zeus station-engine
+
+| Key | TCI command |
+|---|---|
+| `rx1.nb2` | `rx_nb2_enable` |
+| `rx1.preamp`, `rx1.attenuator` | `preamp`, `attenuator` (dB) |
+| `rx1.antenna` | `rx_antenna` (0..2 = ANT1..3) |
+
+### Anything else
+
+A TCI command that Midi2CAT does not know is kept as `tci.<command>`, or
+`tci.<command>.<n>` when its first argument is a receiver number, with the
+remaining arguments as value. Setting such a key sends the command back:
+
+| Received | Key | Value |
+|---|---|---|
+| `rx_fancy_enable:1,true;` | `tci.rx_fancy_enable.1` | `true` |
+| `app_theme:dark;` | `tci.app_theme` | `dark` |
+
+So `set: { key: radio.thetis.tci.rx_fancy_enable.0, value: "true" }` sends
+`rx_fancy_enable:0,true;`, and a feedback rule on that key lights an LED.
+
+## Kenwood / Thetis ZZ CAT
+
+Built in: `rx1.vfo.a.freq`, `rx1.vfo.b.freq`, `rx1.mode`, `volume`,
+`rx1.nb`, `rx1.nr`, `tx.drive`, `tx.ptt`, `rx1.split`, `rx1.meter.s`, and for
+ZZ also `tx.tune`, `mute`, `tx.meter.power`.
+
+Unknown answers are kept as `cat.<COMMAND>` (e.g. `ZZAP1;` →
+`cat.ZZAP = 1`), and setting `cat.ZZAP` sends `ZZAP<value>;` (switches as
+1/0). Use `query:` in your own commands to have a value polled.
+
+## Hamlib rigctld
+
+Built in: frequency, mode, PTT, split, `volume` (AF), `tx.drive` (RFPOWER),
+`rx1.nr`, `rx1.nb`, `rx1.anf`, `mute`, S-meter, power and SWR while
+transmitting.
+
+## Your own commands
+
+Each `tci`, `kenwood` and `rigctld` endpoint takes a list of `commands`. They
+come before the built-in ones, so they also fix a command that your radio
+software implements differently.
+
+```yaml
+endpoints:
+  thetis:
+    kind: tci
+    url: "ws://172.16.1.111:50001"
+    commands:
+      # two-way: what is sent is also what comes back
+      - key: "rx{rx}.apf"                           # radio.thetis.rx1.apf, rx2.apf …
+        command: "rx_apf_enable:{rx},{value:bool}"
+      # different text in each direction
+      - key: "rx{rx}.nr_level"
+        set: "rx_nr_enable_ex:{rx},true,{value:int}"
+        update: "rx_nr_enable_ex:{rx},{_},{value:int}"
+
+  flex:
+    kind: kenwood
+    address: "127.0.0.1:5002"
+    dialect: zz
+    commands:
+      - key: "rx1.apf"
+        set: "ZZAP{value:01}"
+        update: "ZZAP{value:bool}"
+        query: "ZZAP"                               # polled
+
+  rig:
+    kind: rigctld
+    address: "127.0.0.1:4532"
+    commands:
+      - key: "rx1.agc"
+        set: "+L AGC {value:int}"
+        query: "+l AGC"
+        update: "{value:int}"                       # the answer's value
+```
+
+Placeholders:
+
+| Placeholder | In the key | In the command |
+|---|---|---|
+| `{rx}` | `1`, `2`, … | `0`, `1`, … |
+| `{vfo}` | `a`, `b` | `0`, `1` |
+| `{value}` | | the value |
+| `{_}` | | any argument (only in `update`) |
+
+Value formats, e.g. `{value:int}`: `bool` (true/false), `01` (1/0), `on`
+(ON/OFF), `int`, `000` (zero-padded, as many digits as zeros), `0.0`/`0.00`
+(decimals), `lower`, `upper`, `db` (volume 0..1 as dB). In `update` the
+format says how to read the value; without one, `true`/`false` become
+switches, numbers numbers and anything else text.
+
+Commands are compared without the trailing `;` and ignoring case.
+`midi2cat check` and the web UI report mistakes in a template.

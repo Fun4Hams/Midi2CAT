@@ -3,6 +3,7 @@
 
 use crate::endpoint_util::{drain, Reporter};
 use crate::runtime::{EndpointCmd, Event};
+use midi2cat_core::commands::{CommandSet, CommandSpec};
 use midi2cat_core::rigctl::{self, Query, FAST_QUERIES, SLOW_QUERIES, TX_QUERIES};
 use midi2cat_core::state::Value;
 use std::time::{Duration, Instant};
@@ -51,10 +52,12 @@ pub async fn run(
     name: String,
     address: String,
     poll_ms: u64,
+    commands: Vec<CommandSpec>,
     mut cmds: UnboundedReceiver<EndpointCmd>,
     events: UnboundedSender<Event>,
 ) {
     let rep = Reporter::new(&name, "radio", events);
+    let custom = CommandSet::compile(&commands).unwrap_or_default();
     let mut backoff = Duration::from_millis(500);
     loop {
         let stream = match TcpStream::connect(&address).await {
@@ -75,7 +78,7 @@ pub async fn run(
             reader: BufReader::new(r),
             writer: w,
         };
-        if let Err(e) = session(&mut conn, &rep, poll_ms, &mut cmds).await {
+        if let Err(e) = session(&mut conn, &custom, &rep, poll_ms, &mut cmds).await {
             rep.log(format!("disconnected: {e}"));
         }
         tokio::time::sleep(backoff).await;
@@ -84,6 +87,7 @@ pub async fn run(
 
 async fn session(
     conn: &mut Conn,
+    custom: &CommandSet,
     rep: &Reporter,
     poll_ms: u64,
     cmds: &mut UnboundedReceiver<EndpointCmd>,
@@ -103,7 +107,10 @@ async fn session(
             let Some(suffix) = rep.suffix(key) else {
                 continue;
             };
-            if let Some(cmd) = rigctl::encode(suffix, value, mode.as_deref()) {
+            let cmd = custom
+                .encode(suffix, value)
+                .or_else(|| rigctl::encode(suffix, value, mode.as_deref()));
+            if let Some(cmd) = cmd {
                 let answer = conn.ask(&cmd, rep).await?;
                 if answer.last().is_some_and(|l| l != "RPRT 0") {
                     rep.log(format!("{cmd}: {}", answer.last().unwrap()));
@@ -139,6 +146,28 @@ async fn session(
             if let Ok(c) = cmds.try_recv() {
                 pending = Some(c);
                 break;
+            }
+        }
+        // Own commands: the answer value (first line after the echo, the
+        // part after `Name:`) is read with the `update` template.
+        if pending.is_none() && cycle.is_multiple_of(4) {
+            for c in custom.iter() {
+                let Some(q) = c.query() else { continue };
+                let answer = conn.ask(q, rep).await?;
+                let value = answer
+                    .iter()
+                    .skip(1)
+                    .find(|l| !l.starts_with("RPRT"))
+                    .map(|l| {
+                        l.split_once(':')
+                            .map(|(_, v)| v)
+                            .unwrap_or(l)
+                            .trim()
+                            .to_string()
+                    });
+                if let Some((suffix, value)) = value.and_then(|v| c.decode(&v)) {
+                    rep.state(&suffix, value);
+                }
             }
         }
         cycle += 1;
@@ -208,7 +237,14 @@ mod tests {
 
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (ev_tx, mut ev_rx) = unbounded_channel();
-        tokio::spawn(run("rig".into(), addr.to_string(), 100, cmd_rx, ev_tx));
+        tokio::spawn(run(
+            "rig".into(),
+            addr.to_string(),
+            100,
+            Vec::new(),
+            cmd_rx,
+            ev_tx,
+        ));
         wait_for(&mut ev_rx, 7_074_000.0).await;
         cmd_tx
             .send(EndpointCmd::Set {

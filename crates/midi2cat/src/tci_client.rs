@@ -4,6 +4,7 @@
 
 use crate::runtime::{EndpointCmd, Event};
 use futures_util::{SinkExt, StreamExt};
+use midi2cat_core::commands::CommandSpec;
 use midi2cat_core::tci::TciCodec;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -12,6 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 pub async fn run(
     name: String,
     url: String,
+    commands: Vec<CommandSpec>,
     mut cmds: UnboundedReceiver<EndpointCmd>,
     events: UnboundedSender<Event>,
 ) {
@@ -35,7 +37,8 @@ pub async fn run(
             Ok((ws, _)) => {
                 backoff = Duration::from_millis(500);
                 log(format!("connected to {url}"));
-                let mut codec = TciCodec::new(&name);
+                let mut codec = TciCodec::with_commands(&name, &commands)
+                    .unwrap_or_else(|_| TciCodec::new(&name));
                 let (mut tx, mut rx) = ws.split();
                 loop {
                     tokio::select! {
@@ -151,7 +154,13 @@ mod tests {
 
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (ev_tx, mut ev_rx) = unbounded_channel();
-        tokio::spawn(run("sdr".into(), format!("ws://{addr}"), cmd_rx, ev_tx));
+        tokio::spawn(run(
+            "sdr".into(),
+            format!("ws://{addr}"),
+            Vec::new(),
+            cmd_rx,
+            ev_tx,
+        ));
 
         // State arrives from the server.
         let mut saw_vfo = false;

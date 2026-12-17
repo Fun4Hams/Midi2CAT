@@ -3,6 +3,7 @@
 
 use crate::endpoint_util::{drain, Reporter};
 use crate::runtime::{EndpointCmd, Event};
+use midi2cat_core::commands::CommandSpec;
 use midi2cat_core::config::{KenwoodDialect, SerialPort};
 use midi2cat_core::kenwood::KenwoodCodec;
 use midi2cat_core::state::Value;
@@ -34,17 +35,20 @@ async fn open(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     name: String,
     address: Option<String>,
     serial: Option<SerialPort>,
     dialect: KenwoodDialect,
     poll_ms: u64,
+    commands: Vec<CommandSpec>,
     mut cmds: UnboundedReceiver<EndpointCmd>,
     events: UnboundedSender<Event>,
 ) {
     let rep = Reporter::new(&name, "radio", events);
-    let codec = KenwoodCodec::new(dialect);
+    let codec = KenwoodCodec::with_commands(dialect, &commands)
+        .unwrap_or_else(|_| KenwoodCodec::new(dialect));
     let mut backoff = Duration::from_millis(500);
     loop {
         let (stream, label) = match open(&address, &serial).await {
@@ -127,11 +131,11 @@ async fn session(
             _ = tokio::time::sleep_until(next_poll) => {
                 let mut out = String::new();
                 for p in codec.polls(true) {
-                    out.push_str(p);
+                    out.push_str(&p);
                 }
                 if cycle.is_multiple_of(4) {
                     for p in codec.polls(false) {
-                        out.push_str(p);
+                        out.push_str(&p);
                     }
                 }
                 rep.traffic(format!("-> {out}"));

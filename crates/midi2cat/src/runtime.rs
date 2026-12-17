@@ -173,17 +173,24 @@ impl Generation {
             endpoints.insert(name.clone(), tx);
             let (name, ev) = (name.clone(), ev_tx.clone());
             tasks.push(match e.clone() {
-                Endpoint::Tci { url } => tokio::spawn(crate::tci_client::run(name, url, rx, ev)),
-                Endpoint::Rigctld { address, poll_ms } => {
-                    tokio::spawn(crate::rigctld_client::run(name, address, poll_ms, rx, ev))
+                Endpoint::Tci { url, commands } => {
+                    tokio::spawn(crate::tci_client::run(name, url, commands, rx, ev))
                 }
+                Endpoint::Rigctld {
+                    address,
+                    poll_ms,
+                    commands,
+                } => tokio::spawn(crate::rigctld_client::run(
+                    name, address, poll_ms, commands, rx, ev,
+                )),
                 Endpoint::Kenwood {
                     address,
                     serial,
                     dialect,
                     poll_ms,
+                    commands,
                 } => tokio::spawn(crate::kenwood_client::run(
-                    name, address, serial, dialect, poll_ms, rx, ev,
+                    name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
                 Endpoint::Mqtt {
                     url,

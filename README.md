@@ -91,6 +91,13 @@ cargo run -- run examples/thetis-xtouch-one.yaml --verbose
 cargo run -- check examples/thetis-xtouch-one.yaml
 ```
 
+## Radio commands
+
+[docs/COMMANDS.md](docs/COMMANDS.md) lists the state keys for TCI (with the
+extensions of Thetis, AetherSDR and Zeus), Kenwood/ZZ CAT and rigctld, and
+how to add your own commands to a profile when a radio does something
+differently.
+
 ## Web UI
 
 While `midi2cat run` is running, open <http://127.0.0.1:8737/>.

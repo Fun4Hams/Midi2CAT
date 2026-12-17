@@ -4,6 +4,7 @@
 //! This is a first version of the model described in
 //! `docs/ARCHITECTURE.md`; it will grow with the engine.
 
+use crate::commands::{CommandSet, CommandSpec};
 use crate::curve::{Curve, Takeover};
 use crate::encoder::{AccelerationConfig, RelativeEncoding, StepRange};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,9 @@ pub enum Surface {
 pub enum Endpoint {
     Tci {
         url: String,
+        /// Own commands, see `commands.rs`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        commands: Vec<CommandSpec>,
     },
     /// Hamlib rigctld, e.g. `address: "127.0.0.1:4532"`.
     Rigctld {
@@ -100,6 +104,9 @@ pub enum Endpoint {
         /// Poll interval while idle; 5× faster while you operate or transmit.
         #[serde(default = "default_poll_ms")]
         poll_ms: u64,
+        /// Own commands; `query` is polled, `update` reads its answer value.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        commands: Vec<CommandSpec>,
     },
     /// Kenwood-style CAT (`FA00014074000;`) over TCP or serial.
     /// `dialect: zz` speaks the Thetis/PowerSDR `ZZ` command set.
@@ -112,6 +119,9 @@ pub enum Endpoint {
         dialect: KenwoodDialect,
         #[serde(default = "default_poll_ms")]
         poll_ms: u64,
+        /// Own commands; `query` is polled.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        commands: Vec<CommandSpec>,
     },
     Mqtt {
         /// `mqtt://host:1883`
@@ -703,6 +713,16 @@ impl Profile {
                 }
             }
             self.check_action(&label, &m.action, &mut errors);
+        }
+        for (name, e) in &self.endpoints {
+            if let Endpoint::Tci { commands, .. }
+            | Endpoint::Rigctld { commands, .. }
+            | Endpoint::Kenwood { commands, .. } = e
+            {
+                if let Err(err) = CommandSet::compile(commands) {
+                    errors.push(format!("endpoint {name}: commands: {err}"));
+                }
+            }
         }
         for f in &self.feedback {
             for sf in f.output.surface.iter() {

@@ -5,6 +5,7 @@
 //! store and the control logic (jog decoding, acceleration, curves,
 //! takeover), so it can be unit-tested and reused on other platforms.
 
+pub mod commands;
 pub mod config;
 pub mod curve;
 pub mod encoder;

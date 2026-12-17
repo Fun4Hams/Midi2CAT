@@ -6,6 +6,7 @@
 //! incoming stream can be decoded without pairing requests and answers;
 //! this also covers auto-information (`AI`) messages.
 
+use crate::commands::{CommandSet, CommandSpec};
 use crate::config::KenwoodDialect;
 use crate::state::Value;
 
@@ -37,11 +38,31 @@ const ZZ_MODES: &[(&str, &str)] = &[
 
 pub struct KenwoodCodec {
     dialect: KenwoodDialect,
+    custom: CommandSet,
 }
 
 impl KenwoodCodec {
     pub fn new(dialect: KenwoodDialect) -> Self {
-        Self { dialect }
+        Self {
+            dialect,
+            custom: CommandSet::default(),
+        }
+    }
+
+    /// With the endpoint's own `commands:`; they take precedence.
+    pub fn with_commands(dialect: KenwoodDialect, specs: &[CommandSpec]) -> Result<Self, String> {
+        Ok(Self {
+            dialect,
+            custom: CommandSet::compile(specs)?,
+        })
+    }
+
+    /// Length of the command name: `FA`, or `ZZFA` for the ZZ dialect.
+    fn name_len(&self) -> usize {
+        match self.dialect {
+            KenwoodDialect::Ts2000 => 2,
+            KenwoodDialect::Zz => 4,
+        }
     }
 
     /// Commands that switch on auto-information, sent after connecting.
@@ -53,7 +74,25 @@ impl KenwoodCodec {
     }
 
     /// Poll commands; `fast` ones every cycle, the rest every few cycles.
-    pub fn polls(&self, fast: bool) -> Vec<&'static str> {
+    pub fn polls(&self, fast: bool) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .builtin_polls(fast)
+            .into_iter()
+            .map(String::from)
+            .collect();
+        if !fast {
+            v.extend(self.custom.queries().map(|q| {
+                if q.ends_with(';') {
+                    q.to_string()
+                } else {
+                    format!("{q};")
+                }
+            }));
+        }
+        v
+    }
+
+    fn builtin_polls(&self, fast: bool) -> Vec<&'static str> {
         match (self.dialect, fast) {
             (KenwoodDialect::Ts2000, true) => vec!["FA;", "SM0;", "TX;"],
             (KenwoodDialect::Ts2000, false) => {
@@ -68,8 +107,30 @@ impl KenwoodCodec {
     }
 
     /// Decode one message without the trailing `;`. Returns key suffixes.
+    /// Unknown answers are kept as `cat.<COMMAND>` with the rest as value.
     pub fn decode(&self, msg: &str) -> Vec<(String, Value)> {
         let msg = msg.trim();
+        let custom = self.custom.decode(msg);
+        if !custom.is_empty() {
+            return custom;
+        }
+        let out = self.decode_builtin(msg);
+        if !out.is_empty() || msg.len() < self.name_len() || !msg.is_char_boundary(self.name_len())
+        {
+            return out;
+        }
+        let (cmd, arg) = msg.split_at(self.name_len());
+        if !cmd.chars().all(|c| c.is_ascii_alphabetic()) {
+            return out;
+        }
+        let v = match arg.trim_start_matches('+').parse::<f64>() {
+            Ok(n) if !arg.is_empty() => Value::Number(n),
+            _ => Value::Text(arg.to_string()),
+        };
+        vec![(format!("cat.{}", cmd.to_ascii_uppercase()), v)]
+    }
+
+    fn decode_builtin(&self, msg: &str) -> Vec<(String, Value)> {
         let mut out = Vec::new();
         let mut push = |k: &str, v: Value| out.push((k.to_string(), v));
         let num = |s: &str| s.trim_start_matches('+').parse::<f64>().ok();
@@ -166,6 +227,23 @@ impl KenwoodCodec {
 
     /// Encode a canonical key change (suffix) as a set command.
     pub fn encode(&self, suffix: &str, value: &Value) -> Option<String> {
+        if let Some(c) = self.custom.encode(suffix, value) {
+            return Some(if c.ends_with(';') { c } else { format!("{c};") });
+        }
+        if let Some(c) = self.encode_builtin(suffix, value) {
+            return Some(c);
+        }
+        // `cat.ZZXX` = value → `ZZXXvalue;` (switches as 1/0).
+        let cmd = suffix.strip_prefix("cat.")?;
+        let v = match value {
+            Value::Bool(b) => (*b as u8).to_string(),
+            Value::Number(n) if n.fract() == 0.0 => format!("{}", *n as i64),
+            other => other.to_string(),
+        };
+        Some(format!("{cmd}{v};"))
+    }
+
+    fn encode_builtin(&self, suffix: &str, value: &Value) -> Option<String> {
         let n = value.as_f64();
         let b = value.as_bool();
         let freq = |f: f64| format!("{:011}", f.round().max(0.0) as u64);
@@ -274,6 +352,44 @@ mod tests {
         assert_eq!(
             c.decode("ZZTX1"),
             vec![("tx.ptt".into(), Value::Bool(true))]
+        );
+    }
+
+    #[test]
+    fn custom_and_unknown_commands() {
+        let specs: Vec<CommandSpec> = serde_json::from_value(serde_json::json!([
+            { "key": "rx1.apf", "set": "ZZAP{value:01}", "update": "ZZAP{value:bool}", "query": "ZZAP" }
+        ]))
+        .unwrap();
+        let c = KenwoodCodec::with_commands(KenwoodDialect::Zz, &specs).unwrap();
+        assert_eq!(
+            c.encode("rx1.apf", &Value::Bool(true)).as_deref(),
+            Some("ZZAP1;")
+        );
+        assert_eq!(
+            c.decode("ZZAP0"),
+            vec![("rx1.apf".into(), Value::Bool(false))]
+        );
+        assert!(c.polls(false).contains(&"ZZAP;".to_string()));
+        assert!(!c.polls(true).contains(&"ZZAP;".to_string()));
+        // Unknown answers and keys.
+        assert_eq!(
+            c.decode("ZZXY042"),
+            vec![("cat.ZZXY".into(), Value::Number(42.0))]
+        );
+        assert_eq!(
+            c.encode("cat.ZZXY", &Value::Bool(true)).as_deref(),
+            Some("ZZXY1;")
+        );
+        // Built-in still works.
+        assert_eq!(
+            c.encode("rx1.nr", &Value::Bool(true)).as_deref(),
+            Some("ZZNR1;")
+        );
+        let t = KenwoodCodec::new(KenwoodDialect::Ts2000);
+        assert_eq!(
+            t.decode("RA00"),
+            vec![("cat.RA".into(), Value::Number(0.0))]
         );
     }
 }

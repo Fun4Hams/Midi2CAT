@@ -334,6 +334,12 @@ feedback:
       output: { surface: xtouch1, display: scribble } }
 ```
 
+Radio commands that a codec does not translate itself come from command
+templates (`midi2cat-core/src/commands.rs`): a built-in table of extra TCI
+commands (Thetis, AetherSDR, Zeus) and the `commands:` of an endpoint in the
+profile, which take precedence. Unknown incoming commands are kept as
+`tci.*`/`cat.*` keys. See [COMMANDS.md](COMMANDS.md).
+
 ## 7. Web frontend and API
 
 - `axum` HTTP server on `127.0.0.1:8737` by default; the frontend is plain

@@ -6,8 +6,10 @@
 //!
 //! TCI receiver `n` maps to `rx{n+1}`, channel 0/1 to VFO `a`/`b`.
 
+use crate::commands::{CommandSet, CommandSpec};
 use crate::state::Value;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Lowest TCI volume; the server treats it as muted.
 pub const MIN_DB: f64 = -60.0;
@@ -38,6 +40,221 @@ const RX_NUMBERS: &[(&str, &str)] = &[
     ("xit_offset", "xit_offset"),
 ];
 
+/// Further commands of TCI servers, as `(key, set, update)` templates (see
+/// `commands.rs`). Sources: TCI 1.6, Thetis (mi0bot), AetherSDR, Zeus
+/// station-engine. Servers ignore the commands they do not know.
+const EXTRAS: &[(&str, Option<&str>, Option<&str>)] = &[
+    // AGC (all)
+    (
+        "rx{rx}.agc",
+        Some("agc_mode:{rx},{value:lower}"),
+        Some("agc_mode:{rx},{value:lower}"),
+    ),
+    (
+        "rx{rx}.agc_gain",
+        Some("agc_gain:{rx},{value:int}"),
+        Some("agc_gain:{rx},{value}"),
+    ),
+    // Thetis: AGC auto, NR/NB with level, attenuators, CTUN, FM deviation
+    (
+        "rx{rx}.agc_auto",
+        Some("agc_auto_ex:{rx},{value:bool}"),
+        Some("agc_auto_ex:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.nr_level",
+        Some("rx_nr_enable_ex:{rx},true,{value:int}"),
+        Some("rx_nr_enable_ex:{rx},{_},{value}"),
+    ),
+    (
+        "rx{rx}.nb_level",
+        Some("rx_nb_enable_ex:{rx},true,{value:int}"),
+        Some("rx_nb_enable_ex:{rx},{_},{value}"),
+    ),
+    (
+        "rx{rx}.att",
+        Some("rx_step_att_ex:{rx},{value:int}"),
+        Some("rx_step_att_ex:{rx},{value}"),
+    ),
+    (
+        "rx{rx}.att_enable",
+        Some("rx_step_att_enabled_ex:{rx},{value:bool}"),
+        Some("rx_step_att_enabled_ex:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.preamp_att",
+        Some("rx_preamp_att_ex:{rx},{value}"),
+        Some("rx_preamp_att_ex:{rx},{value}"),
+    ),
+    (
+        "rx{rx}.ctun",
+        Some("rx_ctun_ex:{rx},{value:bool}"),
+        Some("rx_ctun_ex:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.fm_deviation",
+        Some("fm_deviation_ex:{rx},{value:int}"),
+        Some("fm_deviation_ex:{rx},{value}"),
+    ),
+    (
+        "vfo.sync",
+        Some("vfo_sync_ex:{value:bool}"),
+        Some("vfo_sync_ex:{value:bool}"),
+    ),
+    ("vfo.swap", Some("vfo_swap_ex"), None),
+    (
+        "tx.profile",
+        Some("tx_profile_ex:{value}"),
+        Some("tx_profile_ex:{value}"),
+    ),
+    ("tx.filter.low", None, Some("tx_filter_band_ex:{value},{_}")),
+    (
+        "tx.filter.high",
+        None,
+        Some("tx_filter_band_ex:{_},{value}"),
+    ),
+    // Locks, balance, TX state (TCI 1.6)
+    (
+        "rx{rx}.lock",
+        Some("lock:{rx},{value:bool}"),
+        Some("lock:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.vfo.{vfo}.lock",
+        Some("vfo_lock:{rx},{vfo},{value:bool}"),
+        Some("vfo_lock:{rx},{vfo},{value:bool}"),
+    ),
+    (
+        "rx{rx}.vfo.{vfo}.balance",
+        Some("rx_balance:{rx},{vfo},{value:0.0}"),
+        Some("rx_balance:{rx},{vfo},{value}"),
+    ),
+    (
+        "rx{rx}.tx_enable",
+        None,
+        Some("tx_enable:{rx},{value:bool}"),
+    ),
+    ("tx.freq", None, Some("tx_frequency:{value}")),
+    // Monitor, CW, digital offsets (TCI 1.6)
+    (
+        "tx.monitor",
+        Some("mon_enable:{value:bool}"),
+        Some("mon_enable:{value:bool}"),
+    ),
+    (
+        "tx.monitor_volume",
+        Some("mon_volume:{value:db}"),
+        Some("mon_volume:{value:db}"),
+    ),
+    (
+        "cw.speed",
+        Some("cw_keyer_speed:{value:int}"),
+        Some("cw_keyer_speed:{value}"),
+    ),
+    (
+        "cw.macro_speed",
+        Some("cw_macros_speed:{value:int}"),
+        Some("cw_macros_speed:{value}"),
+    ),
+    ("cw.macro_stop", Some("cw_macros_stop"), None),
+    (
+        "digl_offset",
+        Some("digl_offset:{value:int}"),
+        Some("digl_offset:{value}"),
+    ),
+    (
+        "digu_offset",
+        Some("digu_offset:{value:int}"),
+        Some("digu_offset:{value}"),
+    ),
+    // Meters (Thetis): level, average and peak per receiver
+    (
+        "rx{rx}.meter.s",
+        None,
+        Some("rx_channel_sensors:{rx},0,{value}"),
+    ),
+    (
+        "rx{rx}.meter.s",
+        None,
+        Some("rx_channel_sensors_ex:{rx},0,{value},{_},{_}"),
+    ),
+    (
+        "rx{rx}.meter.s_avg",
+        None,
+        Some("rx_channel_sensors_ex:{rx},0,{_},{value},{_}"),
+    ),
+    (
+        "rx{rx}.meter.s_peak",
+        None,
+        Some("rx_channel_sensors_ex:{rx},0,{_},{_},{value}"),
+    ),
+    // AetherSDR
+    (
+        "rx{rx}.nb_param",
+        Some("rx_nb_param:{rx},0,{value:int}"),
+        Some("rx_nb_param:{rx},0,{value}"),
+    ),
+    (
+        "tx.mic_level",
+        Some("mic_level:{value:int}"),
+        Some("mic_level:{value}"),
+    ),
+    (
+        "tx.gain",
+        Some("tx_gain:{value:int}"),
+        Some("tx_gain:{value}"),
+    ),
+    // Zeus station-engine
+    (
+        "rx{rx}.nb2",
+        Some("rx_nb2_enable:{rx},{value:bool}"),
+        Some("rx_nb2_enable:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.preamp",
+        Some("preamp:{rx},{value:bool}"),
+        Some("preamp:{rx},{value:bool}"),
+    ),
+    (
+        "rx{rx}.attenuator",
+        Some("attenuator:{rx},{value:int}"),
+        Some("attenuator:{rx},{value}"),
+    ),
+    (
+        "rx{rx}.antenna",
+        Some("rx_antenna:{rx},{value:int}"),
+        Some("rx_antenna:{rx},{value}"),
+    ),
+];
+
+fn extras() -> &'static CommandSet {
+    static SET: OnceLock<CommandSet> = OnceLock::new();
+    SET.get_or_init(|| {
+        let specs: Vec<CommandSpec> = EXTRAS
+            .iter()
+            .map(|(k, set, update)| CommandSpec {
+                key: k.to_string(),
+                command: None,
+                set: set.map(String::from),
+                update: update.map(String::from),
+                query: None,
+            })
+            .collect();
+        CommandSet::compile(&specs).expect("built-in TCI commands")
+    })
+}
+
+/// Commands that change often and are not worth keeping when unknown.
+const NOISY: &[&str] = &[
+    "audio_stream",
+    "iq_stream",
+    "spot",
+    "clicked_on_spot",
+    "rx_clicked_on_spot",
+    // Meters of the second channel come many times a second.
+    "rx_channel_sensors",
+];
+
 pub fn db_to_amp(db: f64) -> f64 {
     if db <= MIN_DB {
         0.0
@@ -61,6 +278,7 @@ pub struct TciCodec {
     filters: HashMap<u32, (f64, f64)>,
     modes: HashMap<u32, String>,
     protocol_version: f64,
+    custom: CommandSet,
 }
 
 impl TciCodec {
@@ -71,7 +289,16 @@ impl TciCodec {
             filters: HashMap::new(),
             modes: HashMap::new(),
             protocol_version: 1.6,
+            custom: CommandSet::default(),
         }
+    }
+
+    /// With the endpoint's own `commands:` from the profile; they take
+    /// precedence over the built-in ones.
+    pub fn with_commands(endpoint: &str, specs: &[CommandSpec]) -> Result<Self, String> {
+        let mut c = Self::new(endpoint);
+        c.custom = CommandSet::compile(specs)?;
+        Ok(c)
     }
 
     /// Commands to send once the server reported `READY;`.
@@ -103,6 +330,66 @@ impl TciCodec {
     }
 
     fn decode_one(&mut self, name: &str, a: &[&str], out: &mut Vec<(String, Value)>) {
+        let text = if a.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name}:{}", a.join(","))
+        };
+        let custom = self.custom.decode(&text);
+        if !custom.is_empty() {
+            out.extend(
+                custom
+                    .into_iter()
+                    .map(|(k, v)| (format!("{}{k}", self.prefix), v)),
+            );
+            return;
+        }
+        if self.decode_builtin(name, a, out) {
+            return;
+        }
+        let extra = extras().decode(&text);
+        if !extra.is_empty() {
+            out.extend(
+                extra
+                    .into_iter()
+                    .map(|(k, v)| (format!("{}{k}", self.prefix), v)),
+            );
+            return;
+        }
+        // Unknown: keep it as `tci.<name>` or, when the first argument is a
+        // receiver number, `tci.<name>.<n>`, with the remaining arguments.
+        if NOISY.iter().any(|n| name.starts_with(n)) {
+            return;
+        }
+        let read = |s: &str| {
+            if s.eq_ignore_ascii_case("true") {
+                Value::Bool(true)
+            } else if s.eq_ignore_ascii_case("false") {
+                Value::Bool(false)
+            } else if let Ok(n) = s.parse::<f64>() {
+                Value::Number(n)
+            } else {
+                Value::Text(s.to_string())
+            }
+        };
+        let p = &self.prefix;
+        match a {
+            [] => out.push((format!("{p}tci.{name}"), Value::Bool(true))),
+            [v] => out.push((format!("{p}tci.{name}"), read(v))),
+            [n, rest @ ..] if n.parse::<u32>().is_ok() => {
+                let v = if rest.len() == 1 {
+                    read(rest[0])
+                } else {
+                    Value::Text(rest.join(","))
+                };
+                out.push((format!("{p}tci.{name}.{n}"), v));
+            }
+            _ => out.push((format!("{p}tci.{name}"), Value::Text(a.join(",")))),
+        }
+    }
+
+    /// The commands Midi2CAT translates itself. Returns false when unknown.
+    fn decode_builtin(&mut self, name: &str, a: &[&str], out: &mut Vec<(String, Value)>) -> bool {
         let p = &self.prefix;
         let num = |i: usize| a.get(i).and_then(|s| s.parse::<f64>().ok());
         let flag = |i: usize| a.get(i).map(|s| s.eq_ignore_ascii_case("true"));
@@ -114,13 +401,13 @@ impl TciCodec {
             if let (Some(r), Some(b)) = (rx(0), flag(1)) {
                 push(format!("rx{}.{suffix}", r + 1), Value::Bool(b));
             }
-            return;
+            return true;
         }
         if let Some((_, suffix)) = RX_NUMBERS.iter().find(|(c, _)| *c == name) {
             if let (Some(r), Some(n)) = (rx(0), num(1)) {
                 push(format!("rx{}.{suffix}", r + 1), Value::Number(n));
             }
-            return;
+            return true;
         }
         match name {
             "vfo" => {
@@ -226,13 +513,37 @@ impl TciCodec {
                 push(format!("info.{name}"), Value::Text(a.join(",")));
             }
             "ready" => push("info.ready".into(), Value::Bool(true)),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// Encode a canonical key change into a TCI command.
     pub fn encode(&self, key: &str, value: &Value) -> Option<String> {
         let k = key.strip_prefix(&self.prefix)?;
+        if let Some(c) = self.custom.encode(k, value) {
+            return Some(format!("{c};"));
+        }
+        if let Some(c) = self.encode_builtin(k, value) {
+            return Some(c);
+        }
+        if let Some(c) = extras().encode(k, value) {
+            return Some(format!("{c};"));
+        }
+        // `tci.<name>` / `tci.<name>.<n>`: send as is.
+        let rest = k.strip_prefix("tci.")?;
+        let v = match value {
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) if n.fract() == 0.0 => format!("{}", *n as i64),
+            other => other.to_string(),
+        };
+        Some(match rest.split_once('.') {
+            Some((name, n)) => format!("{name}:{n},{v};"),
+            None => format!("{rest}:{v};"),
+        })
+    }
+
+    fn encode_builtin(&self, k: &str, value: &Value) -> Option<String> {
         let b = |v: &Value| if v.as_bool() { "true" } else { "false" };
         let n = |v: &Value| v.as_f64();
         if let Some(rest) = k.strip_prefix("rx") {
@@ -315,6 +626,92 @@ impl TciCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_commands_of_thetis_aether_zeus() {
+        let mut c = TciCodec::new("t");
+        let out = c.decode(
+            "agc_mode:0,normal;rx_nr_enable_ex:1,true,2;rx_step_att_ex:0,12;\
+             mon_enable:true;cw_keyer_speed:25;vfo_lock:0,1,true;rx_nb2_enable:0,true;\
+             rx_channel_sensors_ex:0,0,-80.5,-82.0,-60.0;",
+        );
+        let get = |k: &str| out.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
+        assert_eq!(get("radio.t.rx1.agc"), Some(Value::Text("normal".into())));
+        assert_eq!(get("radio.t.rx2.nr_level"), Some(Value::Number(2.0)));
+        assert_eq!(get("radio.t.rx1.att"), Some(Value::Number(12.0)));
+        assert_eq!(get("radio.t.tx.monitor"), Some(Value::Bool(true)));
+        assert_eq!(get("radio.t.cw.speed"), Some(Value::Number(25.0)));
+        assert_eq!(get("radio.t.rx1.vfo.b.lock"), Some(Value::Bool(true)));
+        assert_eq!(get("radio.t.rx1.nb2"), Some(Value::Bool(true)));
+        assert_eq!(get("radio.t.rx1.meter.s"), Some(Value::Number(-80.5)));
+        assert_eq!(get("radio.t.rx1.meter.s_peak"), Some(Value::Number(-60.0)));
+        let e = |k: &str, v: Value| c.encode(&format!("radio.t.{k}"), &v);
+        assert_eq!(
+            e("rx1.agc", Value::Text("FAST".into())).as_deref(),
+            Some("agc_mode:0,fast;")
+        );
+        assert_eq!(
+            e("cw.speed", Value::Number(30.0)).as_deref(),
+            Some("cw_keyer_speed:30;")
+        );
+        assert_eq!(
+            e("vfo.swap", Value::Bool(true)).as_deref(),
+            Some("vfo_swap_ex;")
+        );
+        assert_eq!(
+            e("rx2.nr_level", Value::Number(3.0)).as_deref(),
+            Some("rx_nr_enable_ex:1,true,3;")
+        );
+        // Built-in commands still win.
+        assert_eq!(
+            e("rx1.nr", Value::Bool(true)).as_deref(),
+            Some("RX_NR_ENABLE:0,true;")
+        );
+    }
+
+    #[test]
+    fn unknown_commands_both_ways() {
+        let mut c = TciCodec::new("t");
+        let out = c.decode(
+            "rx_fancy_enable:1,true;app_theme:dark;rx_thing:0,1,2;rx_channel_sensors_ex:0,1,-90,-91,-80;",
+        );
+        assert_eq!(
+            out,
+            vec![
+                ("radio.t.tci.rx_fancy_enable.1".into(), Value::Bool(true)),
+                ("radio.t.tci.app_theme".into(), Value::Text("dark".into())),
+                ("radio.t.tci.rx_thing.0".into(), Value::Text("1,2".into())),
+            ]
+        );
+        assert_eq!(
+            c.encode("radio.t.tci.rx_fancy_enable.1", &Value::Bool(false))
+                .as_deref(),
+            Some("rx_fancy_enable:1,false;")
+        );
+        assert_eq!(
+            c.encode("radio.t.tci.app_theme", &Value::Text("light".into()))
+                .as_deref(),
+            Some("app_theme:light;")
+        );
+    }
+
+    #[test]
+    fn custom_commands_override() {
+        let specs: Vec<CommandSpec> = serde_json::from_value(serde_json::json!([
+            { "key": "rx{rx}.nr", "command": "rx_nr_enable_ex:{rx},{value:bool},1" },
+            { "key": "rx{rx}.apf", "command": "rx_apf_enable:{rx},{value:bool}" }
+        ]))
+        .unwrap();
+        let mut c = TciCodec::with_commands("t", &specs).unwrap();
+        assert_eq!(
+            c.encode("radio.t.rx1.nr", &Value::Bool(true)).as_deref(),
+            Some("rx_nr_enable_ex:0,true,1;")
+        );
+        assert_eq!(
+            c.decode("rx_apf_enable:0,true;"),
+            vec![("radio.t.rx1.apf".into(), Value::Bool(true))]
+        );
+    }
 
     #[test]
     fn decodes_frames_with_several_commands() {
