@@ -6,6 +6,7 @@
 //! carry out. Times are monotonic milliseconds supplied by the caller,
 //! which makes the engine fully testable.
 
+use crate::config::mode_family;
 use crate::config::{
     Action, ButtonMode, Control, Feedback, Input, Mapping, PressType, Profile, Surface,
 };
@@ -184,7 +185,9 @@ impl Engine {
     /// A state update arrived from an endpoint (or from MQTT/HTTP).
     pub fn handle_state(&mut self, key: &str, value: Value, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if let Some(t) = self.local_set_ms.get(key) {
+        // Only numbers are held back: for modes and switches the radio's
+        // answer wins (it may e.g. turn "CW" into "CWL").
+        if let (Some(t), Value::Number(_)) = (self.local_set_ms.get(key), &value) {
             if now - t < ECHO_HOLD_MS && self.state.get(key) != Some(&value) {
                 return fx;
             }
@@ -428,6 +431,11 @@ impl Engine {
                 let next = values
                     .iter()
                     .position(|v| v.eq_ignore_ascii_case(&cur))
+                    .or_else(|| {
+                        values
+                            .iter()
+                            .position(|v| mode_family(v) == mode_family(&cur))
+                    })
                     .map(|i| (i + 1) % values.len())
                     .unwrap_or(0);
                 self.set_key(key, Value::Text(values[next].clone()), ctx.now, fx);
@@ -949,6 +957,25 @@ feedback:
         assert_eq!(e.state().get("var.shift"), Some(&Value::Bool(true)));
         let fx = e.handle_midi("x1", &cc(0, 127), 800.0);
         assert_eq!(sets(&fx)[0].1, Value::Text("USB".into()));
+    }
+
+    #[test]
+    fn radio_answer_wins_for_modes_and_cycle_understands_families() {
+        let mut e = engine();
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("USB".into()), 0.0);
+        e.handle_midi("x1", &cc(1, 127), 10.0); // shift via long press
+        e.tick(600.0);
+        let fx = e.handle_midi("x1", &cc(0, 127), 700.0);
+        assert_eq!(sets(&fx)[0].1, Value::Text("CW".into()));
+        // Thetis answers with CWL right away: taken.
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("CWL".into()), 720.0);
+        assert_eq!(
+            e.state().get("radio.sdr.rx1.mode"),
+            Some(&Value::Text("CWL".into()))
+        );
+        // Cycling on from CWL continues after CW.
+        let fx = e.handle_midi("x1", &cc(0, 127), 2000.0);
+        assert_eq!(sets(&fx)[0].1, Value::Text("LSB".into()));
     }
 
     #[test]

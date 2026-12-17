@@ -180,11 +180,35 @@ impl StepBase {
         match self {
             StepBase::Fixed(v) => *v,
             StepBase::PerMode(m) => mode
-                .and_then(|md| m.get(md))
+                .and_then(|md| {
+                    m.get(md)
+                        .or_else(|| {
+                            m.iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(md))
+                                .map(|(_, v)| v)
+                        })
+                        .or_else(|| {
+                            m.iter()
+                                .find(|(k, _)| mode_family(k) == mode_family(md))
+                                .map(|(_, v)| v)
+                        })
+                })
                 .or_else(|| m.get("default"))
                 .copied()
                 .unwrap_or(1.0),
         }
+    }
+}
+
+/// Groups mode variants: `CWL`/`CWU` → `CW`, `DIGL`/`DIGU` → `DIG`,
+/// `NFM`/`WFM` → `FM`. Lets a profile say `CW` for either sideband.
+pub fn mode_family(mode: &str) -> String {
+    let m = mode.to_ascii_uppercase();
+    match m.as_str() {
+        "CWL" | "CWU" | "CWR" => "CW".into(),
+        "DIGL" | "DIGU" | "DATA-L" | "DATA-U" => "DIG".into(),
+        "NFM" | "WFM" => "FM".into(),
+        _ => m,
     }
 }
 
@@ -428,5 +452,6 @@ mappings:
         assert_eq!(b.for_mode(Some("CW")), 10.0);
         assert_eq!(b.for_mode(Some("USB")), 100.0);
         assert_eq!(b.for_mode(None), 100.0);
+        assert_eq!(b.for_mode(Some("CWL")), 10.0);
     }
 }

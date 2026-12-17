@@ -21,7 +21,7 @@ surfaces:
 endpoints:
   thetis:
     kind: tci
-    url: "ws://127.0.0.1:50001"   # address and TCI port of Thetis
+    url: "ws://127.0.0.1:50001"   # address and TCI port of Thetis (default 50001)
 
 mappings:
   # --- Tuning -------------------------------------------------------------
@@ -70,7 +70,7 @@ mappings:
   - name: Mode
     input: { surface: xtouch1, cc: 1 }
     control: { kind: button }
-    action: { cycle: { key: "radio.thetis.rx1.mode", values: [LSB, USB, CW, AM, DIGU] } }
+    action: { cycle: { key: "radio.thetis.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
 
   - name: Noise reduction
     input: { surface: xtouch1, cc: 2 }

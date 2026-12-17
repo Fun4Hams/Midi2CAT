@@ -175,7 +175,11 @@ impl TciCodec {
             }
             "drive" | "tune_drive" => {
                 // TCI ≤ 1.4: `DRIVE:value;`, later `DRIVE:trx,value;`.
-                let v = if a.len() >= 2 { num(1) } else { num(0) };
+                let v = match a.len() {
+                    1 => num(0),
+                    _ if rx(0) == Some(0) => num(1),
+                    _ => None,
+                };
                 if let Some(v) = v {
                     push(format!("tx.{name}"), Value::Number(v));
                 }
@@ -253,7 +257,7 @@ impl TciCodec {
                     "MODULATION:{r},{};",
                     value.to_string().to_ascii_lowercase()
                 )),
-                "volume" => Some(format!("RX_VOLUME:{r},0,{:.0};", amp_to_db(n(value)?))),
+                "volume" => Some(format!("RX_VOLUME:{r},0,{:.1};", amp_to_db(n(value)?))),
                 "filter.low" | "filter.high" | "filter.width" => {
                     let (lo, hi) = self.filters.get(&r).copied().unwrap_or((100.0, 2900.0));
                     let v = n(value)?;
@@ -272,7 +276,7 @@ impl TciCodec {
             };
         }
         match k {
-            "volume" => Some(format!("VOLUME:{:.0};", amp_to_db(n(value)?))),
+            "volume" => Some(format!("VOLUME:{:.1};", amp_to_db(n(value)?))),
             "mute" => Some(format!("MUTE:{};", b(value))),
             "tx.ptt" => Some(format!("TRX:0,{};", b(value))),
             "tx.tune" => Some(format!("TUNE:0,{};", b(value))),
@@ -356,11 +360,11 @@ mod tests {
         );
         assert_eq!(
             e("radio.sdr.volume", Value::Number(0.1)).unwrap(),
-            "VOLUME:-20;"
+            "VOLUME:-20.0;"
         );
         assert_eq!(
             e("radio.sdr.volume", Value::Number(0.0)).unwrap(),
-            "VOLUME:-60;"
+            "VOLUME:-60.0;"
         );
         assert_eq!(
             e("radio.sdr.tx.tune", Value::Bool(false)).unwrap(),
@@ -383,6 +387,15 @@ mod tests {
             c.encode("radio.sdr.rx1.filter.width", &Value::Number(200.0))
                 .unwrap(),
             "RX_FILTER_BAND:0,-100,100;"
+        );
+    }
+
+    #[test]
+    fn thetis_drive_only_for_first_trx() {
+        let mut c = TciCodec::new("sdr");
+        assert_eq!(
+            c.decode("drive:0,40;drive:1,0;"),
+            vec![("radio.sdr.tx.drive".into(), Value::Number(40.0))]
         );
     }
 
