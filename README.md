@@ -11,10 +11,12 @@ configured through a web frontend (planned).
 
 > **Status:** early development. The architecture is in
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Working today: the mapping
-> engine (jog wheels with acceleration, log faders, momentary/latching
-> buttons, layers, LED/fader/meter/display feedback) with TCI endpoints
-> (Thetis, ExpertSDR, AetherSDR, …) and MIDI surfaces with hot-plug.
-> rigctld, serial CAT, MQTT, REST and the web UI follow.
+> engine (jog wheels with per-mode step ranges and acceleration, log faders,
+> momentary/latching buttons, layers, LED/fader/meter/display feedback);
+> endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld,
+> Kenwood/Thetis ZZ CAT (TCP and serial), MQTT and HTTP; a REST API;
+> X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl).
+> The web UI follows.
 
 ## Planned features
 
@@ -58,6 +60,8 @@ cargo run -- demo-xtouch-one
 
 # run the bridge (see the comments in the example first)
 cargo run -- run examples/thetis-xtouch-one.yaml --verbose
+
+# more examples: examples/rigctld-station.yaml, examples/thetis-xtouch-universal.yaml
 
 # validate a profile
 cargo run -- check examples/thetis-xtouch-one.yaml
