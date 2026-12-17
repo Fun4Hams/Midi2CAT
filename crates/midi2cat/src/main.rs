@@ -22,6 +22,8 @@ mod mqtt_client;
 mod rigctld_client;
 mod runtime;
 mod service;
+#[cfg(feature = "streamdeck")]
+mod streamdeck_surface;
 mod tci_client;
 mod xctl_surface;
 
@@ -128,6 +130,13 @@ fn ports() -> Result<()> {
     println!("MIDI outputs:");
     for p in output.ports() {
         println!("  {}", output.port_name(&p).unwrap_or_else(|_| "?".into()));
+    }
+    #[cfg(feature = "streamdeck")]
+    {
+        println!("Stream Decks (model, serial):");
+        for (model, serial) in streamdeck_surface::list() {
+            println!("  {model}  {serial}");
+        }
     }
     Ok(())
 }

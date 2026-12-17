@@ -40,8 +40,9 @@ Test hardware: Behringer X-Touch One and X-Touch Universal (USB and Ethernet).
 Profiles and examples for more controllers (X-Touch Mini, Hercules
 DJControl, Arturia BeatStep, Akai MIDImix and APC mini, Novation Launch
 Control XL and Launchpad Mini, Mackie Control surfaces, PreSonus FaderPort)
-are listed in [docs/CONTROLLERS.md](docs/CONTROLLERS.md); those are not
-tested on hardware yet.
+and for the Elgato Stream Deck (USB HID, keys with text and colours) are
+listed in [docs/CONTROLLERS.md](docs/CONTROLLERS.md); those are not tested
+on hardware yet.
 
 ## Download
 
@@ -54,11 +55,13 @@ or `xattr -d com.apple.quarantine midi2cat`.
 
 ## Building
 
-Install Rust (https://rustup.rs). On Linux you also need the ALSA headers
-(`libasound2-dev` on Debian/Ubuntu/Raspberry Pi OS).
+Install Rust (https://rustup.rs). On Linux you also need the ALSA and udev
+headers (`libasound2-dev libudev-dev` on Debian/Ubuntu/Raspberry Pi OS).
 
 ```sh
 cargo build --release
+# without Elgato Stream Deck support (no libudev needed):
+cargo build --release --no-default-features
 ```
 
 ## Trying it

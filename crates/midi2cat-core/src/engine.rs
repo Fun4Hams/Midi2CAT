@@ -15,6 +15,7 @@ use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
 use crate::expr::{eval_condition, format_value, render_template, template_keys};
 use crate::midi::MidiMessage;
 use crate::state::{StateStore, Value};
+use crate::streamdeck;
 use crate::xtouch::{self, LcdColor};
 use std::collections::{HashMap, HashSet};
 
@@ -597,6 +598,26 @@ impl Engine {
                 Some(Surface::Midi { profile, .. } | Surface::Xctl { profile, .. }) => {
                     profile.as_deref()
                 }
+                Some(Surface::Streamdeck { .. }) => {
+                    // Key colour instead of an LED: green unless `color` says otherwise.
+                    let Some(key) = led.note else { return };
+                    let state = if blink { 2 } else { u8::from(on) };
+                    let color = o
+                        .color
+                        .as_deref()
+                        .map_or(LcdColor::Green, |c| parse_color(Some(c)));
+                    let bytes = streamdeck::led_message(key, state, color);
+                    let cache_key = format!("{}/sd/led{key}", o.surface);
+                    if !force && self.out_cache.get(&cache_key) == Some(&bytes) {
+                        return;
+                    }
+                    self.out_cache.insert(cache_key, bytes.clone());
+                    fx.push(Effect::Midi {
+                        surface: o.surface.clone(),
+                        bytes,
+                    });
+                    return;
+                }
                 None => None,
             };
             // Mackie Control / Xctl: 0 off, 1 blink, 127 on.
@@ -721,6 +742,11 @@ impl Engine {
         let (profile, xctl) = match self.profile.surfaces.get(surface)? {
             Surface::Midi { profile, .. } => (profile.as_deref(), false),
             Surface::Xctl { profile, .. } => (profile.as_deref(), true),
+            Surface::Streamdeck { .. } => {
+                let target = streamdeck::parse_target(display)?;
+                let color = color.map(|c| parse_color(Some(c)));
+                return Some(vec![streamdeck::text_message(target, color, text)]);
+            }
         };
         let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
         let (upper, lower) = (upper.trim(), lower.trim());
@@ -1232,5 +1258,33 @@ feedback:
         assert_eq!(midi(&fx), vec![vec![0xB0, 9, 13]]);
         let fx = e.handle_state("radio.sdr.rx1.volume", Value::Number(0.5), 0.0);
         assert_eq!(midi(&fx), vec![vec![0xB0, 9, 7]]);
+    }
+
+    #[test]
+    fn streamdeck_keys_get_colour_and_text() {
+        let yaml = r#"
+surfaces:
+  deck: { kind: streamdeck }
+feedback:
+  - key: radio.sdr.rx1.nr
+    output: { surface: deck, color: red, led: { note: 3 } }
+  - text: "{radio.sdr.rx1.mode}"
+    output: { surface: deck, display: key4 }
+"#;
+        let mut e = Engine::new(Profile::from_yaml(yaml).unwrap());
+        let fx = e.handle_state("radio.sdr.rx1.nr", Value::Bool(true), 0.0);
+        assert_eq!(
+            midi(&fx),
+            vec![streamdeck::led_message(3, 1, LcdColor::Red)]
+        );
+        let fx = e.handle_state("radio.sdr.rx1.mode", Value::Text("USB".into()), 0.0);
+        assert_eq!(
+            midi(&fx),
+            vec![streamdeck::text_message(
+                streamdeck::Target::Key(4),
+                None,
+                "USB"
+            )]
+        );
     }
 }

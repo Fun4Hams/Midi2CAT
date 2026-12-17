@@ -1,0 +1,125 @@
+# Example: Elgato Stream Deck (MK.2 / original, 15 keys) + an SDR via TCI.
+# Works with every Stream Deck model; the Stream Deck + adds four dials
+# and a touch strip (see the end of the mappings).
+# UNTESTED on hardware.
+#
+# Close the Elgato Stream Deck app first: only one program can use the
+# device. On Linux, allow access without root with a udev rule, e.g.
+# /etc/udev/rules.d/70-streamdeck.rules:
+#   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+#   SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+# `midi2cat ports` lists connected Stream Decks with their serial numbers.
+#
+# Keys send MIDI notes on channel 1: key 0 is top left, then row by row
+# (15-key model: 0..4 top row, 5..9 middle, 10..14 bottom). Dials send
+# CC 0..3 (two's complement), dial presses notes 64..67, touch strip taps
+# notes 72..75. Feedback: `led:` colours a key (`color:` picks the colour,
+# default green), `display: keyN` writes text on key N (`|` = 2nd line),
+# `display: dialN` writes on the Stream Deck + touch strip above dial N.
+
+name: SDR + Stream Deck
+
+surfaces:
+  deck:
+    kind: streamdeck
+    # serial: "AL12K1A00001"   # to pick one of several Stream Decks
+    brightness: 70
+
+endpoints:
+  sdr: { kind: tci, url: "ws://127.0.0.1:50001" }
+
+mappings:
+  # Top row: band shortcuts
+  - { name: 80 m, input: { surface: deck, note: 0 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "3573000" } } }
+  - { name: 40 m, input: { surface: deck, note: 1 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "7074000" } } }
+  - { name: 20 m, input: { surface: deck, note: 2 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "14074000" } } }
+  - { name: 15 m, input: { surface: deck, note: 3 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "21074000" } } }
+  - { name: 10 m, input: { surface: deck, note: 4 }, control: { kind: button }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq", value: "28074000" } } }
+
+  # Middle row: receiver functions
+  - name: Mode
+    input: { surface: deck, note: 5 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.sdr.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - name: NR
+    input: { surface: deck, note: 6 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nr" }
+  - name: NB
+    input: { surface: deck, note: 7 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.nb" }
+  - name: ANF
+    input: { surface: deck, note: 8 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.anf" }
+  - name: Split
+    input: { surface: deck, note: 9 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.rx1.split" }
+
+  # Bottom row
+  - name: Mute
+    input: { surface: deck, note: 10 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.mute" }
+  - name: Tune (hold)
+    input: { surface: deck, note: 14 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.sdr.tx.tune", value: "{pressed}" } }
+
+  # Stream Deck + only: dial 0 tunes, dial 1 = filter width, dial 2 = volume
+  - name: Tune VFO A (dial 0)
+    input: { surface: deck, cc: 0 }
+    control: { kind: relative, encoding: twos_complement }
+    action:
+      step:
+        key: "radio.sdr.rx1.vfo.a.freq"
+        mode_key: "radio.sdr.rx1.mode"
+        base:
+          default: { min: 10,    max: 5000 }
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          FM:      { min: 12500, max: 100000 }
+        snap: true
+        acceleration: { slow: 4, fast: 20 }
+  - name: Filter width (dial 1)
+    input: { surface: deck, cc: 1 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { key: "radio.sdr.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+  - name: Volume (dial 2)
+    input: { surface: deck, cc: 2 }
+    control: { kind: relative, encoding: twos_complement }
+    action: { step: { key: "radio.sdr.volume", base: 0.02, min: 0, max: 1 } }
+  - name: Mute (press dial 2)
+    input: { surface: deck, note: 66 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.sdr.mute" }
+
+feedback:
+  # Key labels
+  - { text: "80 m", output: { surface: deck, display: key0 } }
+  - { text: "40 m", output: { surface: deck, display: key1 } }
+  - { text: "20 m", output: { surface: deck, display: key2 } }
+  - { text: "15 m", output: { surface: deck, display: key3 } }
+  - { text: "10 m", output: { surface: deck, display: key4 } }
+  - { text: "{radio.sdr.rx1.mode}", output: { surface: deck, display: key5 } }
+  - { text: "NR",    output: { surface: deck, display: key6 } }
+  - { text: "NB",    output: { surface: deck, display: key7 } }
+  - { text: "ANF",   output: { surface: deck, display: key8 } }
+  - { text: "SPLIT", output: { surface: deck, display: key9 } }
+  - { text: "MUTE",  output: { surface: deck, display: key10 } }
+  - { text: "{radio.sdr.rx1.vfo.a.freq:freq}|VFO A", output: { surface: deck, display: key12 } }
+  - { text: "TUNE",  output: { surface: deck, display: key14 } }
+  # Key colours
+  - { key: "radio.sdr.rx1.nr",    output: { surface: deck, led: { note: 6 } } }
+  - { key: "radio.sdr.rx1.nb",    output: { surface: deck, led: { note: 7 } } }
+  - { key: "radio.sdr.rx1.anf",   output: { surface: deck, led: { note: 8 } } }
+  - { key: "radio.sdr.rx1.split", output: { surface: deck, color: yellow, led: { note: 9 } } }
+  - { key: "radio.sdr.mute",      output: { surface: deck, color: red, led: { note: 10 } } }
+  - key: "radio.sdr.tx.tune"
+    output: { surface: deck, color: red, led: { note: 14, blink_when: "radio.sdr.tx.meter.swr > 2" } }
+  # Stream Deck + touch strip above the dials
+  - { text: "VFO A|{radio.sdr.rx1.vfo.a.freq:freq}", output: { surface: deck, display: dial0 } }
+  - { text: "FILTER|{radio.sdr.rx1.filter.width:int} Hz", output: { surface: deck, display: dial1 } }
+  - { text: "AF|{radio.sdr.volume:db} dB", output: { surface: deck, display: dial2 } }

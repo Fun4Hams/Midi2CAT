@@ -57,6 +57,17 @@ pub enum Surface {
         #[serde(default)]
         profile: Option<String>,
     },
+    /// Elgato Stream Deck (USB HID). Keys and dials appear as MIDI notes
+    /// and CCs on channel 1; see `streamdeck.rs`.
+    Streamdeck {
+        /// Serial number, to pick one of several Stream Decks. Without it
+        /// the first one found is used.
+        #[serde(default)]
+        serial: Option<String>,
+        /// Key brightness in percent (default 70).
+        #[serde(default)]
+        brightness: Option<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

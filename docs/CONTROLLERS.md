@@ -18,6 +18,7 @@ numbers, LED values) and a ready-to-edit example (`examples/`).
 | PreSonus FaderPort (2018) | one motor fader, encoder, transport buttons | `presonus-faderport` | `tci-presonus-faderport.yaml` | no |
 | Novation Launchpad Mini MK3 | 8 × 8 RGB pads: band and mode selector, contest macros | `novation-launchpad-mini-mk3` | `tci-launchpad-mini-mk3.yaml` | no |
 | Akai APC mini / APC mini mk2 | 8 × 8 pads plus 9 faders | `akai-apc-mini` | `tci-akai-apc-mini.yaml` | no |
+| Elgato Stream Deck (all models, incl. Stream Deck + dials) | keys with text and colour: bands, modes, frequency | `kind: streamdeck` | `tci-streamdeck.yaml` | no |
 
 "No" means the profile was written from the manufacturer's MIDI
 documentation or from open-source mappings (Mixxx, Ardour, npm packages),
@@ -45,9 +46,36 @@ LED rings with few positions take a raw value range in `bar:`, e.g.
 `bar: { cc: 9, min: 0, max: 100, out_range: [1, 13] }` for the X-Touch
 Mini.
 
-## Not MIDI: possible future adapters
+## Not MIDI: possible future adapter
 
 - **Contour ShuttlePRO v2 / ShuttleXpress**: jog and shuttle ring, but a USB
   HID device, not MIDI. Would need a HID surface adapter in the bridge.
-- **Elgato Stream Deck**: USB HID keys with displays; planned as a native
-  surface.
+
+## Elgato Stream Deck
+
+The Stream Deck is a USB HID device; the bridge talks to it directly
+(`kind: streamdeck`, no Elgato software needed; close the Elgato app
+first). Its controls appear as MIDI on channel 1, so mappings and MIDI-learn
+work as for any controller:
+
+| Control | MIDI |
+|---|---|
+| key n (0 = top left, row by row) | note n, velocity 127 / 0 |
+| dial n turned (Stream Deck +) | CC n, two's complement (`encoding: twos_complement`) |
+| dial n pressed | note 64 + n |
+| touch strip tapped above dial n | note 72 + n |
+
+Feedback: `led: { note: n }` colours key n (`color:` red, green, yellow,
+blue, magenta, cyan or white; default green; `blink_when` works), and
+`display: keyN` writes text on key N (`|` starts a second line). On the
+Stream Deck + `display: dialN` writes on the touch strip above dial N.
+
+On Linux, allow access without root with a udev rule
+(`/etc/udev/rules.d/70-streamdeck.rules`), then replug the device:
+
+```
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+```
+
+`midi2cat ports` lists connected Stream Decks with their serial numbers.

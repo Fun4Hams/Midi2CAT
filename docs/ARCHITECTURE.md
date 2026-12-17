@@ -70,6 +70,10 @@ A *surface* is a controller the bridge talks to.
   mode, which the bridge translates into the same MIDI message model, so
   mappings are identical for USB and Ethernet. *(Protocol details to be
   verified on the real device.)*
+- `streamdeck`: Elgato Stream Deck over USB HID. Keys, dials and touch
+  strip become notes and CCs on channel 1; LED feedback colours a key and
+  `display: keyN` / `dialN` draws text into the key or touch-strip images
+  (private sysex between engine and adapter, see `streamdeck.rs`).
 - Later: RTP-MIDI, OSC, virtual controller in the browser.
 
 ### 3.2 Endpoints
