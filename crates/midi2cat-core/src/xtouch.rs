@@ -254,6 +254,47 @@ pub mod universal {
         msg
     }
 
+    fn mc_text(line: &str, len: usize) -> Vec<u8> {
+        let mut chars: Vec<u8> = line
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii() && !ch.is_ascii_control() {
+                    ch as u8
+                } else {
+                    b'?'
+                }
+            })
+            .take(len)
+            .collect();
+        chars.resize(len, b' ');
+        chars
+    }
+
+    /// Mackie Control LCD text for one strip (USB / MC mode):
+    /// `F0 00 00 66 14 12 offset chars F7`, upper line at `strip*7`, lower
+    /// line at `56 + strip*7`.
+    pub fn mc_lcd_messages(strip: u8, upper: &str, lower: &str) -> Vec<Vec<u8>> {
+        let strip = strip & 7;
+        [(0u8, upper), (56u8, lower)]
+            .into_iter()
+            .map(|(base, line)| {
+                let mut m = vec![0xF0, 0x00, 0x00, 0x66, 0x14, 0x12, base + strip * 7];
+                m.extend(mc_text(line, 7));
+                m.push(0xF7);
+                m
+            })
+            .collect()
+    }
+
+    /// Scribble strip colours for all 8 strips in MC mode (X-Touch firmware
+    /// 1.21+): `F0 00 00 66 14 72 c1..c8 F7`.
+    pub fn mc_color_message(colors: &[u8; 8]) -> Vec<u8> {
+        let mut m = vec![0xF0, 0x00, 0x00, 0x66, 0x14, 0x72];
+        m.extend(colors.iter().map(|c| c & 7));
+        m.push(0xF7);
+        m
+    }
+
     /// Mackie Control 7-segment character code (`.` handled by the caller).
     fn mc_char(c: char) -> u8 {
         let b = c.to_ascii_uppercase() as u32;
@@ -335,5 +376,28 @@ pub mod universal {
         fn meter() {
             assert_eq!(meter_message(1, 1.0), vec![0xD0, 0x1D]);
         }
+    }
+}
+
+#[cfg(test)]
+mod universal_tests {
+    use super::universal::*;
+
+    #[test]
+    fn mc_lcd_offsets() {
+        let m = mc_lcd_messages(2, "RX2", "LSB");
+        assert_eq!(&m[0][..7], &[0xF0, 0, 0, 0x66, 0x14, 0x12, 14]);
+        assert_eq!(&m[0][7..14], b"RX2    ");
+        assert_eq!(m[1][6], 56 + 14);
+        assert_eq!(*m[1].last().unwrap(), 0xF7);
+    }
+
+    #[test]
+    fn mc_colors() {
+        let m = mc_color_message(&[6, 2, 1, 7, 7, 7, 7, 7]);
+        assert_eq!(
+            m,
+            vec![0xF0, 0, 0, 0x66, 0x14, 0x72, 6, 2, 1, 7, 7, 7, 7, 7, 0xF7]
+        );
     }
 }

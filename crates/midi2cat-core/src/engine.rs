@@ -93,6 +93,8 @@ pub struct Engine {
     local_set_ms: HashMap<String, f64>,
     out_cache: HashMap<String, Vec<u8>>,
     touched: HashSet<(String, u8)>,
+    /// Scribble strip colours per surface (MC mode sends all 8 at once).
+    strip_colors: std::cell::RefCell<HashMap<String, [u8; 8]>>,
 }
 
 impl Engine {
@@ -140,6 +142,7 @@ impl Engine {
             feedback,
             local_set_ms: HashMap::new(),
             out_cache: HashMap::new(),
+            strip_colors: Default::default(),
             touched: HashSet::new(),
         }
     }
@@ -678,8 +681,9 @@ impl Engine {
         text: &str,
         color: Option<&str>,
     ) -> Option<Vec<Vec<u8>>> {
-        let profile = match self.profile.surfaces.get(surface)? {
-            Surface::Midi { profile, .. } | Surface::Xctl { profile, .. } => profile.as_deref(),
+        let (profile, xctl) = match self.profile.surfaces.get(surface)? {
+            Surface::Midi { profile, .. } => (profile.as_deref(), false),
+            Surface::Xctl { profile, .. } => (profile.as_deref(), true),
         };
         let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
         let (upper, lower) = (upper.trim(), lower.trim());
@@ -707,13 +711,23 @@ impl Engine {
                     .parse()
                     .ok()
                     .filter(|n| (1..=8).contains(n))?;
-                Some(vec![xtouch::universal::scribble_sysex(
-                    strip - 1,
-                    parse_color(color),
-                    false,
-                    upper,
-                    lower,
-                )])
+                let c = parse_color(color);
+                if xctl {
+                    return Some(vec![xtouch::universal::scribble_sysex(
+                        strip - 1,
+                        c,
+                        false,
+                        upper,
+                        lower,
+                    )]);
+                }
+                // USB / MC mode: Mackie LCD text plus the colour message.
+                let mut all = self.strip_colors.borrow_mut();
+                let colors = all.entry(surface.to_string()).or_insert([7; 8]);
+                colors[(strip - 1) as usize] = c as u8;
+                let mut msgs = vec![xtouch::universal::mc_color_message(colors)];
+                msgs.extend(xtouch::universal::mc_lcd_messages(strip - 1, upper, lower));
+                Some(msgs)
             }
             _ => None,
         }
