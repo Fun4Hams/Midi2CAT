@@ -51,7 +51,7 @@ not support simply does nothing.
 | Key | TCI command | Notes |
 |---|---|---|
 | `rx1.agc_auto` | `agc_auto_ex` | |
-| `rx1.nr_level`, `rx1.nb_level` | `rx_nr_enable_ex`, `rx_nb_enable_ex` | which NR (1..4) / NB (1..2); setting it switches it on |
+| `rx1.nr_level`, `rx1.nb_level` | `rx_nr_enable_ex`, `rx_nb_enable_ex` | which NR (1..4) / NB (1..2); 0 switches it off. A button that toggles NR2: `cycle: { key: radio.thetis.rx1.nr_level, values: ["2", "0"] }` |
 | `rx1.att`, `rx1.att_enable` | `rx_step_att_ex`, `rx_step_att_enabled_ex` | step attenuator, dB |
 | `rx1.preamp_att` | `rx_preamp_att_ex` | |
 | `rx1.ctun`, `rx1.fm_deviation` | `rx_ctun_ex`, `fm_deviation_ex` | |

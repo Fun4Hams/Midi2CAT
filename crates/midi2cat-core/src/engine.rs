@@ -632,7 +632,13 @@ impl Engine {
                     })
                     .map(|i| (i + 1) % values.len())
                     .unwrap_or(0);
-                self.set_key(key, Value::Text(values[next].clone()), ctx.now, fx);
+                // Numbers stay numbers (e.g. NR level 2 / 0), the rest is text.
+                let v = values[next]
+                    .trim()
+                    .parse::<f64>()
+                    .map(Value::Number)
+                    .unwrap_or_else(|_| Value::Text(values[next].clone()));
+                self.set_key(key, v, ctx.now, fx);
             }
             Action::Raw { endpoint, command } => {
                 let state = &self.state;

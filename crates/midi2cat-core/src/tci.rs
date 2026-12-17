@@ -63,12 +63,12 @@ const EXTRAS: &[(&str, Option<&str>, Option<&str>)] = &[
     ),
     (
         "rx{rx}.nr_level",
-        Some("rx_nr_enable_ex:{rx},true,{value:int}"),
+        Some("rx_nr_enable_ex:{rx},{value:bool},{value:int}"),
         Some("rx_nr_enable_ex:{rx},{_},{value}"),
     ),
     (
         "rx{rx}.nb_level",
-        Some("rx_nb_enable_ex:{rx},true,{value:int}"),
+        Some("rx_nb_enable_ex:{rx},{value:bool},{value:int}"),
         Some("rx_nb_enable_ex:{rx},{_},{value}"),
     ),
     (
