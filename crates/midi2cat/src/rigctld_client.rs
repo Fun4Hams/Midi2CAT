@@ -99,7 +99,10 @@ async fn session(
     let mut pending = None;
     // Queries the server answers with RPRT -11 (not available), e.g. levels a
     // network bridge does not offer: asked once per connection, then skipped.
+    // A query that fails three times in a row (e.g. RPRT -1 for a function the
+    // rig's Hamlib driver lacks) is dropped the same way.
     let mut unsupported: std::collections::HashSet<String> = Default::default();
+    let mut failures: std::collections::HashMap<String, u8> = Default::default();
     loop {
         // 1. Send queued changes (newest value per key).
         let batch = drain(pending.take(), cmds);
@@ -141,11 +144,19 @@ async fn session(
                 continue;
             }
             let answer = conn.ask(&command, rep).await?;
-            if answer.last().is_some_and(|l| l == "RPRT -11") {
-                rep.log(format!("{command}: not available here, no longer asked"));
-                unsupported.insert(command);
+            let last = answer.last().map(String::as_str).unwrap_or("");
+            if last != "RPRT 0" {
+                let n = failures.entry(command.clone()).or_default();
+                *n += 1;
+                if last == "RPRT -11" || *n >= 3 {
+                    rep.log(format!(
+                        "{command}: not available here ({last}), no longer asked"
+                    ));
+                    unsupported.insert(command);
+                }
                 continue;
             }
+            failures.remove(&command);
             for (suffix, value) in q.parse(&answer) {
                 match (suffix.as_str(), &value) {
                     ("rx1.mode", Value::Text(m)) => mode = Some(m.clone()),

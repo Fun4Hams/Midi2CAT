@@ -147,7 +147,8 @@ Modes use the same names as the other endpoints: `CWU`/`CWL`, `DIGU`/`DIGL`,
 `RTTY`/`RTTYR` and `FM`, and read back the same way, so a profile's mode list
 works with TCI, CAT and rigctld alike. Queries a server answers with
 `RPRT -11` (not available, e.g. levels a network bridge doesn't offer) are
-asked once per connection and then skipped.
+asked once per connection and then skipped; so is a query that fails three
+times in a row (e.g. `RPRT -1` for a function the Hamlib driver lacks).
 
 ## Your own commands
 
