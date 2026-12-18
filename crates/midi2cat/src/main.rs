@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod api;
+mod console;
 mod demo;
 mod endpoint_util;
 mod http_client;
@@ -52,6 +53,9 @@ enum Command {
         /// Print MIDI, state changes and protocol traffic.
         #[arg(short, long)]
         verbose: bool,
+        /// With --verbose: also print meter readings (many per second).
+        #[arg(long)]
+        meters: bool,
         /// Address of the web UI and REST API (default 127.0.0.1:8737;
         /// 0.0.0.0:8737 for the whole network; "off" to disable).
         #[arg(short, long)]
@@ -96,11 +100,15 @@ fn main() -> Result<()> {
         Command::Run {
             profile,
             verbose,
+            meters,
             listen,
             background,
         } => {
             if background {
                 service::detach_console();
+            }
+            if verbose {
+                console::start(meters);
             }
             runtime::run(&profile, verbose, listen)
         }

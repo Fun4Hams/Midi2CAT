@@ -387,7 +387,7 @@ async fn serve(
                 match ev {
                     Event::Midi { surface, msg } => {
                         if verbose {
-                            println!("MIDI {surface} <- {msg}");
+                            crate::console::line(format!("MIDI {surface} <- {msg}"));
                         }
                         ctx.hub.midi_msg(&surface, "in", &msg);
                         ctx.engine.handle_midi(&surface, &msg, now)
@@ -405,7 +405,7 @@ async fn serve(
                         let changed = ctx.engine.state().get(&key) != Some(&value);
                         if changed {
                             if verbose {
-                                println!("STATE {key} = {value}");
+                                crate::console::line(format!("STATE {key} = {value}"));
                             }
                             ctx.hub.state(&key, &value);
                         }
@@ -414,7 +414,7 @@ async fn serve(
                     Event::Log(s) => { ctx.log(&s); Vec::new() }
                     Event::Remote { endpoint, key, value } => {
                         if verbose {
-                            println!("MQTT {endpoint} set {key} = {value}");
+                            crate::console::line(format!("MQTT {endpoint} set {key} = {value}"));
                         }
                         ctx.engine.remote_set(&endpoint, &key, value, now)
                     }
@@ -425,7 +425,7 @@ async fn serve(
                     }
                     Event::Api(req) => handle_api(&mut ctx, req, now),
                     Event::Traffic(s) => {
-                        if verbose { println!("{s}"); }
+                        if verbose { crate::console::line(s.clone()); }
                         ctx.hub.traffic(&s);
                         Vec::new()
                     }
@@ -514,7 +514,7 @@ fn dispatch(
             hub.midi(&surface, "out", &bytes);
             if verbose {
                 if let Some(m) = MidiMessage::parse(&bytes) {
-                    println!("MIDI {surface} -> {m}");
+                    crate::console::line(format!("MIDI {surface} -> {m}"));
                 }
             }
             if let Some(out) = outputs.lock().unwrap().get_mut(&surface) {
