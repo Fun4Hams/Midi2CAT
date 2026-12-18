@@ -90,6 +90,10 @@ pub fn run(
                         .unwrap()
                         .insert(name.clone(), SurfaceOut::Udp(socket.clone(), src));
                     log(format!("connected ({src})"));
+                    if data == PING {
+                        // answer the handshake before the state arrives
+                        let _ = socket.send_to(PING_REPLY, src);
+                    }
                     let _ = tx.send(Event::SurfaceUp(name.clone()));
                 }
                 if data == PING {

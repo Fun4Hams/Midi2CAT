@@ -373,6 +373,10 @@ async fn serve(
     };
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     let mut file_check = tokio::time::interval(Duration::from_secs(2));
+    // Surfaces that connected recently get their LEDs, faders and displays
+    // sent again: a device that was just plugged in or switched on often
+    // drops what arrives while it is still starting up.
+    let mut resync: Vec<(Instant, String)> = Vec::new();
     println!("Midi2CAT running. Press Ctrl+C to stop.");
 
     loop {
@@ -391,6 +395,10 @@ async fn serve(
                     Event::SurfaceUp(surface) => {
                         println!("surface {surface}: connected");
                         ctx.hub.set_status(&surface, "surface", true, "connected");
+                        resync.retain(|(_, s)| *s != surface);
+                        for ms in [700, 2000, 5000] {
+                            resync.push((Instant::now() + Duration::from_millis(ms), surface.clone()));
+                        }
                         ctx.engine.refresh_all(Some(&surface), now)
                     }
                     Event::State { key, value } => {
@@ -423,7 +431,22 @@ async fn serve(
                     }
                 }
             }
-            _ = tick.tick() => { let now = ctx.now(); ctx.engine.tick(now) }
+            _ = tick.tick() => {
+                let now = ctx.now();
+                let mut fx = ctx.engine.tick(now);
+                let due: Vec<String> = resync
+                    .iter()
+                    .filter(|(t, _)| *t <= Instant::now())
+                    .map(|(_, s)| s.clone())
+                    .collect();
+                if !due.is_empty() {
+                    resync.retain(|(t, _)| *t > Instant::now());
+                    for s in due {
+                        fx.extend(ctx.engine.refresh_all(Some(&s), now));
+                    }
+                }
+                fx
+            }
             _ = file_check.tick() => {
                 let m = mtime(&ctx.path);
                 if m.is_some() && m != ctx.mtime {
