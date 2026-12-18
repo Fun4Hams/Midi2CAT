@@ -88,24 +88,19 @@ async fn session(
         line
     };
     let gap = Duration::from_millis(codec.pacing_ms());
-    // Write commands: all at once, or one by one with a gap (Yaesu).
-    async fn write_cmds<W: tokio::io::AsyncWrite + Unpin>(
-        wr: &mut W,
-        cmds: &[String],
-        gap: Duration,
-    ) -> std::io::Result<()> {
-        if gap.is_zero() {
-            wr.write_all(cmds.concat().as_bytes()).await
-        } else {
-            for c in cmds {
-                wr.write_all(c.as_bytes()).await?;
-                tokio::time::sleep(gap).await;
-            }
-            Ok(())
-        }
-    }
+    // Paced radios (Yaesu) get one command at a time, and after a query the
+    // next command waits for an answer (or REPLY_WAIT). Some network bridges
+    // hold a small input buffer and close the connection when it overflows.
+    let paced = !gap.is_zero();
+    let mut queue = Outbox::default();
+    let mut awaiting: Option<tokio::time::Instant> = None;
+    let mut next_send = tokio::time::Instant::now();
     let init: Vec<String> = codec.init().into_iter().map(send).collect();
-    write_cmds(&mut wr, &init, gap).await?;
+    if paced {
+        queue.extend(init, false);
+    } else {
+        wr.write_all(init.concat().as_bytes()).await?;
+    }
     let mut next_poll = tokio::time::Instant::now();
     loop {
         tokio::select! {
@@ -119,6 +114,7 @@ async fn session(
                     let msg: Vec<u8> = buf.drain(..=pos).collect();
                     let msg = String::from_utf8_lossy(&msg[..msg.len() - 1]).trim().to_string();
                     rep.traffic(format!("<- {msg};"));
+                    awaiting = None;
                     for (suffix, value) in codec.decode(&msg) {
                         if let ("tx.ptt", Value::Bool(p)) = (suffix.as_str(), &value) {
                             ptt = *p;
@@ -140,21 +136,114 @@ async fn session(
                 for raw in batch.raws {
                     out.push(send(if raw.ends_with(';') { raw } else { format!("{raw};") }));
                 }
-                write_cmds(&mut wr, &out, gap).await?;
+                if paced {
+                    queue.extend(out, false);
+                } else {
+                    wr.write_all(out.concat().as_bytes()).await?;
+                }
             }
             _ = tokio::time::sleep_until(next_poll) => {
+                if paced && queue.has_queries() {
+                    // The last round is still going out: don't pile up.
+                    next_poll = tokio::time::Instant::now() + Duration::from_millis(poll_ms);
+                    continue;
+                }
                 let mut out = codec.polls(true);
                 if cycle.is_multiple_of(4) {
                     out.extend(codec.polls(false));
                 }
                 rep.traffic(format!("-> {}", out.concat()));
-                write_cmds(&mut wr, &out, gap).await?;
+                if paced {
+                    queue.extend(out, true);
+                } else {
+                    wr.write_all(out.concat().as_bytes()).await?;
+                }
                 cycle += 1;
                 let active = codec.fast_poll_when_active()
                     && (ptt || last_activity.elapsed() < Duration::from_secs(3));
                 let wait = if active { (poll_ms / 5).max(50) } else { poll_ms };
                 next_poll = tokio::time::Instant::now() + Duration::from_millis(wait);
             }
+            _ = tokio::time::sleep_until(pump_at(awaiting, next_send)), if paced && !queue.is_empty() => {
+                let Some((line, query)) = queue.pop() else { continue };
+                wr.write_all(line.as_bytes()).await?;
+                let now = tokio::time::Instant::now();
+                // A set gets no answer, so give the radio time to take it.
+                next_send = now + if query { gap } else { gap.max(SET_GAP) };
+                awaiting = query.then_some(now + REPLY_WAIT);
+            }
         }
+    }
+}
+
+/// How long to wait for the answer to a query before sending the next command.
+const REPLY_WAIT: Duration = Duration::from_millis(400);
+/// Time after a set before the next command; a newer set of the same kind
+/// replaces a waiting one, so fast turning still ends on the right value.
+const SET_GAP: Duration = Duration::from_millis(120);
+
+fn pump_at(
+    awaiting: Option<tokio::time::Instant>,
+    next_send: tokio::time::Instant,
+) -> tokio::time::Instant {
+    awaiting.map_or(next_send, |a| a.max(next_send))
+}
+
+/// Commands waiting to go out to a paced radio. A newer set replaces a queued
+/// one of the same kind (e.g. frequency while the jog wheel turns), so the
+/// queue never grows while the radio is slow.
+#[derive(Default)]
+struct Outbox {
+    items: std::collections::VecDeque<(String, bool)>,
+}
+
+impl Outbox {
+    fn extend(&mut self, lines: Vec<String>, queries: bool) {
+        for line in lines {
+            if !queries && line.len() >= 6 {
+                let key = &line[..3];
+                if let Some(slot) = self
+                    .items
+                    .iter_mut()
+                    .find(|(l, q)| !q && l.len() >= 6 && &l[..3] == key)
+                {
+                    slot.0 = line;
+                    continue;
+                }
+            }
+            if queries && self.items.iter().any(|(l, _)| *l == line) {
+                continue;
+            }
+            self.items.push_back((line, queries));
+        }
+    }
+    /// Sets (what the user just did) go ahead of queued polls.
+    fn pop(&mut self) -> Option<(String, bool)> {
+        match self.items.iter().position(|(_, q)| !q) {
+            Some(i) => self.items.remove(i),
+            None => self.items.pop_front(),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+    fn has_queries(&self) -> bool {
+        self.items.iter().any(|(_, q)| *q)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Outbox;
+
+    #[test]
+    fn outbox_keeps_only_the_latest_frequency() {
+        let mut o = Outbox::default();
+        o.extend(vec!["FA014074000;".into(), "TX1;".into()], false);
+        o.extend(vec!["FA;".into(), "MD0;".into()], true);
+        o.extend(vec!["FA014075000;".into(), "TX0;".into()], false);
+        o.extend(vec!["FA;".into()], true);
+        let all: Vec<String> = std::iter::from_fn(|| o.pop().map(|x| x.0)).collect();
+        assert_eq!(all, ["FA014075000;", "TX1;", "TX0;", "FA;", "MD0;"]);
     }
 }
