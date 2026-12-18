@@ -396,7 +396,7 @@ async fn serve(
                         println!("surface {surface}: connected");
                         ctx.hub.set_status(&surface, "surface", true, "connected");
                         resync.retain(|(_, s)| *s != surface);
-                        for ms in [700, 2000, 5000] {
+                        for ms in [700, 2000, 5000, 9000, 15000] {
                             resync.push((Instant::now() + Duration::from_millis(ms), surface.clone()));
                         }
                         ctx.engine.refresh_all(Some(&surface), now)
