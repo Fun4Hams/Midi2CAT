@@ -13,9 +13,11 @@ use std::time::Duration;
 static TX: OnceLock<SyncSender<String>> = OnceLock::new();
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static METERS: AtomicBool = AtomicBool::new(false);
+static START: OnceLock<std::time::Instant> = OnceLock::new();
 
 pub fn start(show_meters: bool) {
     METERS.store(show_meters, Ordering::Relaxed);
+    START.get_or_init(std::time::Instant::now);
     let (tx, rx) = sync_channel::<String>(2000);
     if TX.set(tx).is_err() {
         return;
@@ -49,7 +51,12 @@ pub fn line(s: impl Into<String>) {
     if !METERS.load(Ordering::Relaxed) && is_meter(&s) {
         return;
     }
-    if let Err(TrySendError::Full(_)) = tx.try_send(s) {
+    // Seconds since start, so timing problems can be read from a log.
+    let t = START
+        .get()
+        .map(|t| t.elapsed().as_secs_f64())
+        .unwrap_or(0.0);
+    if let Err(TrySendError::Full(_)) = tx.try_send(format!("{t:9.3} {s}")) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }
 }
