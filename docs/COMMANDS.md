@@ -138,7 +138,8 @@ Band up/down, tuner and the rest are raw commands, e.g.
 
 ## Hamlib rigctld
 
-Built in: frequency, mode, PTT, split, `volume` (AF), `tx.drive` (RFPOWER),
+Built in: frequency, mode, PTT, split, `volume` (AF), `rx1.rf_gain` (RF),
+`tx.drive` (RFPOWER), `rx1.lock` (LOCK),
 `rx1.nr`, `rx1.nb`, `rx1.anf`, `mute`, S-meter, power and SWR while
 transmitting.
 

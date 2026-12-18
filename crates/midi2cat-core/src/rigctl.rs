@@ -28,11 +28,13 @@ pub const SLOW_QUERIES: &[Query] = &[
     Query::Split,
     Query::SplitFreq,
     Query::Level("AF"),
+    Query::Level("RF"),
     Query::Level("RFPOWER"),
     Query::Func("NR"),
     Query::Func("NB"),
     Query::Func("ANF"),
     Query::Func("MUTE"),
+    Query::Func("LOCK"),
 ];
 /// Queried on every cycle while transmitting.
 pub const TX_QUERIES: &[Query] = &[Query::Level("RFPOWER_METER_WATTS"), Query::Level("SWR")];
@@ -42,6 +44,7 @@ const FUNCS: &[(&str, &str)] = &[
     ("NB", "rx1.nb"),
     ("ANF", "rx1.anf"),
     ("MUTE", "mute"),
+    ("LOCK", "rx1.lock"),
 ];
 
 impl Query {
@@ -106,6 +109,7 @@ impl Query {
                         // dB relative to S9 → dBm
                         "STRENGTH" => ("rx1.meter.s", v - 73.0),
                         "AF" => ("volume", v),
+                        "RF" => ("rx1.rf_gain", v),
                         "RFPOWER" => ("tx.drive", (v * 100.0).round()),
                         "RFPOWER_METER_WATTS" => ("tx.meter.power", v),
                         "SWR" => ("tx.meter.swr", v),
@@ -126,8 +130,6 @@ impl Query {
     }
 }
 
-/// Encode a canonical key (suffix after `radio.<endpoint>.`) as a rigctld
-/// set command. `mode` is the current mode, needed to change the passband.
 /// Mode names shared by all endpoints (as Thetis and the Yaesu dialect use
 /// them) and their Hamlib spelling. Names not listed pass through unchanged.
 const MODE_NAMES: &[(&str, &str)] = &[
@@ -161,6 +163,8 @@ pub fn from_hamlib_mode(mode: &str) -> String {
         .map_or(m.clone(), |(ours, _)| ours.to_string())
 }
 
+/// Encode a canonical key (suffix after `radio.<endpoint>.`) as a rigctld
+/// set command. `mode` is the current mode, needed to change the passband.
 pub fn encode(suffix: &str, value: &Value, mode: Option<&str>) -> Option<String> {
     let b = |v: &Value| if v.as_bool() { 1 } else { 0 };
     let n = |v: &Value| v.as_f64();
@@ -175,6 +179,7 @@ pub fn encode(suffix: &str, value: &Value, mode: Option<&str>) -> Option<String>
         "rx1.split" => format!("+S {} VFOB", b(value)),
         "tx.ptt" => format!("+T {}", b(value)),
         "volume" => format!("+L AF {:.3}", n(value)?.clamp(0.0, 1.0)),
+        "rx1.rf_gain" => format!("+L RF {:.3}", n(value)?.clamp(0.0, 1.0)),
         "tx.drive" => format!("+L RFPOWER {:.2}", (n(value)? / 100.0).clamp(0.0, 1.0)),
         _ => return None,
     })
@@ -254,6 +259,14 @@ mod tests {
             "+M LSB 1800"
         );
         assert_eq!(encode("tx.ptt", &Value::Bool(true), None).unwrap(), "+T 1");
+        assert_eq!(
+            encode("rx1.rf_gain", &Value::Number(0.5), None).unwrap(),
+            "+L RF 0.500"
+        );
+        assert_eq!(
+            encode("rx1.lock", &Value::Bool(true), None).unwrap(),
+            "+U LOCK 1"
+        );
         assert_eq!(
             encode("rx1.nb", &Value::Bool(false), None).unwrap(),
             "+U NB 0"
