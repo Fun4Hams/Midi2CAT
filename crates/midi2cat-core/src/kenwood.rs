@@ -113,6 +113,23 @@ impl KenwoodCodec {
         }
     }
 
+    /// Gap between two commands, in milliseconds. Yaesu radios drop the
+    /// connection when several commands arrive in one burst, so each one is
+    /// written on its own.
+    pub fn pacing_ms(&self) -> u64 {
+        match self.dialect {
+            KenwoodDialect::Yaesu => 30,
+            _ => 0,
+        }
+    }
+
+    /// Whether to poll faster while controls are being used. Not for Yaesu:
+    /// it reports changes by itself (auto-information), and extra polls
+    /// between the settings only overload it.
+    pub fn fast_poll_when_active(&self) -> bool {
+        !matches!(self.dialect, KenwoodDialect::Yaesu)
+    }
+
     /// Commands that switch on auto-information, sent after connecting.
     pub fn init(&self) -> Vec<String> {
         match self.dialect {

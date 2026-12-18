@@ -87,11 +87,25 @@ async fn session(
         rep.traffic(format!("-> {line}"));
         line
     };
-    let mut out = String::new();
-    for c in codec.init() {
-        out.push_str(&send(c));
+    let gap = Duration::from_millis(codec.pacing_ms());
+    // Write commands: all at once, or one by one with a gap (Yaesu).
+    async fn write_cmds<W: tokio::io::AsyncWrite + Unpin>(
+        wr: &mut W,
+        cmds: &[String],
+        gap: Duration,
+    ) -> std::io::Result<()> {
+        if gap.is_zero() {
+            wr.write_all(cmds.concat().as_bytes()).await
+        } else {
+            for c in cmds {
+                wr.write_all(c.as_bytes()).await?;
+                tokio::time::sleep(gap).await;
+            }
+            Ok(())
+        }
     }
-    wr.write_all(out.as_bytes()).await?;
+    let init: Vec<String> = codec.init().into_iter().map(send).collect();
+    write_cmds(&mut wr, &init, gap).await?;
     let mut next_poll = tokio::time::Instant::now();
     loop {
         tokio::select! {
@@ -117,31 +131,27 @@ async fn session(
                 let Some(c) = c else { return Ok(()) };
                 let batch = drain(Some(c), cmds);
                 last_activity = Instant::now();
-                let mut out = String::new();
+                let mut out = Vec::new();
                 for (key, value) in &batch.sets {
                     if let Some(line) = rep.suffix(key).and_then(|s| codec.encode(s, value)) {
-                        out.push_str(&send(line));
+                        out.push(send(line));
                     }
                 }
                 for raw in batch.raws {
-                    out.push_str(&send(if raw.ends_with(';') { raw } else { format!("{raw};") }));
+                    out.push(send(if raw.ends_with(';') { raw } else { format!("{raw};") }));
                 }
-                wr.write_all(out.as_bytes()).await?;
+                write_cmds(&mut wr, &out, gap).await?;
             }
             _ = tokio::time::sleep_until(next_poll) => {
-                let mut out = String::new();
-                for p in codec.polls(true) {
-                    out.push_str(&p);
-                }
+                let mut out = codec.polls(true);
                 if cycle.is_multiple_of(4) {
-                    for p in codec.polls(false) {
-                        out.push_str(&p);
-                    }
+                    out.extend(codec.polls(false));
                 }
-                rep.traffic(format!("-> {out}"));
-                wr.write_all(out.as_bytes()).await?;
+                rep.traffic(format!("-> {}", out.concat()));
+                write_cmds(&mut wr, &out, gap).await?;
                 cycle += 1;
-                let active = ptt || last_activity.elapsed() < Duration::from_secs(3);
+                let active = codec.fast_poll_when_active()
+                    && (ptt || last_activity.elapsed() < Duration::from_secs(3));
                 let wait = if active { (poll_ms / 5).max(50) } else { poll_ms };
                 next_poll = tokio::time::Instant::now() + Duration::from_millis(wait);
             }
