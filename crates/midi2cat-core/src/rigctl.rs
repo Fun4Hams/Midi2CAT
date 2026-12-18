@@ -21,10 +21,14 @@ pub enum Query {
 }
 
 /// Queried on every poll cycle.
-pub const FAST_QUERIES: &[Query] = &[Query::Freq, Query::Ptt, Query::Level("STRENGTH")];
+pub const FAST_QUERIES: &[Query] = &[
+    Query::Freq,
+    Query::Mode,
+    Query::Ptt,
+    Query::Level("STRENGTH"),
+];
 /// Queried on every n-th cycle.
 pub const SLOW_QUERIES: &[Query] = &[
-    Query::Mode,
     Query::Split,
     Query::SplitFreq,
     Query::Level("AF"),
