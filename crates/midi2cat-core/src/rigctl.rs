@@ -84,7 +84,7 @@ impl Query {
             }
             Query::Mode => {
                 if let Some(m) = values.next() {
-                    out.push(("rx1.mode".into(), Value::Text(m.to_ascii_uppercase())));
+                    out.push(("rx1.mode".into(), Value::Text(from_hamlib_mode(&m))));
                 }
                 if let Some(w) = num(values.next()) {
                     out.push(("rx1.filter.width".into(), Value::Number(w)));
@@ -128,6 +128,39 @@ impl Query {
 
 /// Encode a canonical key (suffix after `radio.<endpoint>.`) as a rigctld
 /// set command. `mode` is the current mode, needed to change the passband.
+/// Mode names shared by all endpoints (as Thetis and the Yaesu dialect use
+/// them) and their Hamlib spelling. Names not listed pass through unchanged.
+const MODE_NAMES: &[(&str, &str)] = &[
+    ("CWU", "CW"),
+    ("CWL", "CWR"),
+    ("DIGU", "PKTUSB"),
+    ("DIGL", "PKTLSB"),
+    ("DIGFM", "PKTFM"),
+    ("RTTYL", "RTTY"),
+    ("RTTYU", "RTTYR"),
+    ("NFM", "FM"),
+    ("WFM", "WFM"),
+];
+
+/// Hamlib's name for a mode given in the shared spelling (`CWU` → `CW`).
+pub fn to_hamlib_mode(mode: &str) -> String {
+    let m = mode.trim().to_ascii_uppercase();
+    MODE_NAMES
+        .iter()
+        .find(|(ours, _)| *ours == m)
+        .map_or(m.clone(), |(_, h)| h.to_string())
+}
+
+/// The shared spelling of a mode rigctld reports (`PKTUSB` → `DIGU`), so
+/// profiles work the same with every endpoint.
+pub fn from_hamlib_mode(mode: &str) -> String {
+    let m = mode.trim().to_ascii_uppercase();
+    MODE_NAMES
+        .iter()
+        .find(|(ours, h)| *h == m && *ours != "NFM")
+        .map_or(m.clone(), |(ours, _)| ours.to_string())
+}
+
 pub fn encode(suffix: &str, value: &Value, mode: Option<&str>) -> Option<String> {
     let b = |v: &Value| if v.as_bool() { 1 } else { 0 };
     let n = |v: &Value| v.as_f64();
@@ -137,8 +170,8 @@ pub fn encode(suffix: &str, value: &Value, mode: Option<&str>) -> Option<String>
     Some(match suffix {
         "rx1.vfo.a.freq" => format!("+F {}", n(value)?.round() as i64),
         "rx1.vfo.b.freq" => format!("+I {}", n(value)?.round() as i64),
-        "rx1.mode" => format!("+M {} 0", value.to_string().to_ascii_uppercase()),
-        "rx1.filter.width" => format!("+M {} {}", mode?, n(value)?.round() as i64),
+        "rx1.mode" => format!("+M {} 0", to_hamlib_mode(&value.to_string())),
+        "rx1.filter.width" => format!("+M {} {}", to_hamlib_mode(mode?), n(value)?.round() as i64),
         "rx1.split" => format!("+S {} VFOB", b(value)),
         "tx.ptt" => format!("+T {}", b(value)),
         "volume" => format!("+L AF {:.3}", n(value)?.clamp(0.0, 1.0)),
@@ -164,7 +197,7 @@ mod tests {
         assert_eq!(
             Query::Mode.parse(&lines("get_mode:\nMode: PKTUSB\nPassband: 3000\nRPRT 0")),
             vec![
-                ("rx1.mode".into(), Value::Text("PKTUSB".into())),
+                ("rx1.mode".into(), Value::Text("DIGU".into())),
                 ("rx1.filter.width".into(), Value::Number(3000.0))
             ]
         );
@@ -180,6 +213,30 @@ mod tests {
         assert!(Query::Level("SWR")
             .parse(&lines("get_level: SWR\nRPRT -11"))
             .is_empty());
+    }
+
+    #[test]
+    fn mode_names_follow_hamlib() {
+        assert_eq!(
+            encode("rx1.mode", &Value::Text("CWU".into()), None).unwrap(),
+            "+M CW 0"
+        );
+        assert_eq!(
+            encode("rx1.mode", &Value::Text("DIGU".into()), None).unwrap(),
+            "+M PKTUSB 0"
+        );
+        assert_eq!(
+            encode("rx1.mode", &Value::Text("AM".into()), None).unwrap(),
+            "+M AM 0"
+        );
+        assert_eq!(
+            encode("rx1.filter.width", &Value::Number(500.0), Some("CWU")).unwrap(),
+            "+M CW 500"
+        );
+        assert_eq!(from_hamlib_mode("CW"), "CWU");
+        assert_eq!(from_hamlib_mode("PKTLSB"), "DIGL");
+        assert_eq!(from_hamlib_mode("FM"), "FM");
+        assert_eq!(from_hamlib_mode("USB"), "USB");
     }
 
     #[test]

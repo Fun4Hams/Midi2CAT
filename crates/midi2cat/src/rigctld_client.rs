@@ -97,6 +97,9 @@ async fn session(
     let mut last_activity = Instant::now() - Duration::from_secs(60);
     let mut cycle: u64 = 0;
     let mut pending = None;
+    // Queries the server answers with RPRT -11 (not available), e.g. levels a
+    // network bridge does not offer: asked once per connection, then skipped.
+    let mut unsupported: std::collections::HashSet<String> = Default::default();
     loop {
         // 1. Send queued changes (newest value per key).
         let batch = drain(pending.take(), cmds);
@@ -133,7 +136,16 @@ async fn session(
             queries.extend_from_slice(TX_QUERIES);
         }
         for q in queries {
-            let answer = conn.ask(&q.command(), rep).await?;
+            let command = q.command();
+            if unsupported.contains(&command) {
+                continue;
+            }
+            let answer = conn.ask(&command, rep).await?;
+            if answer.last().is_some_and(|l| l == "RPRT -11") {
+                rep.log(format!("{command}: not available here, no longer asked"));
+                unsupported.insert(command);
+                continue;
+            }
             for (suffix, value) in q.parse(&answer) {
                 match (suffix.as_str(), &value) {
                     ("rx1.mode", Value::Text(m)) => mode = Some(m.clone()),

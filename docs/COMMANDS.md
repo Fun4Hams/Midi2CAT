@@ -142,6 +142,13 @@ Built in: frequency, mode, PTT, split, `volume` (AF), `tx.drive` (RFPOWER),
 `rx1.nr`, `rx1.nb`, `rx1.anf`, `mute`, S-meter, power and SWR while
 transmitting.
 
+Modes use the same names as the other endpoints: `CWU`/`CWL`, `DIGU`/`DIGL`,
+`RTTYL`/`RTTYU` and `NFM` are sent as Hamlib's `CW`/`CWR`, `PKTUSB`/`PKTLSB`,
+`RTTY`/`RTTYR` and `FM`, and read back the same way, so a profile's mode list
+works with TCI, CAT and rigctld alike. Queries a server answers with
+`RPRT -11` (not available, e.g. levels a network bridge doesn't offer) are
+asked once per connection and then skipped.
+
 ## Your own commands
 
 Each `tci`, `kenwood` and `rigctld` endpoint takes a list of `commands`. They
