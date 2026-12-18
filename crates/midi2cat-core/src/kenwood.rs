@@ -150,7 +150,7 @@ impl KenwoodCodec {
             (KenwoodDialect::Zz, true) => vec!["ZZFA;", "ZZSM0;", "ZZTX;"],
             (KenwoodDialect::Zz, false) => vec![
                 "ZZFB;", "ZZMD;", "ZZAG;", "ZZNA;", "ZZNR;", "ZZPC;", "ZZSP;", "ZZMA;", "ZZTU;",
-                "ZZRM5;", "ZZAC;",
+                "ZZAC;",
             ],
             (KenwoodDialect::Yaesu, true) => vec!["FA;", "SM0;", "TX;"],
             (KenwoodDialect::Yaesu, false) => vec![

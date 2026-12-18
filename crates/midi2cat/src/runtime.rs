@@ -632,9 +632,33 @@ fn surface_manager(
             if stop.load(Ordering::Relaxed) || tx.is_closed() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            midi_idle(Duration::from_millis(100));
         }
     }
+}
+
+/// Wait between device checks. On macOS CoreMIDI only updates its device
+/// list (plugged in / unplugged) for a program that runs a run loop, so the
+/// wait runs this thread's run loop instead of sleeping.
+#[cfg(target_os = "macos")]
+fn midi_idle(d: Duration) {
+    use std::ffi::c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFRunLoopDefaultMode: *const c_void;
+        fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after: u8) -> i32;
+    }
+    // SAFETY: plain CoreFoundation calls with a valid constant mode name.
+    unsafe {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, d.as_secs_f64(), 0);
+    }
+    // returns at once when the run loop has no sources yet
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn midi_idle(d: Duration) {
+    std::thread::sleep(d);
 }
 
 fn connect_surface(
