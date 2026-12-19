@@ -115,9 +115,10 @@ var.<name>                            internal variables (layers, latches, targe
 ```
 
 The `<id>`, receiver and VFO parts can be *indirect*: a mapping targets
-`$radio.$rx.vfo.$vfo.freq`, where `$radio`, `$rx` and `$vfo` are variables
-that "target select" buttons change. That is how one jog wheel can tune
-RX1, RX2 or another radio.
+`radio.$radio.$rx.vfo.a.freq`, where `$radio` and `$rx` stand for the
+values of the selectors `var.radio` and `var.rx` that "target select"
+buttons change. That is how one jog wheel can tune RX1, RX2 or another
+radio (see 3.8).
 
 Every change produces a `StateChanged` event that drives feedback.
 
@@ -256,6 +257,53 @@ endpoints:
   broker sets it to `offline` (last will) when the bridge disappears.
 - Keys that come from the same endpoint's own subscriptions
   (`mqtt.<endpoint>.…`) are never published back to it.
+
+### 3.8 Selectors: one set of controls for several radios
+
+A *selector* is a named list of choices, one of which is active:
+
+```yaml
+endpoints:
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  ftx1:   { kind: kenwood, dialect: yaesu, address: "192.168.1.50:4001" }
+
+selectors:
+  radio: [thetis, ftx1]     # the first one is active at start
+
+mappings:
+  - name: Switch radio
+    input: { surface: xtouch1, cc: 7 }
+    control: { kind: button }
+    action: { select: { name: radio, to: next } }   # next, prev, or a choice
+  - name: Tune
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.$radio.rx1.vfo.a.freq", base: 10 } }
+
+feedback:
+  - key: "radio.$radio.rx1.vfo.a.freq"
+    output: { surface: xtouch1, display: segments }
+  - key: var.radio
+    output: { surface: xtouch1, led: { cc: 7, on_when: "var.radio == ftx1" } }
+  - text: "{var.radio}|{radio.$radio.rx1.mode}"
+    output: { surface: xtouch1, display: lcd }
+```
+
+- The active choice is the state key `var.<name>`; it can also be set from
+  the REST API, MQTT (if the bridge allows it) or the web UI.
+- `$<name>` is filled in wherever a key is read or written: action keys
+  (`set`, `step` with `mode_key` and `min_from`, `toggle`, `cycle`), the
+  endpoint and command of `raw`, MQTT/HTTP payloads, feedback keys, text
+  templates and `when`/`on_when`/`blink_when` conditions.
+- On a switch every feedback rule that uses `$<name>` is rendered again, so
+  displays, LEDs, LED rings and motor faders show the new radio at once.
+  Knobs without motors that use `takeover: pickup` have to reach the new
+  radio's value before they act.
+- All radios stay connected and keep their state up to date; only the
+  controls move. Keys with a fixed radio name are not affected.
+- The profile check reports a `$name` without a selector, and a `select`
+  action with an unknown selector or choice.
+- `selectors: { rx: [rx1, rx2] }` works the same way for receivers or VFOs.
 
 ## 4. Real-time behaviour
 

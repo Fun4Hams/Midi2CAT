@@ -538,4 +538,18 @@ feedback: []
         let e = remove_map_entry(text, "surfaces", "x").unwrap_err();
         assert!(e.contains("x"), "{e}");
     }
+
+    #[test]
+    fn selectors_are_added_and_removed() {
+        let text = "name: t\nsurfaces:\n  x: { kind: midi, port: X }\nmappings:\n  - name: m\n    input: { surface: x, note: 1 }\n    control: { kind: button }\n    action: { select: { name: radio } }\n";
+        assert!(crate::config::Profile::from_yaml(text).is_err());
+        let v = serde_json::json!(["thetis", "ftx1"]);
+        let s = upsert_map_entry(text, "selectors", "radio", &v).unwrap();
+        assert!(
+            s.contains("selectors:\n  radio: [thetis, ftx1]\n\nmappings"),
+            "{s}"
+        );
+        // Still used by the mapping.
+        assert!(remove_map_entry(&s, "selectors", "radio").is_err());
+    }
 }

@@ -10,8 +10,62 @@
 //!
 //! Templates: `{key}` or `{key:format}` with the formats `freq`
 //! (`14.074.000`), `int`, `0`…`3` (decimals) and `db` (amplitude → dB).
+//!
+//! Selector variables: `$name` in a key, condition or template stands for
+//! the value of `var.name`, e.g. `radio.$radio.rx1.vfo.a.freq` with
+//! `var.radio = thetis` is `radio.thetis.rx1.vfo.a.freq`. That is how one set
+//! of controls follows the radio picked with a selector button.
 
 use crate::state::{StateStore, Value};
+use std::borrow::Cow;
+
+fn is_var_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Names of the selector variables (`$name`) used in a text.
+pub fn selector_vars(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('$') {
+        rest = &rest[i + 1..];
+        let end = rest.find(|c| !is_var_char(c)).unwrap_or(rest.len());
+        if end > 0 && !out.iter().any(|n| n == &rest[..end]) {
+            out.push(rest[..end].to_string());
+        }
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// Replace every `$name` by the value of `var.name`. A variable without a
+/// value is left as it is, so the result still contains `$`.
+pub fn resolve_vars<'a>(text: &'a str, state: &StateStore) -> Cow<'a, str> {
+    if !text.contains('$') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let end = after.find(|c| !is_var_char(c)).unwrap_or(after.len());
+        let name = &after[..end];
+        match state
+            .get(&format!("var.{name}"))
+            .filter(|_| !name.is_empty())
+        {
+            Some(v) => out.push_str(&v.to_string()),
+            None => {
+                out.push('$');
+                out.push_str(name);
+            }
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
 
 pub fn eval_condition(expr: &str, state: &StateStore) -> bool {
     let expr = expr.trim();
@@ -147,5 +201,24 @@ mod tests {
         assert_eq!(render_template("SWR {r.swr:1}", &s), "SWR 2.5");
         assert_eq!(render_template("{nope}", &s), "--");
         assert_eq!(template_keys("{a.b:freq} x {c}"), vec!["a.b", "c"]);
+    }
+
+    #[test]
+    fn selector_variables() {
+        let mut s = state();
+        s.set("var.radio", Value::Text("ftx1".into()));
+        assert_eq!(
+            resolve_vars("radio.$radio.rx1.mode", &s),
+            "radio.ftx1.rx1.mode"
+        );
+        assert_eq!(
+            resolve_vars("{radio.$radio.tx.ptt} $rx", &s),
+            "{radio.ftx1.tx.ptt} $rx"
+        );
+        assert_eq!(resolve_vars("plain.key", &s), "plain.key");
+        assert_eq!(
+            selector_vars("radio.$radio.$rx.mode $radio"),
+            vec!["radio", "rx"]
+        );
     }
 }
