@@ -390,23 +390,37 @@ const CMD_INTRO = {
   yaesu: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint with dialect yaesu (FTX-1 and other new-CAT Yaesu radios). From the FTX-1 command list of Hamlib.",
   rigctld: "Raw Hamlib rigctld commands for a \"Send a raw command\" action on a rigctld endpoint.",
 };
-function renderCommands() {
-  const kind = $("#cmd-kind").value;
-  const q = $("#cmd-filter").value.trim().toLowerCase();
-  $("#cmd-intro").textContent = CMD_INTRO[kind];
-  if (!app.catalog) { $("#cmd-body").innerHTML = '<tr><td colspan="3" class="muted">Loading…</td></tr>'; return; }
-  const rows = {
+function commandRows(kind) {
+  return {
     keys: app.catalog.keys.map((c) => [c.key, c.desc, [c.values, c.kinds.join(", ")].filter(Boolean).join(" · ")]),
     tci: app.catalog.tci.map((c) => [c.usage, c.desc, ""]),
     yaesu: app.catalog.cat.filter((c) => c.dialect === "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : ""].filter(Boolean).join(" · ")]),
     cat: app.catalog.cat.filter((c) => c.dialect !== "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : "", c.dialect === "ts2000" ? "TS-2000" : ""].filter(Boolean).join(" · ")]),
     rigctld: app.catalog.rigctld.map((c) => [c.cmd, c.desc, c.read ? `read: ${c.read}` : ""]),
-  }[kind].filter((r) => !q || r.join(" ").toLowerCase().includes(q));
-  $("#cmd-body").innerHTML = rows.map(([c, d, v]) =>
-    `<tr data-copy="${esc(c)}"><td>${esc(c)}</td><td>${esc(d)}</td><td class="vals">${esc(v)}</td></tr>`).join("")
-    || '<tr><td colspan="3" class="muted">Nothing found.</td></tr>';
+  }[kind];
+}
+function renderCommands() {
+  const kind = $("#cmd-kind").value;
+  const q = $("#cmd-filter").value.trim().toLowerCase();
+  $("#cmd-intro").textContent = CMD_INTRO[kind];
+  if (!app.catalog) { $("#cmd-body").innerHTML = '<tr><td colspan="3" class="muted">Loading…</td></tr>'; return; }
+  const hit = (r) => !q || r.join(" ").toLowerCase().includes(q);
+  const rows = commandRows(kind).filter(hit);
+  if (rows.length) {
+    $("#cmd-body").innerHTML = rows.map(([c, d, v]) =>
+      `<tr data-copy="${esc(c)}"><td>${esc(c)}</td><td>${esc(d)}</td><td class="vals">${esc(v)}</td></tr>`).join("");
+    return;
+  }
+  // Nothing in this list: point to the lists that do have it.
+  const others = [...$("#cmd-kind").options].filter((o) => o.value !== kind)
+    .map((o) => [o, commandRows(o.value).filter(hit).length]).filter(([, n]) => n > 0);
+  $("#cmd-body").innerHTML = '<tr><td colspan="3" class="muted">Nothing found in this list.'
+    + others.map(([o, n]) => ` <button type="button" class="link" data-kind="${esc(o.value)}">${n} in ${esc(o.textContent)}</button>`).join("")
+    + '</td></tr>';
 }
 $("#cmd-body").addEventListener("click", (e) => {
+  const other = e.target.closest("button[data-kind]");
+  if (other) { $("#cmd-kind").value = other.dataset.kind; renderCommands(); return; }
   const tr = e.target.closest("tr[data-copy]");
   if (!tr) return;
   navigator.clipboard?.writeText(tr.dataset.copy).then(() => {
