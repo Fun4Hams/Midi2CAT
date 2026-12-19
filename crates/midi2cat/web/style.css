@@ -170,7 +170,7 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .dev-list .dev .why { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
 .dev-list .dev .why.bad { color: var(--bad); }
 .dev-list .dev .why.wait { color: var(--accent); }
-.dev-list .dev .btns { display: flex; gap: 6px; }
+.dev-list .dev .btns { display: flex; gap: 6px; white-space: nowrap; }
 .dev-list .empty { color: var(--muted); padding: 6px 0; }
 #dev-form .test { margin: 12px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--panel-2); font-size: 13px; }
 #dev-form .test.ok { color: var(--ok); }

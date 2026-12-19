@@ -25,6 +25,8 @@
 //! - `PUT  /api/selectors/{name}`   add or replace a selector (JSON list of choices)
 //! - `DELETE /api/selectors/{name}` remove a selector
 //! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
+//! - `GET  /api/starters`           ready-made mappings (from the examples)
+//! - `POST /api/starters/{id}`      add them for `{surface, endpoint}`
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
@@ -129,6 +131,8 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
             axum::routing::put(put_selector).delete(delete_selector),
         )
         .route("/api/endpoints/test", post(test_endpoint))
+        .route("/api/starters", get(starters))
+        .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
         .with_state(Api {
             events: events.clone(),
@@ -290,33 +294,10 @@ async fn status(State(api): State<Api>) -> Json<serde_json::Value> {
 }
 
 async fn midi_ports() -> Json<serde_json::Value> {
-    let r = tokio::task::spawn_blocking(|| {
-        let names = |io: &dyn Fn() -> Vec<String>| io();
-        let inputs = names(&|| {
-            midir::MidiInput::new("midi2cat-ports")
-                .map(|i| {
-                    i.ports()
-                        .iter()
-                        .filter_map(|p| i.port_name(p).ok())
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        let outputs = names(&|| {
-            midir::MidiOutput::new("midi2cat-ports")
-                .map(|o| {
-                    o.ports()
-                        .iter()
-                        .filter_map(|p| o.port_name(p).ok())
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        serde_json::json!({ "inputs": inputs, "outputs": outputs })
-    })
-    .await
-    .unwrap_or_default();
-    Json(r)
+    let (inputs, outputs) = tokio::task::spawn_blocking(crate::runtime::midi_ports)
+        .await
+        .unwrap_or_default();
+    Json(serde_json::json!({ "inputs": inputs, "outputs": outputs }))
 }
 
 fn valid_name(name: &str) -> Result<(), String> {
@@ -444,6 +425,138 @@ async fn host_address(Query(q): Query<HostQuery>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "address": crate::xctl_surface::local_address_towards(&q.to) }))
 }
 
+/// The example profiles, offered as ready-made mappings.
+const EXAMPLES: &[(&str, &str)] = &[
+    (
+        "rigctld-mackie-platform-m",
+        include_str!("../../../examples/rigctld-mackie-platform-m.yaml"),
+    ),
+    (
+        "rigctld-station",
+        include_str!("../../../examples/rigctld-station.yaml"),
+    ),
+    (
+        "tci-akai-apc-mini",
+        include_str!("../../../examples/tci-akai-apc-mini.yaml"),
+    ),
+    (
+        "tci-akai-midimix",
+        include_str!("../../../examples/tci-akai-midimix.yaml"),
+    ),
+    (
+        "tci-arturia-beatstep",
+        include_str!("../../../examples/tci-arturia-beatstep.yaml"),
+    ),
+    (
+        "tci-hercules-djcontrol",
+        include_str!("../../../examples/tci-hercules-djcontrol.yaml"),
+    ),
+    (
+        "tci-launch-control-xl",
+        include_str!("../../../examples/tci-launch-control-xl.yaml"),
+    ),
+    (
+        "tci-launchpad-mini-mk3",
+        include_str!("../../../examples/tci-launchpad-mini-mk3.yaml"),
+    ),
+    (
+        "tci-presonus-faderport",
+        include_str!("../../../examples/tci-presonus-faderport.yaml"),
+    ),
+    (
+        "tci-streamdeck",
+        include_str!("../../../examples/tci-streamdeck.yaml"),
+    ),
+    (
+        "tci-xtouch-mini",
+        include_str!("../../../examples/tci-xtouch-mini.yaml"),
+    ),
+    (
+        "thetis-xtouch-one",
+        include_str!("../../../examples/thetis-xtouch-one.yaml"),
+    ),
+    (
+        "thetis-xtouch-universal",
+        include_str!("../../../examples/thetis-xtouch-universal.yaml"),
+    ),
+    (
+        "yaesu-ftx1-xtouch-one",
+        include_str!("../../../examples/yaesu-ftx1-xtouch-one.yaml"),
+    ),
+];
+
+fn templates() -> Vec<midi2cat_core::starter::Template> {
+    EXAMPLES
+        .iter()
+        .filter_map(|(id, text)| midi2cat_core::starter::parse(id, text))
+        .collect()
+}
+
+async fn starters() -> Json<serde_json::Value> {
+    let list: Vec<_> = templates()
+        .iter()
+        .map(|t| {
+            let (kind, dialect) = match &t.endpoint {
+                Endpoint::Kenwood { dialect, .. } => {
+                    ("kenwood", serde_json::to_value(dialect).unwrap_or_default())
+                }
+                e => (
+                    match e {
+                        Endpoint::Tci { .. } => "tci",
+                        Endpoint::Rigctld { .. } => "rigctld",
+                        Endpoint::Mqtt { .. } => "mqtt",
+                        _ => "http",
+                    },
+                    serde_json::Value::Null,
+                ),
+            };
+            serde_json::json!({
+                "id": t.id,
+                "title": t.title,
+                "notes": t.notes,
+                "device": t.device(),
+                "port": t.port(),
+                "surface": serde_json::to_value(&t.surface).unwrap_or_default(),
+                "endpoint_kind": kind,
+                "dialect": dialect,
+                "mappings": t.profile.mappings.len(),
+            })
+        })
+        .collect();
+    Json(serde_json::json!({ "starters": list }))
+}
+
+#[derive(serde::Deserialize)]
+struct StarterTarget {
+    surface: String,
+    endpoint: String,
+}
+
+async fn apply_starter(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    Json(to): Json<StarterTarget>,
+) -> impl IntoResponse {
+    let r = async {
+        let t = templates()
+            .into_iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("no ready-made mappings named '{id}'"))?;
+        let text = api.read_profile()?;
+        let (new, n, k) = t.apply(&text, &to.surface, &to.endpoint)?;
+        if n == 0 {
+            return Ok("nothing added: these mappings are already in the profile".to_string());
+        }
+        api.save_and_reload(&new).await?;
+        Ok(format!(
+            "added {n} mappings and {k} feedback rules from “{}”",
+            t.title
+        ))
+    }
+    .await;
+    outcome(r)
+}
+
 async fn ws(State(api): State<Api>, upgrade: WebSocketUpgrade) -> impl IntoResponse {
     upgrade.on_upgrade(move |socket| ws_session(api, socket))
 }
@@ -543,4 +656,27 @@ async fn trigger(
 
 async fn profile(State(api): State<Api>) -> Result<Json<serde_json::Value>, StatusCode> {
     api.ask(ApiRequest::GetProfile).await.map(Json)
+}
+
+#[cfg(test)]
+mod starter_tests {
+    use super::*;
+
+    /// Every single-radio example can be applied to a fresh profile.
+    #[test]
+    fn all_examples_apply() {
+        let ts = templates();
+        assert!(ts.len() >= 10, "{}", ts.len());
+        for t in ts {
+            let s = serde_json::to_value(&t.surface).unwrap();
+            let e = serde_json::to_value(&t.endpoint).unwrap();
+            let text = "name: t\nsurfaces: {}\nendpoints: {}\nmappings: []\nfeedback: []\n";
+            let text = profile_edit::upsert_map_entry(text, "surfaces", "ctl", &s).unwrap();
+            let text = profile_edit::upsert_map_entry(&text, "endpoints", "rig", &e).unwrap();
+            let (_, n, _) = t
+                .apply(&text, "ctl", "rig")
+                .unwrap_or_else(|e| panic!("{}: {e}", t.id));
+            assert!(n > 0, "{}", t.id);
+        }
+    }
 }

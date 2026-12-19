@@ -948,21 +948,51 @@ $("#ports").addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------- devices
-const dev = { midi: { inputs: [], outputs: [] }, serial: [], editing: null };
+const dev = { midi: { inputs: [], outputs: [] }, serial: [], editing: null, starters: null, pendingStarter: null };
 
 const SURFACE_PROFILES = [
   ["", "Generic MIDI controller"],
   ["xtouch-one", "Behringer X-Touch One"],
   ["xtouch-universal", "Behringer X-Touch (Universal), Mackie mode"],
-  ["mackie", "Other Mackie Control device"],
+  ["xtouch-mini", "Behringer X-Touch Mini"],
+  ["mackie", "Mackie Control device (Platform M+, …)"],
+  ["presonus-faderport", "PreSonus FaderPort"],
+  ["akai-apc-mini", "Akai APC mini mk2"],
+  ["akai-midimix", "Akai MIDImix"],
+  ["arturia-beatstep", "Arturia BeatStep"],
+  ["hercules-djcontrol", "Hercules DJControl"],
+  ["novation-launch-control-xl", "Novation Launch Control XL"],
+  ["novation-launchpad-mini-mk3", "Novation Launchpad Mini MK3"],
 ];
-// Known controllers, recognised by their MIDI port name.
+// Known controllers, recognised by their MIDI port name: the examples'
+// port names first (longest first, so "X-Touch One" wins over "X-Touch").
 function guessProfile(port) {
   const p = port.toLowerCase();
+  const known = (dev.starters || [])
+    .filter((t) => t.port && t.device)
+    .sort((a, b) => b.port.length - a.port.length)
+    .find((t) => p.includes(t.port.toLowerCase()));
+  if (known) return known.device;
   if (p.includes("x-touch one") || p.includes("x-touch-one")) return "xtouch-one";
+  if (p.includes("x-touch mini")) return "xtouch-mini";
   if (p.includes("x-touch") || p.includes("xtouch")) return "xtouch-universal";
   if (p.includes("mackie") || p.includes("mcu")) return "mackie";
   return "";
+}
+function profileLabel(v) {
+  const f = SURFACE_PROFILES.find(([k]) => k === (v || ""));
+  return f ? f[1] : v;
+}
+// Ready-made mappings that fit a configured controller.
+function startersFor(c) {
+  if (!c) return [];
+  const dev_ = c.kind === "streamdeck" ? "streamdeck" : c.profile || "";
+  return (dev.starters || []).filter((t) => {
+    if (dev_) return t.device === dev_;
+    if (c.kind !== "midi" || !t.port) return false;
+    const a = c.port.toLowerCase(), b = t.port.toLowerCase();
+    return a.includes(b) || b.includes(a);
+  });
 }
 const RADIO_TYPES = {
   tci: { label: "TCI (Thetis, ExpertSDR, AetherSDR, …)", kind: "tci" },
@@ -986,6 +1016,10 @@ function freeName(base) {
 }
 
 async function loadDevicePorts() {
+  if (!dev.starters) {
+    const st = await api("GET", "/api/starters");
+    dev.starters = st.ok ? st.data.starters : [];
+  }
   const [m, s] = await Promise.all([api("GET", "/api/midi/ports"), api("GET", "/api/serial/ports")]);
   if (m.ok) dev.midi = m.data;
   if (s.ok) dev.serial = s.data.ports || [];
@@ -996,12 +1030,11 @@ async function loadDevicePorts() {
 
 function surfaceSummary(c) {
   if (!c) return ["", ""];
-  const prof = SURFACE_PROFILES.find(([v]) => v === (c.profile || ""));
   switch (c.kind) {
     case "midi":
-      return [prof ? prof[1] : c.profile, `MIDI port “${c.port}”` + (c.output_port ? `, out “${c.output_port}”` : "")];
+      return [profileLabel(c.profile), `MIDI port “${c.port}”` + (c.output_port ? `, out “${c.output_port}”` : "")];
     case "xctl":
-      return [(prof ? prof[1] : "X-Touch") + " over Ethernet", `${c.address}, UDP ${c.port || 10111}`];
+      return [(c.profile ? profileLabel(c.profile) : "X-Touch") + " over Ethernet", `${c.address}, UDP ${c.port || 10111}`];
     case "streamdeck":
       return ["Stream Deck", c.serial ? `serial ${c.serial}` : "first one found"];
   }
@@ -1024,7 +1057,7 @@ function endpointSummary(c) {
   return [label, ""];
 }
 
-function devRow(name, kind, summary) {
+function devRow(name, kind, summary, extra = "") {
   const st = app.status[name];
   const [what, where] = summary;
   const up = st?.up;
@@ -1033,7 +1066,7 @@ function devRow(name, kind, summary) {
     <span class="dot ${up ? "up" : st ? "" : "idle"}"></span>
     <div><div class="title">${esc(name)}<span class="kind">${esc(what || "")}</span></div>
       <div class="what">${esc(where || "")}</div></div>
-    <div class="btns"><button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
+    <div class="btns">${extra}<button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
     <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^connected/i.test(st.detail || "") ? "C" + st.detail.slice(1) : "Connected") : esc(why)}</div>
   </div>`;
 }
@@ -1042,7 +1075,8 @@ function renderDevices() {
   const sf = app.profile?.surfaces || {}, ep = app.profile?.endpoints || {};
   const sNames = Object.keys(sf).sort(), eNames = Object.keys(ep).sort();
   $("#dev-surfaces").innerHTML = sNames.length
-    ? sNames.map((n) => devRow(n, "surface", surfaceSummary(sf[n]))).join("")
+    ? sNames.map((n) => devRow(n, "surface", surfaceSummary(sf[n]),
+        startersFor(sf[n]).length ? '<button class="small" data-act="starter" title="Add ready-made mappings for this controller">Presets</button>' : "")).join("")
     : '<div class="empty">No controller yet. Plug one in and pick it below, or use “Add controller”.</div>';
   $("#dev-endpoints").innerHTML = eNames.length
     ? eNames.map((n) => devRow(n, "endpoint", endpointSummary(ep[n]))).join("")
@@ -1062,7 +1096,7 @@ function renderDevices() {
   const rows = [
     ...freeMidi.map((p) => {
       const g = guessProfile(p);
-      const label = g ? SURFACE_PROFILES.find(([v]) => v === g)[1] : "MIDI controller";
+      const label = g ? profileLabel(g) : "MIDI controller";
       return `<div class="dev"><span class="dot idle"></span>
         <div><div class="title">${esc(p)}<span class="kind">${esc(label)}</span></div><div class="what">MIDI input</div></div>
         <div class="btns"><button class="small primary" data-add-midi="${esc(p)}">Add</button></div></div>`;
@@ -1252,8 +1286,11 @@ $("#dev-form").addEventListener("submit", async (e) => {
   const r = await api("PUT", `/api/${section}/${encodeURIComponent(name)}`, body);
   if (r.ok && r.data.ok) {
     f.classList.add("hidden");
+    const isNew = !dev.editing.name;
     setMsg($("#dev-msg"), true, `Saved “${name}”. ${section === "surfaces" ? "It connects as soon as the device is there." : "Connecting…"}`);
     await refreshProfile();
+    if (section === "surfaces" && isNew && startersFor(body).length) openStarterForm(name);
+    else if (section === "endpoints" && dev.pendingStarter) openStarterForm(dev.pendingStarter, name);
   } else {
     setMsg(msg, false, r.data?.message || r.data || "not saved");
   }
@@ -1262,6 +1299,9 @@ $("#dev-form").addEventListener("click", (e) => {
   const act = e.target.dataset?.act;
   if (act === "cancel") $("#dev-form").classList.add("hidden");
   if (act === "test") testEndpoint();
+  if (act === "apply-starter") applyStarter();
+  if (act === "add-radio") openRadioForm(null, null);
+  if (act === "cancel") dev.pendingStarter = null;
 });
 
 $("#tab-devices").addEventListener("click", async (e) => {
@@ -1284,6 +1324,7 @@ $("#tab-devices").addEventListener("click", async (e) => {
   const row = b.closest(".dev[data-name]");
   if (!row) return;
   const name = row.dataset.name, kind = row.dataset.kind;
+  if (b.dataset.act === "starter") { openStarterForm(name); return; }
   if (b.dataset.act === "edit") {
     if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
     else openRadioForm(name, app.profile.endpoints[name]);
@@ -1297,6 +1338,75 @@ $("#tab-devices").addEventListener("click", async (e) => {
 $("#dev-add-ctl").onclick = () => { openSurfaceForm(null, null); };
 $("#dev-add-radio").onclick = () => { openRadioForm(null, null); };
 $("#dev-refresh").onclick = loadDevicePorts;
+// Plugged-in controllers appear without a click.
+setInterval(() => {
+  if ($("#tab-devices").classList.contains("active") && !document.hidden) loadDevicePorts();
+}, 3000);
+
+function openStarterForm(surface, preferEndpoint) {
+  const c = app.profile?.surfaces?.[surface];
+  const list = startersFor(c);
+  const eps = Object.keys(app.profile?.endpoints || {}).sort();
+  const f = $("#dev-form");
+  dev.editing = { section: "starter", name: surface };
+  const note = (t) => t?.notes ? `<div class="preview"><b>Before you start</b>\n${esc(t.notes)}</div>` : "";
+  if (!eps.length) {
+    dev.pendingStarter = surface;
+    f.innerHTML = `<h2>Ready-made mappings for ${esc(surface)}</h2>
+      <p>There are ready-made mappings for this controller. They need a radio: add yours first, they are offered again right after.</p>
+      ${note(list[0])}
+      <div class="actions"><button type="button" class="primary" data-act="add-radio">Add radio</button>
+      <button type="button" data-act="cancel">Later</button></div>`;
+    f.classList.remove("hidden");
+    return;
+  }
+  dev.pendingStarter = null;
+  const ep = preferEndpoint && eps.includes(preferEndpoint) ? preferEndpoint : eps[0];
+  // Templates made for the same kind of radio first.
+  const rank = (t, e) => {
+    const cfg = app.profile.endpoints[e] || {};
+    return t.endpoint_kind === cfg.kind ? (t.dialect && t.dialect !== cfg.dialect ? 1 : 0) : 2;
+  };
+  const fill = () => {
+    const e = f.endpoint.value;
+    const sorted = [...list].sort((a, b) => rank(a, e) - rank(b, e));
+    f.template.innerHTML = opts(sorted.map((t) => [t.id, `${t.title} (${t.mappings} mappings)`]), sorted[0]?.id);
+    showNotes();
+  };
+  const showNotes = () => {
+    const t = list.find((x) => x.id === f.template.value);
+    $("#starter-notes").innerHTML = note(t) || '<p class="note">No setup notes.</p>';
+  };
+  f.innerHTML = `<h2>Ready-made mappings for ${esc(surface)}</h2>
+    <p class="muted small">Adds a complete set of mappings and LED/display feedback for this controller to your profile. You can change or remove each one in the Mappings tab later.</p>
+    <div class="form-grid">
+      <label>Radio <select name="endpoint">${opts(eps.map((e) => [e, e]), ep)}</select></label>
+      <label>Mappings <select name="template"></select></label>
+    </div>
+    <div id="starter-notes"></div>
+    <div class="actions" style="margin-top:14px">
+      <button type="button" class="primary" data-act="apply-starter">Add mappings</button>
+      <button type="button" data-act="cancel">No thanks</button>
+      <span class="msg"></span>
+    </div>`;
+  f.endpoint.onchange = fill;
+  f.template.onchange = showNotes;
+  fill();
+  f.classList.remove("hidden");
+  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function applyStarter() {
+  const f = $("#dev-form"), msg = $(".msg", f);
+  msg.className = "msg"; msg.textContent = "Adding…";
+  const r = await api("POST", `/api/starters/${encodeURIComponent(f.template.value)}`,
+    { surface: dev.editing.name, endpoint: f.endpoint.value });
+  if (r.ok && r.data.ok) {
+    f.classList.add("hidden");
+    setMsg($("#dev-msg"), true, r.data.message[0].toUpperCase() + r.data.message.slice(1) + ". See the Mappings tab.");
+    refreshProfile();
+  } else setMsg(msg, false, r.data?.message || "not added");
+}
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
