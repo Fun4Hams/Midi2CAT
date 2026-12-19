@@ -127,6 +127,11 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
   CAT, Kenwood CAT (network or serial port), Hamlib rigctld, MQTT and HTTP;
   *Test connection* connects once and shows the radio's frequency before
   anything is saved. A short notice appears when a device connects or drops.
+  After adding a controller that one of the examples covers (X-Touch One,
+  X-Touch Universal, X-Touch Mini, FaderPort, APC mini, MIDImix, BeatStep,
+  DJControl, Launch Control XL, Launchpad Mini, Platform M+, Stream Deck),
+  its ready-made mappings and setup notes are offered for your radio
+  (*Presets* on the controller does the same later).
 - **Mappings:** every mapping, with a *Press* button to test buttons.
   *Learn new mapping* waits for a control on your controller (turn knobs
   and wheels clockwise), guesses the control type and encoding, and adds
