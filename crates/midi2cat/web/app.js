@@ -860,7 +860,16 @@ function editMapping(name) {
   form.classList.remove("hidden");
   $("#learn-msg").textContent = "";
   setFormMode();
-  $("#learn-detected").innerHTML = `${esc(inputLabel(i))}`;
+  // Show the feedback that belongs to this control: it moves along when
+  // the key changes (the server does that on save).
+  const key = Object.values(m.action)[0]?.key ?? (typeof Object.values(m.action)[0] === "string" ? Object.values(m.action)[0] : null);
+  const surfaces = [].concat(i.surface);
+  const fbs = (app.profile?.feedback || []).filter((fb) =>
+    key && fb.key === key && [].concat(fb.output.surface).some((s) => surfaces.includes(s)));
+  const what = (o) => o.led ? "LED" : o.fader ? "fader" : o.bar ? "bar" : o.meter ? "meter" : o.display ? `display ${o.display}` : "feedback";
+  $("#learn-detected").innerHTML = `${esc(inputLabel(i))}` + (fbs.length
+    ? `<div class="muted small">Feedback: ${fbs.map((fb) => `${esc(what(fb.output))} shows <code>${esc(fb.key)}</code>`).join(", ")}. It follows when you change the key.</div>`
+    : "");
   form.reset();
   fillEndpoints();
   const f = form.elements, c = m.control, [k, v] = Object.entries(m.action)[0];
