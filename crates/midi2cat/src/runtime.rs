@@ -568,6 +568,7 @@ fn dispatch(
             }
             None => println!("no endpoint '{endpoint}' for HTTP {method} {path}"),
         },
+        Effect::Local { key, value } => hub.state(&key, &value),
         Effect::Log(s) => {
             println!("{s}");
             hub.log(&s);

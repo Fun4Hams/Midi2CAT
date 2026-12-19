@@ -15,7 +15,9 @@ use crate::curve::{Takeover, TakeoverState};
 #[cfg(test)]
 use crate::encoder::StepRange;
 use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
-use crate::expr::{eval_condition, format_value, render_template, template_keys};
+use crate::expr::{
+    eval_condition, format_value, render_template, resolve_vars, selector_vars, template_keys,
+};
 use crate::midi::MidiMessage;
 use crate::state::{StateStore, Value};
 use crate::streamdeck;
@@ -49,6 +51,9 @@ pub enum Effect {
     },
     /// Something worth showing in the monitor.
     Log(String),
+    /// A bridge-internal key (`var.*`, e.g. the selected radio) changed;
+    /// nothing to send, but the web UI shows it.
+    Local { key: String, value: Value },
 }
 
 /// After the engine changes a key, read-backs that differ are ignored for
@@ -174,6 +179,19 @@ impl Engine {
                         deps.push(condition_key(cond));
                     }
                 }
+                // `radio.$radio.…` follows the selector: render again when
+                // it switches.
+                let vars: Vec<String> = deps
+                    .iter()
+                    .chain(f.when.iter())
+                    .flat_map(|d| selector_vars(d))
+                    .map(|v| format!("var.{v}"))
+                    .collect();
+                for v in vars {
+                    if !deps.contains(&v) {
+                        deps.push(v);
+                    }
+                }
                 FeedbackRt { rule: f, deps }
             })
             .collect();
@@ -193,11 +211,18 @@ impl Engine {
             })
             .collect();
         let n_sync = profile.sync.len();
+        // Every selector starts at its first choice.
+        let mut state = StateStore::default();
+        for (name, choices) in &profile.selectors {
+            if let Some(first) = choices.first() {
+                state.set(format!("var.{name}"), Value::Text(first.clone()));
+            }
+        }
         Self {
             bridges,
             keyed_since: HashMap::new(),
             profile,
-            state: StateStore::default(),
+            state,
             rt,
             feedback,
             local_set_ms: HashMap::new(),
@@ -248,7 +273,7 @@ impl Engine {
                 continue;
             };
             if let Some(cond) = &m.when {
-                if !eval_condition(cond, &self.state) {
+                if !eval_condition(&resolve_vars(cond, &self.state), &self.state) {
                     continue;
                 }
             }
@@ -271,7 +296,7 @@ impl Engine {
         }
         if self.state.set(key, value) {
             for (i, m) in self.profile.mappings.iter().enumerate() {
-                if action_key(&m.action) == Some(key) {
+                if action_key(&m.action).is_some_and(|k| resolve_vars(k, &self.state) == key) {
                     self.rt[i].takeover.value_changed_externally();
                 }
             }
@@ -316,6 +341,19 @@ impl Engine {
     /// Bridge outputs and safety bookkeeping for a changed key, then
     /// feedback.
     fn state_changed(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
+        if let Some(name) = key
+            .strip_prefix("var.")
+            .filter(|n| self.profile.selectors.contains_key(*n))
+        {
+            // Controls on `$name` now act on another target: knobs without
+            // motors have to pick up its value first.
+            for (i, m) in self.profile.mappings.iter().enumerate() {
+                if action_key(&m.action).is_some_and(|k| selector_vars(k).iter().any(|v| v == name))
+                {
+                    self.rt[i].takeover.value_changed_externally();
+                }
+            }
+        }
         if is_tx_key(key) && !self.state.get(key).is_some_and(Value::as_bool) {
             self.keyed_since.remove(key);
         }
@@ -582,7 +620,7 @@ impl Engine {
                 let (lo, hi) = range.unwrap_or((0.0, 1.0));
                 if *takeover != Takeover::Jump {
                     if let Some(cur) = action_key(&m.action)
-                        .and_then(|k| self.state.get(k))
+                        .and_then(|k| self.state.get(&resolve_vars(k, &self.state)))
                         .and_then(Value::as_f64)
                     {
                         let cur_pos = curve.inverse(((cur - lo) / (hi - lo)).clamp(0.0, 1.0));
@@ -624,7 +662,97 @@ impl Engine {
         }
     }
 
+    /// A key with its `$selector` variables filled in; `None` (and a log
+    /// line) if one has no value.
+    fn target(&self, key: &str, fx: &mut Vec<Effect>) -> Option<String> {
+        let k = resolve_vars(key, &self.state).into_owned();
+        if k.contains('$') {
+            fx.push(Effect::Log(format!(
+                "{key}: no selector value for it, ignored"
+            )));
+            return None;
+        }
+        Some(k)
+    }
+
     fn run_action(&mut self, idx: usize, action: &Action, ctx: Ctx, fx: &mut Vec<Effect>) {
+        // Fill in `$selector` variables first.
+        let resolved;
+        let action = if action_has_vars(action) {
+            let state = &self.state;
+            let r = |k: &String| resolve_vars(k, state).into_owned();
+            resolved = match action {
+                Action::Set { key, value } => Action::Set {
+                    key: r(key),
+                    value: value.clone(),
+                },
+                Action::Step {
+                    key,
+                    base,
+                    mode_key,
+                    min_from,
+                    snap,
+                    acceleration,
+                    min,
+                    max,
+                } => Action::Step {
+                    key: r(key),
+                    base: base.clone(),
+                    mode_key: mode_key.as_ref().map(r),
+                    min_from: min_from.as_ref().map(r),
+                    snap: *snap,
+                    acceleration: acceleration.clone(),
+                    min: *min,
+                    max: *max,
+                },
+                Action::Toggle(key) => Action::Toggle(r(key)),
+                Action::Cycle { key, values } => Action::Cycle {
+                    key: r(key),
+                    values: values.clone(),
+                },
+                Action::Raw { endpoint, command } => Action::Raw {
+                    endpoint: r(endpoint),
+                    command: r(command),
+                },
+                Action::MqttPublish {
+                    endpoint,
+                    topic,
+                    payload,
+                    retain,
+                } => Action::MqttPublish {
+                    endpoint: endpoint.clone(),
+                    topic: r(topic),
+                    payload: r(payload),
+                    retain: *retain,
+                },
+                Action::HttpRequest {
+                    endpoint,
+                    method,
+                    path,
+                    body,
+                } => Action::HttpRequest {
+                    endpoint: endpoint.clone(),
+                    method: method.clone(),
+                    path: r(path),
+                    body: body.as_ref().map(r),
+                },
+                other => other.clone(),
+            };
+            if let Some(k) = action_key(&resolved)
+                .or(match &resolved {
+                    Action::Raw { endpoint, .. } => Some(endpoint.as_str()),
+                    _ => None,
+                })
+                .filter(|k| k.contains('$'))
+            {
+                if self.target(k, fx).is_none() {
+                    return;
+                }
+            }
+            &resolved
+        } else {
+            action
+        };
         match action {
             Action::Set { key, value } => {
                 let v = match value {
@@ -772,6 +900,32 @@ impl Engine {
             Action::Layer { set } => {
                 self.set_key("var.layer", Value::Text(set.clone()), ctx.now, fx)
             }
+            Action::Select { name, to } => {
+                let Some(list) = self.profile.selectors.get(name).filter(|l| !l.is_empty()) else {
+                    fx.push(Effect::Log(format!("select: no selector '{name}'")));
+                    return;
+                };
+                let key = format!("var.{name}");
+                let cur = self.state.get(&key).map(|v| v.to_string());
+                let pos = cur.and_then(|c| list.iter().position(|v| *v == c));
+                let n = list.len();
+                let next = match to.as_str() {
+                    "next" => pos.map_or(0, |p| (p + 1) % n),
+                    "prev" | "previous" => pos.map_or(0, |p| (p + n - 1) % n),
+                    v => match list.iter().position(|c| c == v) {
+                        Some(p) => p,
+                        None => {
+                            fx.push(Effect::Log(format!("select: '{v}' is not one of {name}")));
+                            return;
+                        }
+                    },
+                };
+                let choice = list[next].clone();
+                if pos != Some(next) {
+                    fx.push(Effect::Log(format!("{name}: {choice} selected")));
+                }
+                self.set_key(&key, Value::Text(choice), ctx.now, fx);
+            }
         }
     }
 
@@ -806,6 +960,11 @@ impl Engine {
                 key: key.to_string(),
                 value,
             });
+        } else if changed {
+            fx.push(Effect::Local {
+                key: key.to_string(),
+                value,
+            });
         }
         if changed {
             self.state_changed(key, now, fx);
@@ -814,7 +973,11 @@ impl Engine {
 
     fn feedback_for(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
         for i in 0..self.feedback.len() {
-            if self.feedback[i].deps.iter().any(|d| d == key) {
+            let hit = self.feedback[i]
+                .deps
+                .iter()
+                .any(|d| d == key || (d.contains('$') && resolve_vars(d, &self.state) == key));
+            if hit {
                 self.render_feedback(i, now, false, fx);
             }
         }
@@ -822,24 +985,21 @@ impl Engine {
 
     fn render_feedback(&mut self, i: usize, now: f64, force: bool, fx: &mut Vec<Effect>) {
         let f = &self.feedback[i].rule;
-        if f.when
-            .as_ref()
-            .is_some_and(|c| !eval_condition(c, &self.state))
-        {
+        let st = &self.state;
+        let cond = |c: &String| eval_condition(&resolve_vars(c, st), st);
+        if f.when.as_ref().is_some_and(|c| !cond(c)) {
             return;
         }
         let o = &f.output;
         let ch = o.channel.unwrap_or(1).clamp(1, 16) - 1;
-        let value = f.key.as_ref().and_then(|k| self.state.get(k));
+        let fkey = f.key.as_ref().map(|k| resolve_vars(k, st));
+        let value = fkey.as_ref().and_then(|k| st.get(k));
         let (addr, bytes) = if let Some(led) = &o.led {
             let on = match &led.on_when {
-                Some(c) => eval_condition(c, &self.state),
+                Some(c) => cond(c),
                 None => value.map(Value::as_bool).unwrap_or(false),
             };
-            let blink = led
-                .blink_when
-                .as_ref()
-                .is_some_and(|c| eval_condition(c, &self.state));
+            let blink = led.blink_when.as_ref().is_some_and(cond);
             let profile = match self.profile.surfaces.get(o.surface.as_str()) {
                 Some(Surface::Midi { profile, .. } | Surface::Xctl { profile, .. }) => {
                     profile.as_deref()
@@ -913,7 +1073,7 @@ impl Engine {
                     return;
                 }
             }
-            if let Some(k) = &f.key {
+            if let Some(k) = fkey.as_deref() {
                 let from_here = self
                     .local_src
                     .get(k)
@@ -943,8 +1103,8 @@ impl Engine {
                 }
             }
         } else if let Some(display) = &o.display {
-            let text = match (&f.text, &f.key) {
-                (Some(t), _) => render_template(t, &self.state),
+            let text = match (&f.text, &fkey) {
+                (Some(t), _) => render_template(&resolve_vars(t, st), st),
                 (None, Some(k)) => format_value(
                     value,
                     if k.ends_with("freq") {
@@ -1179,6 +1339,30 @@ fn action_key(a: &Action) -> Option<&str> {
     }
 }
 
+/// Whether an action uses `$selector` variables.
+fn action_has_vars(a: &Action) -> bool {
+    match a {
+        Action::Set { key, .. } | Action::Toggle(key) | Action::Cycle { key, .. } => {
+            key.contains('$')
+        }
+        Action::Step {
+            key,
+            mode_key,
+            min_from,
+            ..
+        } => [Some(key), mode_key.as_ref(), min_from.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|k| k.contains('$')),
+        Action::Raw { endpoint, command } => endpoint.contains('$') || command.contains('$'),
+        Action::MqttPublish { topic, payload, .. } => topic.contains('$') || payload.contains('$'),
+        Action::HttpRequest { path, body, .. } => {
+            path.contains('$') || body.as_ref().is_some_and(|b| b.contains('$'))
+        }
+        _ => false,
+    }
+}
+
 fn uses_pressed(a: &Action) -> bool {
     match a {
         Action::Set { value: Some(v), .. } => v.contains("{pressed}"),
@@ -1298,6 +1482,151 @@ mappings:
         assert_eq!(turn(&mut e, 0.0), 7_100_010.0);
         e.seed_state("radio.cat.tune_step", Value::Number(1000.0));
         assert_eq!(turn(&mut e, 5000.0), 7_101_000.0);
+    }
+
+    const SELECT_PROFILE: &str = r#"
+surfaces:
+  x: { kind: midi, port: X, profile: xtouch-one }
+endpoints:
+  thetis: { kind: tci, url: "ws://localhost:40001" }
+  ftx1: { kind: rigctld, address: "127.0.0.1:4532" }
+selectors:
+  radio: [thetis, ftx1]
+mappings:
+  - input: { surface: x, cc: 88 }
+    control: { kind: relative, encoding: twos_complement }
+    action:
+      step:
+        key: radio.$radio.rx1.vfo.a.freq
+        mode_key: radio.$radio.rx1.mode
+        base: { default: 10, CW: 1 }
+  - input: { surface: x, cc: 70 }
+    control: { kind: absolute, takeover: pickup }
+    action: { set: { key: radio.$radio.rx1.volume } }
+  - name: Radio
+    input: { surface: x, note: 20 }
+    control: { kind: button }
+    action: { select: { name: radio } }
+  - input: { surface: x, note: 21 }
+    control: { kind: button }
+    action: { select: { name: radio, to: ftx1 } }
+feedback:
+  - key: radio.$radio.rx1.vfo.a.freq
+    output: { surface: x, display: lcd }
+  - key: var.radio
+    output: { surface: x, led: { note: 20, on_when: "var.radio == ftx1" } }
+  - key: radio.$radio.rx1.volume
+    output: { surface: x, fader: { cc: 70 } }
+"#;
+
+    fn note(n: u8, on: bool) -> MidiMessage {
+        if on {
+            MidiMessage::NoteOn {
+                channel: 1,
+                note: n,
+                velocity: 127,
+            }
+        } else {
+            MidiMessage::NoteOff {
+                channel: 1,
+                note: n,
+                velocity: 0,
+            }
+        }
+    }
+
+    #[test]
+    fn selector_switches_controls_and_feedback_between_radios() {
+        let mut e = Engine::new(Profile::from_yaml(SELECT_PROFILE).unwrap());
+        assert_eq!(
+            e.state().get("var.radio"),
+            Some(&Value::Text("thetis".into()))
+        );
+        e.seed_state("radio.thetis.rx1.vfo.a.freq", Value::Number(7_100_000.0));
+        e.seed_state("radio.ftx1.rx1.vfo.a.freq", Value::Number(14_200_000.0));
+        e.seed_state("radio.ftx1.rx1.mode", Value::Text("CW".into()));
+        e.seed_state("radio.thetis.rx1.volume", Value::Number(0.2));
+        e.seed_state("radio.ftx1.rx1.volume", Value::Number(0.8));
+
+        // The jog tunes Thetis.
+        let fx = e.handle_midi("x", &cc(88, 1), 0.0);
+        assert_eq!(
+            sets(&fx),
+            vec![(
+                "radio.thetis.rx1.vfo.a.freq".into(),
+                Value::Number(7_100_010.0)
+            )]
+        );
+        assert!(matches!(&fx[0], Effect::Set { endpoint, .. } if endpoint == "thetis"));
+
+        // Switch: LED on, the fader moves to the FTX-1's volume.
+        let fx = e.handle_midi("x", &note(20, true), 1000.0);
+        e.handle_midi("x", &note(20, false), 1050.0);
+        assert_eq!(
+            e.state().get("var.radio"),
+            Some(&Value::Text("ftx1".into()))
+        );
+        let out = midi(&fx);
+        assert!(out.contains(&vec![0x90, 20, 127]), "{out:?}");
+        assert!(out.contains(&vec![0xB0, 70, 102]), "{out:?}");
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, Effect::Log(t) if t.contains("ftx1 selected"))));
+
+        // Now the same jog tunes the FTX-1, with its CW step.
+        let fx = e.handle_midi("x", &cc(88, 1), 2000.0);
+        assert_eq!(
+            sets(&fx),
+            vec![(
+                "radio.ftx1.rx1.vfo.a.freq".into(),
+                Value::Number(14_200_001.0)
+            )]
+        );
+        assert!(matches!(&fx[0], Effect::Set { endpoint, .. } if endpoint == "ftx1"));
+
+        // Feedback from the radio that is not selected is not shown.
+        let fx = e.handle_state(
+            "radio.thetis.rx1.vfo.a.freq",
+            Value::Number(7_000_000.0),
+            3000.0,
+        );
+        assert!(midi(&fx).is_empty());
+        let fx = e.handle_state(
+            "radio.ftx1.rx1.vfo.a.freq",
+            Value::Number(14_000_000.0),
+            3000.0,
+        );
+        assert!(!midi(&fx).is_empty());
+
+        // The pickup knob has to reach the FTX-1's volume before it acts.
+        assert!(sets(&e.handle_midi("x", &cc(70, 10), 4000.0)).is_empty());
+
+        // Next wraps around; direct select stays put.
+        e.handle_midi("x", &note(20, true), 5000.0);
+        assert_eq!(
+            e.state().get("var.radio"),
+            Some(&Value::Text("thetis".into()))
+        );
+        e.handle_midi("x", &note(21, true), 6000.0);
+        e.handle_midi("x", &note(21, true), 7000.0);
+        assert_eq!(
+            e.state().get("var.radio"),
+            Some(&Value::Text("ftx1".into()))
+        );
+    }
+
+    #[test]
+    fn selector_mistakes_are_reported() {
+        let bad = SELECT_PROFILE
+            .replace("to: ftx1", "to: ic7300")
+            .replace("radio.$radio.rx1.volume } }", "radio.$rig.rx1.volume } }");
+        let err = Profile::from_yaml(&bad).unwrap_err().to_string();
+        assert!(err.contains("'ic7300' is not one of radio"), "{err}");
+        assert!(err.contains("'$rig' is not a selector"), "{err}");
+        let err = Profile::from_yaml(&SELECT_PROFILE.replace("name: radio, to", "name: band, to"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no selector 'band'"), "{err}");
     }
 
     #[test]

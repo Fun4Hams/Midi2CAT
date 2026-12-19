@@ -78,6 +78,7 @@ function onEvent(ev) {
       $("#log-mini").innerHTML = "";
       (ev.logs || []).forEach((l) => miniLog(l, ""));
       renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices();
+      renderSelector();
       break;
     case "state":
       app.state.set(ev.key, ev.value);
@@ -127,6 +128,7 @@ async function refreshProfile() {
   const s = await api("GET", "/api/status");
   if (s.ok) { app.status = s.data; renderStatus(); }
   renderDevices();
+  renderSelector();
 }
 
 // ---------------------------------------------------------------- overview
@@ -171,7 +173,8 @@ function renderRadio() {
         for (const [k, label] of [["mute", "MUTE"], ["nr", "NR"], ["nb", "NB"], ["anf", "ANF"], ["rit", "RIT"], ["split", "SPLIT"]]) {
           if (isOn(g(`${x}.${k}`))) tags.push(`<span class="tag on">${label}</span>`);
         }
-        return `<div class="rname">${esc(r)} · ${x.toUpperCase()}</div>
+        const sel = app.profile?.selectors?.radio && app.state.get("var.radio") === r ? ' <span class="tag sel">selected</span>' : "";
+        return `<div class="rname">${esc(r)} · ${x.toUpperCase()}${sel}</div>
           <div class="freq">${fmtFreq(g(`${x}.vfo.a.freq`))}</div><div class="tags">${tags.join("")}</div>`;
       });
       const tx = [];
@@ -240,6 +243,7 @@ function stateChanged(key, value) {
     else if (!row) { clearTimeout(stateTimer); stateTimer = setTimeout(renderState, 200); }
   }
   if (key.startsWith("radio.")) renderRadio();
+  if (key.startsWith("var.") && app.profile?.selectors?.[key.slice(4)]) { renderRadio(); renderSelector(); }
   if (!keyListSet.has(key)) { keyListSet.add(key); clearTimeout(keyTimer); keyTimer = setTimeout(updateKeyList, 500); }
 }
 
@@ -285,6 +289,14 @@ function updateKeyList() {
       const k = `radio.${ep}.${c.key}`;
       if (!keys.has(k)) keys.set(k, c.desc);
     }
+  }
+  // Keys of the selected radio, when there is a radio selector.
+  const selRadios = app.profile?.selectors?.radio || [];
+  for (const c of app.catalog?.keys || []) {
+    if (!selRadios.length || c.key.includes("<")) continue;
+    if (!selRadios.some((r) => c.kinds.includes(app.profile?.endpoints?.[r]?.kind))) continue;
+    const k = `radio.$radio.${c.key}`;
+    if (!keys.has(k)) keys.set(k, "selected radio: " + c.desc);
   }
   $("#key-list").innerHTML = [...keys].sort(([a], [b]) => a.localeCompare(b))
     .map(([k, d]) => `<option value="${esc(k)}" label="${esc(d)}">`).join("");
@@ -440,6 +452,7 @@ function actionLabel(a) {
     case "macro": return `macro (${v.length} actions)`;
     case "script": return "script";
     case "layer": return `layer → ${v.set}`;
+    case "select": return `${v?.name || "radio"} → ${v?.to || "next"}`;
     default: return k || "";
   }
 }
@@ -629,9 +642,11 @@ function learnDone() {
   f.down.value = g.down;
   f.match_channel.checked = !!g.input.channel;
   f.action.value = g.kind === "button" ? "toggle" : g.kind === "relative" ? "step" : "set";
+  if (L.preset === "select") { f.action.value = "select"; f.kind.value = "button"; }
   if (g.kind === "absolute" && g.input.pitch_bend) f.curve.value = "log";
   const what = g.input.note !== undefined ? `note ${g.input.note}` : g.input.cc !== undefined ? `CC ${g.input.cc}` : g.input.pitch_bend ? `fader ${g.channel}` : "control";
   f.name.value = `${g.input.surface} ${what}`;
+  if (L.preset === "select") f.name.value = "Switch radio";
   fillEndpoints();
   updateForm();
   f.name.focus();
@@ -643,6 +658,18 @@ function fillEndpoints() {
   const cur = sel.value;
   sel.innerHTML = Object.keys(app.profile?.endpoints || {}).map((n) => `<option>${esc(n)}</option>`).join("");
   if (cur) sel.value = cur;
+  fillSelectors();
+}
+
+// Selector names and their choices for the "Switch radio" action.
+function fillSelectors() {
+  const f = form.elements, sels = app.profile?.selectors || {};
+  const cur = f.selector.value, curTo = f.select_to.value;
+  const names = Object.keys(sels);
+  f.selector.innerHTML = (names.length ? names : ["radio"]).map((n) => `<option>${esc(n)}</option>`).join("");
+  if (cur && names.includes(cur)) f.selector.value = cur;
+  const choices = sels[f.selector.value] || [];
+  f.select_to.innerHTML = opts([["next", "next radio (each press)"], ["prev", "previous radio"], ...choices.map((c) => [c, c])], curTo || "next");
 }
 
 form.addEventListener("input", updateForm);
@@ -657,7 +684,8 @@ function updateForm() {
   });
   $$("[data-act]", form).forEach((el) => el.classList.toggle("hidden", !el.dataset.act.split(" ").includes(act)));
   const g = app.learning?.guess;
-  const led = kind === "button" && (act === "toggle" || act === "set") && g && (g.input.note !== undefined || g.input.cc !== undefined);
+  if (act === "select") fillSelectors();
+  const led = kind === "button" && (act === "toggle" || act === "set" || act === "select") && g && (g.input.note !== undefined || g.input.cc !== undefined);
   const fader = kind === "absolute" && act === "set" && g?.input.pitch_bend;
   $("[data-fb=led]", form).classList.toggle("hidden", !led);
   $("[data-fb=fader]", form).classList.toggle("hidden", !fader);
@@ -709,6 +737,7 @@ function buildMapping() {
     case "http_request": action = { http_request: { endpoint: f.endpoint.value, method: f.method.value, path: f.path.value } };
       if (f.body.value) action.http_request.body = f.body.value; break;
     case "layer": action = { layer: { set: f.layer.value } }; break;
+    case "select": action = { select: { name: f.selector.value || "radio", to: f.select_to.value || "next" } }; break;
   }
   const mapping = { name: f.name.value.trim(), input, control, action };
   let feedback = null;
@@ -718,7 +747,16 @@ function buildMapping() {
   }
   const fbLed = !$("[data-fb=led]", form).classList.contains("hidden") && f.fb_led.checked;
   const fbFader = !$("[data-fb=fader]", form).classList.contains("hidden") && f.fb_fader.checked;
-  if (fbLed) {
+  if (fbLed && act === "select") {
+    // The LED shows which radio is active: lit for the chosen one, or, on a
+    // "next" button, for every radio but the first.
+    const name = action.select.name, to = action.select.to;
+    const first = (app.profile?.selectors?.[name] || [])[0];
+    const led = g.input.note !== undefined ? { note: g.input.note } : { cc: g.input.cc };
+    led.on_when = ["next", "prev"].includes(to) ? `var.${name} != ${first ?? "-"}` : `var.${name} == ${to}`;
+    feedback = { key: `var.${name}`, output: { surface: g.input.surface, led } };
+    if (input.channel) feedback.output.channel = input.channel;
+  } else if (fbLed) {
     const led = g.input.note !== undefined ? { note: g.input.note } : { cc: g.input.cc };
     // A button that sets one value (e.g. NR level 2) lights only while the
     // key has that value.
@@ -839,6 +877,9 @@ function editMapping(name) {
     case "mqtt_publish": f.endpoint.value = v.endpoint; f.topic.value = v.topic; f.payload.value = v.payload; f.retain.checked = !!v.retain; break;
     case "http_request": f.endpoint.value = v.endpoint; f.method.value = v.method; f.path.value = v.path; f.body.value = v.body ?? ""; break;
     case "layer": f.layer.value = v.set; break;
+    case "select":
+      fillSelectors(); f.selector.value = v?.name || "radio";
+      fillSelectors(); f.select_to.value = v?.to || "next"; break;
   }
   updateForm();
   $("#learn").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1386,6 +1427,114 @@ function statusChanged(name, before, after) {
   // a controller plugged in or out: update the list of ports
   if (after.kind === "surface" && $("#tab-devices").classList.contains("active")) loadDevicePorts();
 }
+
+// ---------------------------------------------------------------- radio selector
+const RADIO_KINDS = ["tci", "rigctld", "kenwood"];
+
+function renderSelector() {
+  const body = $("#sel-body");
+  if (!body || !app.profile) return;
+  const eps = app.profile.endpoints || {};
+  const radios = Object.keys(eps).filter((n) => RADIO_KINDS.includes(eps[n].kind)).sort();
+  const list = app.profile.selectors?.radio || [];
+  if (radios.length < 2 && !list.length) {
+    body.innerHTML = '<div class="empty">Add a second radio under “Radios and services” to switch the controls between radios.</div>';
+    return;
+  }
+  const active = app.state.get("var.radio");
+  // Radios in the selector first, in their order, then the others.
+  const order = [...list, ...radios.filter((r) => !list.includes(r))];
+  const fixed = fixedRadioUses(list);
+  body.innerHTML = `
+    ${list.length ? `<div class="sel-radios"><span class="muted">Active radio:</span>
+      ${list.map((r) => `<button class="small${r === active ? " active" : ""}" data-sel-pick="${esc(r)}">${esc(r)}</button>`).join("")}</div>` : ""}
+    <div class="sel-list">${order.map((r, i) => `<label><input type="checkbox" data-sel-radio="${esc(r)}"${list.includes(r) ? " checked" : ""}>
+      ${esc(r)} <span class="muted small">${esc(endpointSummary(eps[r] || { kind: "?" })[0])}${i === 0 && list.includes(r) ? " · active at start" : ""}</span>
+      ${i > 0 ? `<button type="button" class="small" data-sel-up="${esc(r)}" title="Move up">▲</button>` : ""}</label>`).join("")}</div>
+    <div class="actions">
+      <button class="primary small" data-sel="save">${list.length ? "Save radios" : "Use these radios"}</button>
+      ${list.length ? '<button class="small" data-sel="learn">Learn the switch button</button>' : ""}
+      ${list.length && fixed ? `<button class="small" data-sel="follow" title="radio.NAME.… becomes radio.$radio.… in mappings and feedback">Let ${fixed} mapping${fixed > 1 ? "s" : ""} follow the selection</button>` : ""}
+      ${list.length ? '<button class="small danger" data-sel="remove">Remove selector</button>' : ""}
+    </div>`;
+  body.dataset.order = JSON.stringify(order);
+}
+
+// Mappings and feedback rules that name one of these radios directly.
+function fixedRadioUses(list) {
+  if (!list.length) return 0;
+  const re = new RegExp(`radio\\.(${list.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\.`);
+  const all = [...(app.profile.mappings || []), ...(app.profile.feedback || [])];
+  return all.filter((x) => re.test(JSON.stringify(x))).length;
+}
+
+// Rewrite `radio.<name>.` to `radio.$radio.` in the mappings and feedback
+// sections of the profile text (endpoints and the rest stay as they are).
+function followSelection(text, list) {
+  const re = new RegExp(`radio\\.(${list.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\.`, "g");
+  let section = "";
+  return text.split("\n").map((l) => {
+    const top = l.match(/^([A-Za-z_][\w-]*)\s*:/);
+    if (top) section = top[1];
+    return section === "mappings" || section === "feedback" ? l.replace(re, "radio.$$radio.") : l;
+  }).join("\n");
+}
+
+$("#sel-card").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const msg = $("#sel-msg");
+  const body = $("#sel-body");
+  if (b.dataset.selPick) {
+    const r = await api("PUT", "/api/state/var.radio", b.dataset.selPick);
+    if (!r.ok) setMsg(msg, false, "could not switch");
+    return;
+  }
+  if (b.dataset.selUp) {
+    e.preventDefault();
+    const order = JSON.parse(body.dataset.order || "[]");
+    const i = order.indexOf(b.dataset.selUp);
+    if (i > 0) [order[i - 1], order[i]] = [order[i], order[i - 1]];
+    const checked = new Set($$("[data-sel-radio]", body).filter((c) => c.checked).map((c) => c.dataset.selRadio));
+    const sel = app.profile.selectors || (app.profile.selectors = {});
+    sel.radio = order.filter((r) => checked.has(r));
+    renderSelector();
+    setMsg(msg, true, "Order changed; press “Save radios” to keep it.");
+    return;
+  }
+  const list = JSON.parse(body.dataset.order || "[]")
+    .filter((r) => $$("[data-sel-radio]", body).some((c) => c.checked && c.dataset.selRadio === r));
+  switch (b.dataset.sel) {
+    case "save": {
+      if (list.length < 2) { setMsg(msg, false, "Tick at least two radios."); return; }
+      const r = await api("PUT", "/api/selectors/radio", list);
+      setMsg(msg, r.ok && r.data.ok, r.data?.message || "not saved");
+      if (r.ok) refreshProfile();
+      break;
+    }
+    case "remove": {
+      const r = await api("DELETE", "/api/selectors/radio");
+      setMsg(msg, r.ok && r.data.ok, r.data?.ok ? "Selector removed." : r.data?.message || "not removed");
+      if (r.ok) refreshProfile();
+      break;
+    }
+    case "follow": {
+      const t = await api("GET", "/api/profile/yaml", undefined, true);
+      if (!t.ok) { setMsg(msg, false, String(t.data)); return; }
+      const next = followSelection(t.data, app.profile.selectors?.radio || []);
+      if (next === t.data) { setMsg(msg, true, "Nothing to change."); return; }
+      const r = await api("PUT", "/api/profile/yaml", next, true);
+      setMsg(msg, r.ok && r.data?.ok !== false, r.data?.message || "Mappings now follow the selected radio.");
+      if (r.ok) refreshProfile();
+      break;
+    }
+    case "learn":
+      showTab("mappings");
+      startLearn();
+      app.learning.preset = "select";
+      break;
+  }
+});
 
 if (location.hash.length > 1) showTab(location.hash.slice(1));
 window.addEventListener("hashchange", () => {

@@ -26,7 +26,9 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
   custom curves, and soft takeover for knobs without motors.
 - Buttons as momentary or latching, with short, long and double press.
 - Layers and shift buttons, press-and-turn combinations, target switching
-  between radios, receivers and VFOs.
+  between radios, receivers and VFOs (*implemented:* a radio selector
+  button moves the same controls and all feedback to the next radio, see
+  `examples/two-radios-xtouch-one.yaml`).
 - Two-way state sync: the controller always shows the radio's real state.
 - Meters (S, power, SWR, ALC) on LED bars, alarms as blinking LEDs, text and
   frequency on displays.
@@ -115,7 +117,7 @@ differently.
 Several radios can follow each other: a `sync` section copies frequency,
 mode or any other value from one radio to another, one way or both ways,
 optionally only while a sync button is on (see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#38-sync-between-radios)).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#39-sync-between-radios)).
 
 ## Web UI
 
@@ -137,6 +139,9 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
   DJControl, Launch Control XL, Launchpad Mini, Platform M+, Stream Deck),
   its ready-made mappings and setup notes are offered for your radio
   (*Presets* on the controller does the same later).
+  *Radio selector* picks the radios one set of controls switches between,
+  shows and changes the active one, rewrites fixed radio names in mappings
+  to `radio.$radio.…` on request, and learns the switch button.
 - **Mappings:** every mapping, with a *Press* button to test buttons.
   *Learn new mapping* waits for a control on your controller (turn knobs
   and wheels clockwise), guesses the control type and encoding, and adds

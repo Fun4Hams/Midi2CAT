@@ -59,6 +59,12 @@
         <h2>Radios and services</h2>
         <div id="dev-endpoints" class="dev-list"></div>
       </div>
+      <div class="card wide" id="sel-card">
+        <h2>Radio selector</h2>
+        <p class="muted small">One set of controls for several radios: a button switches the jog wheel, knobs, faders and all feedback to the next radio. Mappings follow the selection when their keys say <code>radio.$radio.…</code> instead of a radio's name.</p>
+        <div id="sel-body"></div>
+        <span id="sel-msg" class="msg"></span>
+      </div>
       <div class="card wide">
         <h2>Found on this computer, not set up yet</h2>
         <div id="dev-detected" class="dev-list"></div>
@@ -123,6 +129,7 @@
               <option value="mqtt_publish">Publish MQTT</option>
               <option value="http_request">HTTP request</option>
               <option value="layer">Switch layer</option>
+              <option value="select">Switch radio (selector)</option>
             </select>
           </label>
           <label data-act="set toggle step cycle">Key <input name="key" list="key-list" placeholder="radio.thetis.rx1.vfo.a.freq"></label>
@@ -141,6 +148,9 @@
           <label data-act="http_request">Method / path <span class="pair"><select name="method"><option>POST</option><option>GET</option><option>PUT</option></select><input name="path" placeholder="/api/relay/1"></span></label>
           <label data-act="http_request">Body <input name="body" placeholder='{"on": {value}}'></label>
           <label data-act="layer">Layer <input name="layer" placeholder="shift"></label>
+          <label data-act="select">Selector <select name="selector"></select></label>
+          <label data-act="select">Go to <select name="select_to"></select></label>
+          <p data-act="select" class="hint">Each press moves the controls whose keys use <code>$radio</code> to the chosen radio. Set the radios up under <a href="#devices">Devices → Radio selector</a>.</p>
 
           <div id="learn-fb" style="display:contents">
           <h3>Feedback</h3>
