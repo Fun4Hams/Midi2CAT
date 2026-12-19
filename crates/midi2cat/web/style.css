@@ -154,3 +154,29 @@ table.state td.val input { width: 100%; font: 12px var(--mono); }
 table.cmds td:first-child { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
 table.cmds tr { cursor: pointer; }
 table.cmds td.vals { color: var(--muted); font-size: 12px; }
+
+/* Devices */
+.dev-list .dev { display: grid; grid-template-columns: 12px 1fr auto; gap: 4px 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dev-list .dev:last-child { border: 0; }
+.dev-list .dev .dot { margin-top: 5px; }
+.dev-list .dev .dot.idle { background: var(--muted); box-shadow: none; }
+.dev-list .dev .title { font-weight: 600; }
+.dev-list .dev .title .kind { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.dev-list .dev .what { font: 12px var(--mono); color: #c9d1dc; word-break: break-all; }
+.dev-list .dev .why { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+.dev-list .dev .why.bad { color: var(--bad); }
+.dev-list .dev .why.wait { color: var(--accent); }
+.dev-list .dev .btns { display: flex; gap: 6px; }
+.dev-list .empty { color: var(--muted); padding: 6px 0; }
+#dev-form .test { margin: 12px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--panel-2); font-size: 13px; }
+#dev-form .test.ok { color: var(--ok); }
+#dev-form .test.bad { color: var(--bad); }
+#dev-form .test .freq { font: 600 18px var(--mono); color: var(--accent); margin-left: 8px; }
+#dev-form .note { font-size: 12px; color: var(--muted); grid-column: 1 / -1; margin: 0; }
+#dev-form .note b { color: var(--accent); }
+
+.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 20; max-width: min(420px, 90vw); }
+.toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 8px; padding: 8px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+.toast.up { border-left-color: var(--ok); }
+.toast.down { border-left-color: var(--bad); }
+.toast .small { display: block; color: var(--muted); }

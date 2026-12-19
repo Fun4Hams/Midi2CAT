@@ -163,7 +163,7 @@ impl Hub {
             true
         } else if lower.starts_with("disconnected")
             || lower.starts_with("waiting")
-            || lower.contains("link lost")
+            || lower.contains(" lost")
             || lower.contains("cannot")
             || lower.contains("failed")
             || lower.contains("error")

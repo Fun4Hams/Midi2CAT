@@ -104,6 +104,15 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
 
 - **Overview:** connections of surfaces and endpoints, the radio's
   frequency, mode and TX state, recent messages.
+- **Devices:** your controllers and radios, each with its connection state
+  and, when it is not connected, the reason (for example the MIDI ports that
+  were found, or the host address to set on an X-Touch in Xctl mode).
+  Controllers that are plugged in but not set up yet are listed with an
+  *Add* button; the X-Touch One and X-Touch Universal are recognised by
+  their port name. *Add radio or service* covers TCI, Thetis ZZ CAT, Yaesu
+  CAT, Kenwood CAT (network or serial port), Hamlib rigctld, MQTT and HTTP;
+  *Test connection* connects once and shows the radio's frequency before
+  anything is saved. A short notice appears when a device connects or drops.
 - **Mappings:** every mapping, with a *Press* button to test buttons.
   *Learn new mapping* waits for a control on your controller (turn knobs
   and wheels clockwise), guesses the control type and encoding, and adds

@@ -20,6 +20,7 @@ mod http_client;
 mod hub;
 mod kenwood_client;
 mod mqtt_client;
+mod probe;
 mod rigctld_client;
 mod runtime;
 mod service;

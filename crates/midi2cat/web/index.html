@@ -11,6 +11,7 @@
   <div class="brand"><span class="logo">⌁</span> Midi2CAT <span id="version" class="muted"></span></div>
   <nav id="tabs">
     <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="devices">Devices</button>
     <button data-tab="mappings">Mappings</button>
     <button data-tab="monitor">Monitor</button>
     <button data-tab="state">State</button>
@@ -38,6 +39,31 @@
       </div>
     </div>
     <p class="muted small">Profile: <code id="profile-path"></code></p>
+  </section>
+
+  <!-- Devices -->
+  <section id="tab-devices" class="tab">
+    <div class="toolbar">
+      <button id="dev-add-ctl" class="primary">＋ Add controller</button>
+      <button id="dev-add-radio" class="primary">＋ Add radio or service</button>
+      <button id="dev-refresh">Look for devices again</button>
+      <span id="dev-msg" class="msg"></span>
+    </div>
+    <form id="dev-form" class="card learn hidden" autocomplete="off"></form>
+    <div class="grid">
+      <div class="card">
+        <h2>Controllers</h2>
+        <div id="dev-surfaces" class="dev-list"></div>
+      </div>
+      <div class="card">
+        <h2>Radios and services</h2>
+        <div id="dev-endpoints" class="dev-list"></div>
+      </div>
+      <div class="card wide">
+        <h2>Found on this computer, not set up yet</h2>
+        <div id="dev-detected" class="dev-list"></div>
+      </div>
+    </div>
   </section>
 
   <!-- Mappings -->
@@ -205,6 +231,9 @@
   </section>
 </main>
 <datalist id="key-list"></datalist>
+<datalist id="midi-in-list"></datalist>
+<datalist id="midi-out-list"></datalist>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 <datalist id="cmd-list"></datalist>
 <script src="/app.js"></script>
 </body>
