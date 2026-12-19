@@ -160,7 +160,10 @@ impl KenwoodCodec {
 
     fn builtin_polls(&self, fast: bool) -> Vec<&'static str> {
         match (self.dialect, fast) {
-            (KenwoodDialect::Ts2000, true) => vec!["FA;", "SM0;", "TX;"],
+            // Never "TX;" here: on Kenwood (and Thetis in Kenwood mode) a bare
+            // TX; is a command that keys the transmitter, not a query. The
+            // TX/RX state comes from the IF; answer instead.
+            (KenwoodDialect::Ts2000, true) => vec!["FA;", "SM0;", "IF;"],
             (KenwoodDialect::Ts2000, false) => {
                 vec!["FB;", "MD;", "AG0;", "NB;", "NR;", "PC;", "FT;"]
             }
@@ -238,9 +241,18 @@ impl KenwoodCodec {
                         .into_iter()
                         .for_each(|v| push("rx1.meter.s", Value::Number(ts2000_smeter_dbm(v)))),
                     "FT" => push("rx1.split", Value::Bool(arg == "1")),
-                    "IF" if arg.len() >= 11 => num(&arg[..11])
-                        .into_iter()
-                        .for_each(|f| push("rx1.vfo.a.freq", Value::Number(f))),
+                    "IF" if arg.len() >= 11 => {
+                        num(&arg[..11])
+                            .into_iter()
+                            .for_each(|f| push("rx1.vfo.a.freq", Value::Number(f)));
+                        // P1 freq (11), step (5), RIT/XIT offset (5), RIT, XIT,
+                        // memory channel (3), then TX/RX: 0 = receive, 1 = transmit.
+                        match arg.as_bytes().get(26) {
+                            Some(b'0') => push("tx.ptt", Value::Bool(false)),
+                            Some(b'1') => push("tx.ptt", Value::Bool(true)),
+                            _ => {}
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -713,6 +725,43 @@ mod tests {
         assert_eq!(
             t.decode("RA00"),
             vec![("cat.RA".into(), Value::Number(0.0))]
+        );
+    }
+
+    /// A poll must only read. A bare `TX;` keys a Kenwood radio (and Thetis),
+    /// so it may never be sent as a query, whatever the dialect.
+    #[test]
+    fn polls_never_key_the_transmitter() {
+        for d in [KenwoodDialect::Ts2000, KenwoodDialect::Zz] {
+            let c = KenwoodCodec::new(d);
+            for fast in [true, false] {
+                for q in c.builtin_polls(fast) {
+                    assert!(
+                        !matches!(q, "TX;" | "TX0;" | "TX1;" | "TX2;" | "ZZTX1;" | "ZZTU1;"),
+                        "{d:?} polls {q}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ts2000_if_answer_gives_tx_state() {
+        let c = KenwoodCodec::new(KenwoodDialect::Ts2000);
+        let rx = c.decode("IF00014074000     +0000000000000000000");
+        assert!(
+            rx.iter()
+                .any(|(k, v)| k == "tx.ptt" && *v == Value::Bool(false)),
+            "{rx:?}"
+        );
+        assert!(rx
+            .iter()
+            .any(|(k, v)| k == "rx1.vfo.a.freq" && *v == Value::Number(14074000.0)));
+        let tx = c.decode("IF00014074000     +0000000001000000000");
+        assert!(
+            tx.iter()
+                .any(|(k, v)| k == "tx.ptt" && *v == Value::Bool(true)),
+            "{tx:?}"
         );
     }
 }
