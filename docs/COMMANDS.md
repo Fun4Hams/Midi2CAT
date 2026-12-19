@@ -110,7 +110,9 @@ Unknown answers are kept as `cat.<COMMAND>` (e.g. `ZZAP1;` →
 Thetis also reports `tune_step` (Hz, the tune step chosen in Thetis, from
 `ZZAC`) over ZZ CAT. A tuning mapping can use it as its slow step:
 `step: { key: …, min_from: "radio.thetis_cat.tune_step", base: … }`; fast
-turns still grow to the mode's `max`.
+turns still grow to the mode's `max`. `min_from` belongs to the step itself,
+next to `base`: the `min`/`max` inside `base` take numbers only (see
+"Step sizes and acceleration" in ARCHITECTURE.md).
 
 ## Yaesu CAT (`dialect: yaesu`)
 
