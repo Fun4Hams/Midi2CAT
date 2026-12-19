@@ -22,6 +22,8 @@
 //! - `DELETE /api/surfaces/{name}`  remove a surface
 //! - `PUT  /api/endpoints/{name}`   add or replace an endpoint (JSON)
 //! - `DELETE /api/endpoints/{name}` remove an endpoint
+//! - `PUT  /api/selectors/{name}`   add or replace a selector (JSON list of choices)
+//! - `DELETE /api/selectors/{name}` remove a selector
 //! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
 //! - `GET  /api/starters`           ready-made mappings (from the examples)
 //! - `POST /api/starters/{id}`      add them for `{surface, endpoint}`
@@ -123,6 +125,10 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
         .route(
             "/api/endpoints/{name}",
             axum::routing::put(put_endpoint).delete(delete_endpoint),
+        )
+        .route(
+            "/api/selectors/{name}",
+            axum::routing::put(put_selector).delete(delete_selector),
         )
         .route("/api/endpoints/test", post(test_endpoint))
         .route("/api/starters", get(starters))
@@ -316,6 +322,7 @@ async fn put_entry(
     // Check the shape first, for a clear message.
     match section {
         "surfaces" => serde_json::from_value::<Surface>(body.clone()).map(|_| ()),
+        "selectors" => serde_json::from_value::<Vec<String>>(body.clone()).map(|_| ()),
         _ => serde_json::from_value::<Endpoint>(body.clone()).map(|_| ()),
     }
     .map_err(|e| format!("{name}: {e}"))?;
@@ -358,6 +365,19 @@ async fn put_endpoint(
 
 async fn delete_endpoint(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
     outcome(delete_entry(&api, "endpoints", &name).await)
+}
+
+/// A selector: the list of choices, e.g. `["thetis", "ftx1"]`.
+async fn put_selector(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    outcome(put_entry(&api, "selectors", &name, body).await)
+}
+
+async fn delete_selector(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    outcome(delete_entry(&api, "selectors", &name).await)
 }
 
 async fn test_endpoint(Json(body): Json<serde_json::Value>) -> Json<crate::probe::ProbeResult> {

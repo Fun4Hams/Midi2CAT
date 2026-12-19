@@ -1,0 +1,167 @@
+# Example profile: one X-Touch One for two radios, Thetis (TCI) and a
+# Yaesu FTX-1 (CAT). The button CC 7 switches the jog wheel, encoder, fader,
+# buttons and all feedback between them; its LED is lit while the FTX-1 is
+# selected, and the LCD shows the selected radio's name.
+#
+# Every key says `radio.$radio.…` instead of a radio's name, so it follows
+# the selection; a key with a fixed name (radio.thetis.…) keeps acting on
+# that radio whatever is selected. Both radios stay connected all the time,
+# so the controller shows the other radio's state at once after a switch.
+#
+# 1. Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
+#    hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
+#    the knob three times to confirm.
+# 2. Enable the TCI server in Thetis and enter its address below. If Thetis
+#    runs on another computer, use that computer's IP address.
+# 3. Enter the FTX-1's address below (see yaesu-ftx1-xtouch-one.yaml).
+# 4. cargo run -- run examples/two-radios-xtouch-one.yaml --verbose
+#
+# Button numbers (CC 0..34) are listed by `cargo run -- monitor`; change
+# them to the buttons you like.
+
+name: Thetis and FTX-1 + X-Touch One
+
+surfaces:
+  xtouch1:
+    kind: midi
+    port: "X-Touch One"
+    profile: xtouch-one
+
+endpoints:
+  thetis:
+    kind: tci
+    url: "ws://127.0.0.1:50001"   # address and TCI port of Thetis (default 50001)
+  ftx1:
+    kind: kenwood
+    dialect: yaesu
+    address: "192.168.1.50:4001"   # serial-to-network bridge: IP and TCP port
+    # serial: { port: "/dev/tty.SLAB_USBtoUART", baud: 38400 }
+
+# The radios the switch button steps through; the first is active at start.
+# `var.radio` holds the selected one.
+selectors:
+  radio: [thetis, ftx1]
+
+mappings:
+  # --- Tuning -------------------------------------------------------------
+  - name: Tune VFO A (jog wheel)
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: "radio.$radio.rx1.vfo.a.freq"
+        mode_key: "radio.$radio.rx1.mode"
+        # Step size per mode: `min` when turning slowly, growing up to `max`
+        # the faster you turn. Values snap to the `snap` grid (default: min).
+        # CW matches CWL/CWU, DIG matches DIGL/DIGU, FM matches NFM/WFM.
+        base:
+          default: { min: 10,    max: 5000 }      # SSB
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          SAM:     { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }    # 12.5 kHz channel grid
+        snap: true
+        min: 0
+        # Turning speed in ticks per second: at or below `slow` the min step
+        # is used, at `fast` the max step. The X-Touch One jog wheel sends at
+        # most about 20 ticks per second.
+        acceleration: { slow: 4, fast: 16, curve: 1.5 }
+
+  # --- Encoder: filter width, or drive while SHIFT is held -----------------
+  - name: Filter width
+    when: "!var.shift"
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.$radio.rx1.filter.width", base: 50, min: 50, max: 10000 } }
+
+  - name: Drive (with SHIFT)
+    when: "var.shift"
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.$radio.tx.drive", base: 1, min: 0, max: 100 } }
+
+  - name: SHIFT (hold)
+    input: { surface: xtouch1, cc: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "var.shift", value: "{pressed}" } }
+
+  # --- Fader: master volume with audio taper -------------------------------
+  - name: Volume
+    input: { surface: xtouch1, cc: 70 }
+    control:
+      kind: absolute
+      curve: { log: { range_db: 60 } }
+    action: { set: { key: "radio.$radio.volume" } }
+
+  # --- Buttons -------------------------------------------------------------
+  - name: Mode
+    input: { surface: xtouch1, cc: 1 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.$radio.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+
+  - name: Noise reduction
+    input: { surface: xtouch1, cc: 2 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.$radio.rx1.nr" }
+
+  - name: Noise blanker
+    input: { surface: xtouch1, cc: 3 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.$radio.rx1.nb" }
+
+  - name: Auto notch
+    input: { surface: xtouch1, cc: 4 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.$radio.rx1.anf" }
+
+  - name: Split
+    input: { surface: xtouch1, cc: 5 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.$radio.rx1.split" }
+
+  - name: Mute
+    input: { surface: xtouch1, cc: 6 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.$radio.mute" }
+
+  - name: Tune carrier (only while held)
+    input: { surface: xtouch1, cc: 8 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.$radio.tx.tune", value: "{pressed}" } }
+
+  # --- Radio switch ---------------------------------------------------------
+  - name: Switch radio
+    input: { surface: xtouch1, cc: 7 }
+    control: { kind: button }
+    action: { select: { name: radio, to: next } }   # or `to: ftx1` for a fixed radio
+
+  - name: PTT (foot switch, only while held)
+    input: { surface: xtouch1, cc: 64 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.$radio.tx.ptt", value: "{pressed}" } }
+
+feedback:
+  - { key: "radio.$radio.rx1.nr",    output: { surface: xtouch1, led: { cc: 2 } } }
+  - { key: "radio.$radio.rx1.nb",    output: { surface: xtouch1, led: { cc: 3 } } }
+  - { key: "radio.$radio.rx1.anf",   output: { surface: xtouch1, led: { cc: 4 } } }
+  - { key: "radio.$radio.rx1.split", output: { surface: xtouch1, led: { cc: 5 } } }
+  - { key: "radio.$radio.mute",      output: { surface: xtouch1, led: { cc: 6 } } }
+  - { key: "var.shift",              output: { surface: xtouch1, led: { cc: 0 } } }
+  - key: "var.radio"                 # lit while the FTX-1 is selected
+    output: { surface: xtouch1, led: { cc: 7, on_when: "var.radio == ftx1" } }
+  - key: "radio.$radio.tx.tune"
+    output: { surface: xtouch1, led: { cc: 8, blink_when: "radio.$radio.tx.meter.swr > 2" } }
+  - key: "radio.$radio.volume"
+    output: { surface: xtouch1, fader: { cc: 70, touch_note: 110, curve: { log: { range_db: 60 } } } }
+  - key: "radio.$radio.rx1.meter.s"           # S1 = -121 dBm … S9+60 = -13 dBm
+    output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
+  - key: "radio.$radio.rx1.vfo.a.freq"
+    output: { surface: xtouch1, display: segments }
+  # LCD: what the encoder controls; DRIVE while SHIFT is held
+  - text: "{radio.thetis.rx1.mode}|{radio.thetis.rx1.filter.width:int}"
+    when: "!var.shift"
+    output: { surface: xtouch1, display: lcd, color: cyan }
+  - text: "DRIVE|{radio.thetis.tx.drive:int} %"
+    when: "var.shift"
+    output: { surface: xtouch1, display: lcd, color: red }

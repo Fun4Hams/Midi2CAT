@@ -37,6 +37,12 @@ pub struct Profile {
     /// API and MQTT.
     #[serde(default)]
     pub safety: Safety,
+    /// Selectors: named lists of choices, one of which is active at a time,
+    /// e.g. `radio: [thetis, ftx1]`. The active choice is `var.<name>`
+    /// (the first entry at start), `$<name>` in keys, conditions and
+    /// templates stands for it, and the `select` action switches it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub selectors: BTreeMap<String, Vec<String>>,
 }
 
 /// Transmit safety limits.
@@ -562,6 +568,21 @@ pub enum Action {
     Layer {
         set: String,
     },
+    /// Switch a selector (see [`Profile::selectors`]): `to: next` (default),
+    /// `prev`, or one of its choices, e.g. `{ select: { name: radio, to: ftx1 } }`.
+    Select {
+        #[serde(default = "default_selector")]
+        name: String,
+        #[serde(default = "default_select_to")]
+        to: String,
+    },
+}
+
+fn default_selector() -> String {
+    "radio".into()
+}
+fn default_select_to() -> String {
+    "next".into()
 }
 
 fn default_method() -> String {
@@ -732,6 +753,23 @@ impl Profile {
                 }
             }
             self.check_action(&label, &m.action, &mut errors);
+            if let Some(w) = &m.when {
+                self.check_vars(&label, w, &mut errors);
+            }
+        }
+        for (name, choices) in &self.selectors {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                errors.push(format!(
+                    "selectors: '{name}': use letters, digits, '_' and '-'"
+                ));
+            }
+            if choices.is_empty() {
+                errors.push(format!("selectors: {name} needs at least one choice"));
+            }
         }
         for (name, e) in &self.endpoints {
             if let Endpoint::Tci { commands, .. }
@@ -751,6 +789,17 @@ impl Profile {
             }
             if f.key.is_none() == f.text.is_none() {
                 errors.push("feedback: needs exactly one of key or text".into());
+            }
+            let led = f.output.led.as_ref();
+            let texts = [
+                f.key.as_ref(),
+                f.text.as_ref(),
+                f.when.as_ref(),
+                led.and_then(|l| l.on_when.as_ref()),
+                led.and_then(|l| l.blink_when.as_ref()),
+            ];
+            for t in texts.into_iter().flatten() {
+                self.check_vars("feedback", t, &mut errors);
             }
         }
         if let Some(t) = self.safety.ptt_timeout_s {
@@ -783,7 +832,52 @@ impl Profile {
         }
     }
 
+    /// `$name` must name a selector.
+    fn check_vars(&self, label: &str, text: &str, errors: &mut Vec<String>) {
+        for v in crate::expr::selector_vars(text) {
+            if !self.selectors.contains_key(&v) {
+                errors.push(format!(
+                    "{label}: '${v}' is not a selector; add `selectors: {{ {v}: [...] }}`"
+                ));
+            }
+        }
+    }
+
     fn check_action(&self, label: &str, a: &Action, errors: &mut Vec<String>) {
+        match a {
+            Action::Set { key, .. } | Action::Toggle(key) | Action::Cycle { key, .. } => {
+                self.check_vars(label, key, errors)
+            }
+            Action::Step {
+                key,
+                mode_key,
+                min_from,
+                ..
+            } => {
+                for k in [Some(key), mode_key.as_ref(), min_from.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.check_vars(label, k, errors);
+                }
+            }
+            Action::Select { name, to } => match self.selectors.get(name) {
+                None => errors.push(format!(
+                    "{label}: select: no selector '{name}' (add it under `selectors:`)"
+                )),
+                Some(list)
+                    if !matches!(to.as_str(), "next" | "prev" | "previous")
+                        && !list.iter().any(|c| c == to) =>
+                {
+                    errors.push(format!(
+                        "{label}: select: '{to}' is not one of {name}: {}",
+                        list.join(", ")
+                    ))
+                }
+                _ => {}
+            },
+            _ => {}
+        }
         let ep = match a {
             Action::Raw { endpoint, .. }
             | Action::MqttPublish { endpoint, .. }
@@ -797,7 +891,9 @@ impl Profile {
             _ => None,
         };
         if let Some(ep) = ep {
-            if !self.endpoints.contains_key(ep) {
+            if ep.contains('$') {
+                self.check_vars(label, ep, errors);
+            } else if !self.endpoints.contains_key(ep) {
                 errors.push(format!("{label}: unknown endpoint '{ep}'"));
             }
         }
@@ -813,6 +909,9 @@ mod tests {
         let text = include_str!("../../../examples/thetis-xtouch-one.yaml");
         let p = Profile::from_yaml(text).expect("example must be valid");
         assert!(!p.mappings.is_empty());
+        let text = include_str!("../../../examples/two-radios-xtouch-one.yaml");
+        let p = Profile::from_yaml(text).expect("example must be valid");
+        assert_eq!(p.selectors["radio"], ["thetis", "ftx1"]);
     }
 
     #[test]
