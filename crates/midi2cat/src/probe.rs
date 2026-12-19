@@ -49,6 +49,13 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
             dialect,
             ..
         } => cat(address, serial, *dialect).await,
+        Endpoint::Icom {
+            address,
+            serial,
+            civ_address,
+            controller,
+            ..
+        } => civ(address, serial, civ_address, controller).await,
         Endpoint::Mqtt { url, .. } => {
             let addr = mqtt_addr(url)?;
             tcp_reach(&addr).await?;
@@ -219,6 +226,70 @@ async fn cat(
         if buf.len() > 4096 {
             return Err(format!(
                 "{label} sends data, but no answer to {query} (wrong dialect or baud rate?)"
+            ));
+        }
+    }
+}
+
+/// Ask an Icom for its frequency over CI-V.
+async fn civ(
+    address: &Option<String>,
+    serial: &Option<midi2cat_core::config::SerialPort>,
+    civ_address: &str,
+    controller: &str,
+) -> Result<ProbeResult, String> {
+    use midi2cat_core::icom;
+    let what = address
+        .clone()
+        .or_else(|| serial.as_ref().map(|s| s.port.clone()))
+        .unwrap_or_default();
+    let codec = crate::icom_client::codec(&crate::icom_client::IcomSettings {
+        address: None,
+        serial: None,
+        civ_address: civ_address.into(),
+        controller: controller.into(),
+        max_power_w: 100.0,
+        poll_ms: 0,
+    });
+    let (mut s, label) = crate::kenwood_client::open(address, serial)
+        .await
+        .map_err(|e| explain(&what, e))?;
+    s.write_all(&codec.frame(&[0x03]))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 256];
+    let mut others = std::collections::BTreeSet::new();
+    loop {
+        let n = s.read(&mut chunk).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err(format!("{label} closed the connection"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(f) = icom::take_frame(&mut buf) {
+            if f.from == codec.controller {
+                continue; // our own echo
+            }
+            if f.from != codec.radio {
+                others.insert(f.from);
+                continue;
+            }
+            if let [0x03, data @ ..] = f.body.as_slice() {
+                if let Some(hz) = icom::parse_freq(data) {
+                    return Ok(ok(
+                        format!("radio answers on {label} (CI-V {:02X})", codec.radio),
+                        Some(hz),
+                    ));
+                }
+            }
+            if f.body == [icom::NG] {
+                return Err(format!("{label}: the radio refused the frequency query"));
+            }
+        }
+        if let Some(a) = others.iter().next() {
+            return Err(format!(
+                "{label}: a radio answers with CI-V address {a:02X}, not {:02X}: set the address to {a:02X}",
+                codec.radio
             ));
         }
     }

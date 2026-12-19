@@ -136,6 +136,39 @@ Band up/down, tuner and the rest are raw commands, e.g.
 `raw: { endpoint: ftx1, command: "BU0;" }`; see the Commands tab.
 `examples/yaesu-ftx1-xtouch-one.yaml` is a complete profile.
 
+## Icom CI-V (`kind: icom`)
+
+For Icom radios with CI-V over the USB port or a serial line: IC-7300, IC-705,
+IC-9700, IC-7610, IC-905, IC-7100 and others. Set `civ_address` to the radio's
+CI-V address (IC-7300 `94`, IC-705 `A4`, IC-9700 `A2`, IC-7610 `98`, IC-905
+`AC`, IC-7100 `88`); the bridge uses `E0` as its own address (`controller`).
+Turn on *CI-V Transceive* in the radio's menu so a turn of the dial shows up at
+once; otherwise it is polled. `address:` works with a serial-to-TCP gateway
+such as ser2net. The Icom LAN protocol (RS-BA1, wfview's network mode) is not
+supported.
+
+```yaml
+endpoints:
+  ic7300: { kind: icom, civ_address: "94", serial: { port: /dev/ttyUSB0, baud: 115200 } }
+```
+
+| Key | Command | Notes |
+|---|---|---|
+| `rx1.vfo.a.freq` | `03` / `05` | Hz, BCD |
+| `rx1.mode` | `04` / `06`, `1A 06` | `LSB`, `USB`, `AM`, `CWU`, `CWL`, `RTTYL`, `RTTYU`, `FM`, `WFM`, `DV`; `DIGU`/`DIGL` = USB/LSB with data mode |
+| `volume`, `rx1.rf_gain` | `14 01`, `14 02` | 0..1 |
+| `tx.drive` | `14 0A` | 0..1 of `max_power_w` (default 100) |
+| `rx1.nb`, `rx1.nr`, `rx1.anf` | `16 22`, `16 40`, `16 41` | |
+| `rx1.split` | `0F` | |
+| `tx.ptt` | `1C 00` | |
+| `rx1.meter.s` | `15 02` | dBm (S9 = −73) |
+| `tx.meter.power`, `tx.meter.swr` | `15 11`, `15 12` | polled only while transmitting |
+
+Everything else is a raw command in hex, without the `FE FE`, the addresses
+and `FD`, e.g. `raw: { endpoint: ic7300, command: "1C 01 02" }` starts the
+tuner; see the Commands tab. `examples/icom-ic7300-xtouch-one.yaml` is a
+complete profile.
+
 ## Hamlib rigctld
 
 Built in: frequency, mode, PTT, split, `volume` (AF), `rx1.rf_gain` (RF),

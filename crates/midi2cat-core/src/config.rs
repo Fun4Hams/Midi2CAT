@@ -178,6 +178,26 @@ pub enum Endpoint {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<CommandSpec>,
     },
+    /// Icom CI-V over a serial port (the radio's USB port) or a TCP bridge
+    /// that passes CI-V bytes through (ser2net, a remote CI-V box).
+    Icom {
+        #[serde(default)]
+        address: Option<String>,
+        #[serde(default)]
+        serial: Option<SerialPort>,
+        /// The radio's CI-V address in hex: IC-7300 `94`, IC-705 `A4`,
+        /// IC-9700 `A2`, IC-7610 `98`, IC-7100 `88`, IC-905 `AC`.
+        #[serde(default = "default_civ_address")]
+        civ_address: String,
+        /// Our own address on the bus, usually `E0`.
+        #[serde(default = "default_civ_controller")]
+        controller: String,
+        /// Full output power in W, to show the power meter in watts.
+        #[serde(default = "default_max_power")]
+        max_power_w: f64,
+        #[serde(default = "default_poll_ms")]
+        poll_ms: u64,
+    },
     Mqtt {
         /// `mqtt://host:1883`
         url: String,
@@ -300,6 +320,31 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 
 fn default_poll_ms() -> u64 {
     500
+}
+
+fn default_civ_address() -> String {
+    "94".into()
+}
+
+fn default_civ_controller() -> String {
+    "E0".into()
+}
+
+fn default_max_power() -> f64 {
+    100.0
+}
+
+/// A CI-V address written in hex, `94`, `0x94` or `94h`.
+pub fn civ_address(text: &str) -> Option<u8> {
+    let t = text.trim();
+    let t = t
+        .strip_prefix("0x")
+        .or_else(|| t.strip_prefix("0X"))
+        .unwrap_or(t);
+    let t = t.trim_end_matches(['h', 'H']);
+    u8::from_str_radix(t, 16)
+        .ok()
+        .filter(|a| *a != 0 && *a < 0xF0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -827,6 +872,27 @@ impl Profile {
             {
                 if let Err(err) = CommandSet::compile(commands) {
                     errors.push(format!("endpoint {name}: commands: {err}"));
+                }
+            }
+            if let Endpoint::Icom {
+                address,
+                serial,
+                civ_address: a,
+                controller,
+                ..
+            } = e
+            {
+                for (what, v) in [("civ_address", a), ("controller", controller)] {
+                    if civ_address(v).is_none() {
+                        errors.push(format!(
+                            "endpoint {name}: {what} '{v}' is not a CI-V address (hex, e.g. 94)"
+                        ));
+                    }
+                }
+                if address.is_none() == serial.is_none() {
+                    errors.push(format!(
+                        "endpoint {name}: give either `address` (TCP) or `serial`"
+                    ));
                 }
             }
         }

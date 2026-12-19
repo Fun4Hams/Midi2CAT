@@ -485,6 +485,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/thetis-xtouch-universal.yaml"),
     ),
     (
+        "icom-ic7300-xtouch-one",
+        include_str!("../../../examples/icom-ic7300-xtouch-one.yaml"),
+    ),
+    (
         "yaesu-ftx1-xtouch-one",
         include_str!("../../../examples/yaesu-ftx1-xtouch-one.yaml"),
     ),
@@ -510,6 +514,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::Tci { .. } => "tci",
                         Endpoint::Rigctld { .. } => "rigctld",
                         Endpoint::Mqtt { .. } => "mqtt",
+                        Endpoint::Icom { .. } => "icom",
                         _ => "http",
                     },
                     serde_json::Value::Null,

@@ -192,6 +192,26 @@ impl Generation {
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
+                Endpoint::Icom {
+                    address,
+                    serial,
+                    civ_address,
+                    controller,
+                    max_power_w,
+                    poll_ms,
+                } => tokio::spawn(crate::icom_client::run(
+                    name,
+                    crate::icom_client::IcomSettings {
+                        address,
+                        serial,
+                        civ_address,
+                        controller,
+                        max_power_w,
+                        poll_ms,
+                    },
+                    rx,
+                    ev,
+                )),
                 Endpoint::Mqtt {
                     url,
                     client_id,

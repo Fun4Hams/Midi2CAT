@@ -7,7 +7,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -43,7 +44,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -86,7 +88,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -122,7 +125,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -141,7 +145,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -176,7 +181,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -282,7 +288,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -437,7 +444,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -456,7 +464,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -480,7 +489,8 @@
 "desc": "RF gain (Yaesu)",
 "values": "0..1",
 "kinds": [
-"kenwood"
+"kenwood",
+"icom"
 ]
 },
 {
@@ -602,7 +612,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -628,7 +639,8 @@
 "kinds": [
 "tci",
 "kenwood",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -645,7 +657,8 @@
 "values": "",
 "kinds": [
 "tci",
-"rigctld"
+"rigctld",
+"icom"
 ]
 },
 {
@@ -4764,6 +4777,182 @@
 "cmd": "E <ch>",
 "desc": "Select memory channel",
 "read": "e"
+}
+],
+"icom": [
+{
+"cmd": "03",
+"desc": "Read the operating frequency",
+"read": "",
+"values": "answer: 5 BCD bytes, least significant first"
+},
+{
+"cmd": "05 nn nn nn nn nn",
+"desc": "Set the operating frequency",
+"read": "",
+"values": "5 BCD bytes, e.g. 05 00 40 07 14 00 = 14.074 MHz"
+},
+{
+"cmd": "04",
+"desc": "Read the mode and filter",
+"read": "",
+"values": "00 LSB, 01 USB, 02 AM, 03 CW, 04 RTTY, 05 FM, 07 CW-R, 08 RTTY-R"
+},
+{
+"cmd": "06 mm ff",
+"desc": "Set the mode (and filter 01..03)",
+"read": "",
+"values": "mode codes as 04"
+},
+{
+"cmd": "07 00 / 07 01",
+"desc": "Select VFO A / VFO B",
+"read": "",
+"values": ""
+},
+{
+"cmd": "07 B0",
+"desc": "Exchange main and sub (A/B swap)",
+"read": "",
+"values": ""
+},
+{
+"cmd": "0F 00 / 0F 01",
+"desc": "Split off / on",
+"read": "0F",
+"values": ""
+},
+{
+"cmd": "11 nn",
+"desc": "Attenuator (00 off, 20 = 20 dB)",
+"read": "11",
+"values": ""
+},
+{
+"cmd": "14 01 nn nn",
+"desc": "AF gain (volume)",
+"read": "14 01",
+"values": "0000..0255"
+},
+{
+"cmd": "14 02 nn nn",
+"desc": "RF gain",
+"read": "14 02",
+"values": "0000..0255"
+},
+{
+"cmd": "14 03 nn nn",
+"desc": "Squelch level",
+"read": "14 03",
+"values": "0000..0255"
+},
+{
+"cmd": "14 06 nn nn",
+"desc": "NR level",
+"read": "14 06",
+"values": "0000..0255"
+},
+{
+"cmd": "14 0A nn nn",
+"desc": "RF power",
+"read": "14 0A",
+"values": "0000..0255 = 0..100 %"
+},
+{
+"cmd": "14 0C nn nn",
+"desc": "CW keying speed",
+"read": "14 0C",
+"values": "0000..0255 = 6..48 WPM"
+},
+{
+"cmd": "14 12 nn nn",
+"desc": "NB level",
+"read": "14 12",
+"values": "0000..0255"
+},
+{
+"cmd": "15 02",
+"desc": "S-meter",
+"read": "",
+"values": "0000 = S0, 0120 = S9, 0241 = S9+60"
+},
+{
+"cmd": "15 11",
+"desc": "Power meter (TX)",
+"read": "",
+"values": "0000..0143 = 0..50 %, 0213 = 100 %"
+},
+{
+"cmd": "15 12",
+"desc": "SWR meter (TX)",
+"read": "",
+"values": "0000 = 1.0, 0048 = 1.5, 0080 = 2.0, 0120 = 3.0"
+},
+{
+"cmd": "16 02 nn",
+"desc": "Preamp (00 off, 01 P.AMP1, 02 P.AMP2)",
+"read": "16 02",
+"values": ""
+},
+{
+"cmd": "16 12 nn",
+"desc": "AGC (01 fast, 02 mid, 03 slow)",
+"read": "16 12",
+"values": ""
+},
+{
+"cmd": "16 22 nn",
+"desc": "Noise blanker off/on",
+"read": "16 22",
+"values": "00 / 01"
+},
+{
+"cmd": "16 40 nn",
+"desc": "Noise reduction off/on",
+"read": "16 40",
+"values": "00 / 01"
+},
+{
+"cmd": "16 41 nn",
+"desc": "Auto notch off/on",
+"read": "16 41",
+"values": "00 / 01"
+},
+{
+"cmd": "16 48 nn",
+"desc": "Manual notch off/on",
+"read": "16 48",
+"values": "00 / 01"
+},
+{
+"cmd": "1A 06 dd ff",
+"desc": "Data mode off/on (with filter)",
+"read": "1A 06",
+"values": "00 00 off, 01 01 on (D1)"
+},
+{
+"cmd": "1C 00 nn",
+"desc": "Transmit off/on",
+"read": "1C 00",
+"values": "00 receive, 01 transmit"
+},
+{
+"cmd": "1C 01 nn",
+"desc": "Antenna tuner: 00 off, 01 on, 02 tune",
+"read": "1C 01",
+"values": ""
+},
+{
+"cmd": "21 00 nn nn nn",
+"desc": "RIT frequency",
+"read": "21 00",
+"values": ""
+},
+{
+"cmd": "21 01 nn",
+"desc": "RIT off/on",
+"read": "21 01",
+"values": ""
 }
 ]
 }
