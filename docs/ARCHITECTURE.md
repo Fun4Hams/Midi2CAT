@@ -469,8 +469,11 @@ profile, which take precedence. Unknown incoming commands are kept as
 - Reload: on save, and when the file changes on disk. The engine is rebuilt
   with the current state; surfaces and endpoints restart only when their
   settings changed.
-- Binds to localhost by default; `--listen` for LAN access. A password is
-  still open.
+- Binds to localhost by default. `server: { listen: ... }` in the profile or
+  `--listen` (which wins) change it; Devices → Web UI access saves the profile
+  setting and moves the running server (`GET`/`PUT /api/server`). A busy port
+  is refused before saving; if the new address cannot be bound, the server
+  goes back to the old one. A password is still open.
 
 ## 8. Code layout (Rust workspace)
 

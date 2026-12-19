@@ -47,6 +47,7 @@ use std::path::PathBuf;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 
 pub enum ApiRequest {
     GetState(oneshot::Sender<BTreeMap<String, Value>>),
@@ -69,6 +70,11 @@ struct Api {
     events: UnboundedSender<Event>,
     hub: Hub,
     path: PathBuf,
+    /// The web UI's address; a change moves the server to it.
+    listen: std::sync::Arc<watch::Sender<String>>,
+    /// The `--listen` given on the command line, which wins over the profile
+    /// at the next start.
+    flag: Option<String>,
 }
 
 impl Api {
@@ -84,7 +90,14 @@ impl Api {
     }
 }
 
-pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, path: PathBuf) {
+pub async fn serve(
+    listen: String,
+    flag: Option<String>,
+    events: UnboundedSender<Event>,
+    hub: Hub,
+    path: PathBuf,
+) {
+    let (listen_tx, mut listen_rx) = watch::channel(listen);
     let app = Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route(
@@ -118,6 +131,7 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
         .route("/api/midi/ports", get(midi_ports))
         .route("/api/serial/ports", get(serial_ports))
         .route("/api/host", get(host_address))
+        .route("/api/server", get(get_server).put(put_server))
         .route(
             "/api/surfaces/{name}",
             axum::routing::put(put_surface).delete(delete_surface),
@@ -138,20 +152,99 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
             events: events.clone(),
             hub,
             path,
+            listen: std::sync::Arc::new(listen_tx),
+            flag,
         });
-    match tokio::net::TcpListener::bind(&listen).await {
-        Ok(l) => {
-            let _ = events.send(Event::Log(format!("web UI on http://{listen}/")));
-            if let Err(e) = axum::serve(l, app).await {
-                let _ = events.send(Event::Log(format!("web server stopped: {e}")));
+    let mut current: Option<String> = None;
+    loop {
+        let wanted = listen_rx.borrow_and_update().clone();
+        let listener = match tokio::net::TcpListener::bind(&wanted).await {
+            Ok(l) => Some((wanted.clone(), l)),
+            Err(e) => {
+                let _ = events.send(Event::Log(format!(
+                    "web server: cannot listen on {wanted}: {e}"
+                )));
+                // Go back to the address that worked, if there was one.
+                match &current {
+                    Some(old) => tokio::net::TcpListener::bind(old)
+                        .await
+                        .ok()
+                        .map(|l| (old.clone(), l)),
+                    None => None,
+                }
             }
+        };
+        let Some((addr, l)) = listener else { return };
+        let _ = events.send(Event::Log(format!("web UI on http://{addr}/")));
+        current = Some(addr);
+        let server = tokio::spawn(std::future::IntoFuture::into_future(axum::serve(
+            l,
+            app.clone(),
+        )));
+        if listen_rx.changed().await.is_err() {
+            let _ = server.await;
+            return;
         }
-        Err(e) => {
-            let _ = events.send(Event::Log(format!(
-                "web server: cannot listen on {listen}: {e}"
-            )));
+        // Let the answer to the change reach the page, then move. Aborting
+        // also closes open WebSockets, which a graceful stop would wait for.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+/// The web UI's address: in use now, in the profile, and from `--listen`.
+async fn get_server(State(api): State<Api>) -> Json<serde_json::Value> {
+    let profile = api
+        .read_profile()
+        .ok()
+        .and_then(|t| Profile::from_yaml(&t).ok())
+        .and_then(|p| p.server.map(|s| s.listen));
+    let in_use = api.listen.borrow().clone();
+    let port = in_use.rsplit(':').next().unwrap_or("8737").to_string();
+    let lan = crate::xctl_surface::local_address_towards("192.0.2.1")
+        .map(|ip| format!("http://{ip}:{port}/"));
+    Json(serde_json::json!({
+        "in_use": in_use,
+        "profile": profile,
+        "flag": api.flag,
+        "lan_url": lan,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct ServerBody {
+    listen: String,
+}
+
+/// Save a new address to the profile and move the web UI there now.
+async fn put_server(State(api): State<Api>, Json(body): Json<ServerBody>) -> impl IntoResponse {
+    let listen = body.listen.trim().to_string();
+    // On another port the new address can be tried first, so a busy port
+    // is reported instead of saved. (The same port is still taken by us.)
+    let port = |a: &str| a.rsplit(':').next().map(str::to_string);
+    let current = api.listen.borrow().clone();
+    if profile_edit::check_listen(&listen).is_ok() && port(&listen) != port(&current) {
+        if let Err(e) = tokio::net::TcpListener::bind(&listen).await {
+            return outcome(Err(format!("cannot listen on {listen}: {e}")));
         }
     }
+    let r = (|| {
+        let text = api.read_profile()?;
+        let new = profile_edit::set_server_listen(&text, &listen)?;
+        api.write_profile(&new)?;
+        let mut msg = format!("Saved. The web UI now listens on {listen}.");
+        if let Some(f) = &api.flag {
+            msg.push_str(&format!(
+                " Note: the bridge was started with --listen {f}, which wins at the next start; remove it (or reinstall the autostart service) to keep this setting."
+            ));
+        }
+        Ok(msg)
+    })();
+    if r.is_ok() {
+        api.listen.send_replace(listen);
+    }
+    outcome(r)
 }
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
