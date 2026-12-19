@@ -257,6 +257,43 @@ endpoints:
 - Keys that come from the same endpoint's own subscriptions
   (`mqtt.<endpoint>.…`) are never published back to it.
 
+### 3.8 Sync between radios
+
+`sync` copies values from one radio to another: an SDR panadapter that
+follows the transceiver, or a second radio that tracks the first.
+
+```yaml
+sync:
+  # one way: the FTX-1 follows Thetis
+  - { from: radio.thetis.rx1.vfo.a.freq, to: radio.ftx1.rx1.vfo.a.freq }
+  # both ways, the last change wins; only while var.sync is on
+  - keys: [radio.thetis.rx1.mode, radio.ftx1.rx1.mode]
+    when: var.sync
+    map: { SAM: AM, DSB: AM }     # modes one radio lacks
+
+mappings:
+  - name: Sync on/off (latching)
+    input: { surface: xtouch1, cc: 7 }
+    control: { kind: button }
+    action: { toggle: var.sync }
+  # or: sync only while the button is held
+  # action: { set: { key: var.sync, value: "{pressed}" } }
+
+feedback:
+  - { key: var.sync, output: { surface: xtouch1, led: { cc: 7 } } }
+```
+
+- A change from the radio, a control, the REST API or MQTT is copied.
+- A value the other radio already has is not sent again, so the radios do
+  not echo each other. A late answer from the radio being tuned does not
+  pull the first one back: numbers set by the bridge are held for a moment,
+  as for controls. `map` names count as equal, so SAM on one radio and AM
+  on the other stay as they are.
+- With `when`, the rule only works while the condition holds; when it
+  becomes true, the first key (`from`, or the first of `keys`) is copied
+  at once.
+- `to` can be a list. PTT and TUNE cannot be synced.
+
 ## 4. Real-time behaviour
 
 - MIDI input threads (`midir` callbacks) timestamp each message and push it

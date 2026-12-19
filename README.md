@@ -112,6 +112,11 @@ extensions of Thetis, AetherSDR and Zeus), Kenwood/ZZ/Yaesu CAT and rigctld, and
 how to add your own commands to a profile when a radio does something
 differently.
 
+Several radios can follow each other: a `sync` section copies frequency,
+mode or any other value from one radio to another, one way or both ways,
+optionally only while a sync button is on (see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#38-sync-between-radios)).
+
 ## Web UI
 
 While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
