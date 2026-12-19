@@ -76,6 +76,7 @@ fn is_meter(s: &str) -> bool {
         "<- RM",
         "-> ZZFA;ZZSM0;ZZTX;",
         "-> FA;SM0;TX;",
+        "-> FA;SM0;IF;",
         "cc        90 ",
         "chan-at",
     ];
