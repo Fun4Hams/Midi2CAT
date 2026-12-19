@@ -114,10 +114,50 @@ extensions of Thetis, AetherSDR and Zeus), Kenwood/ZZ/Yaesu CAT and rigctld, and
 how to add your own commands to a profile when a radio does something
 differently.
 
-Several radios can follow each other: a `sync` section copies frequency,
-mode or any other value from one radio to another, one way or both ways,
-optionally only while a sync button is on (see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#39-sync-between-radios)).
+## Syncing radios
+
+Two or more radios can follow each other, for example an SDR panadapter
+that tracks the transceiver, or a second radio that stays on the same
+frequency. A `sync` section in the profile copies values from one radio to
+another:
+
+```yaml
+sync:
+  # both ways: a change on either radio is copied to the other
+  - keys: [radio.thetis.rx1.vfo.a.freq, radio.ftx1.rx1.vfo.a.freq]
+    when: var.sync                    # only while SYNC is on (optional)
+  - keys: [radio.thetis.rx1.mode, radio.ftx1.rx1.mode]
+    when: var.sync
+    map: { SAM: AM }                  # a mode the other radio lacks
+  # one way: the FTX-1 follows Thetis, not the other way round
+  # - { from: radio.thetis.rx1.vfo.a.freq, to: radio.ftx1.rx1.vfo.a.freq }
+
+mappings:
+  - name: SYNC on/off                 # latching: press on, press off
+    input: { surface: xtouch1, cc: 7 }
+    control: { kind: button }
+    action: { toggle: var.sync }
+  # momentary instead, sync only while held:
+  #   control: { kind: button, mode: momentary }
+  #   action: { set: { key: var.sync, value: "{pressed}" } }
+
+feedback:
+  - { key: var.sync, output: { surface: xtouch1, led: { cc: 7 } } }
+```
+
+- Any value can be synced (frequency, mode, filter, NR, …) and `to:` can
+  list several radios. Changes are copied wherever they come from: the
+  radio's own knob, a controller, the web UI, the REST API or MQTT.
+- The radios do not echo each other: a value the other radio already has is
+  not sent again, and late answers while tuning do not pull a radio back.
+- With `when:`, a rule works only while its condition holds. Switching it on
+  copies the first radio's value to the others at once.
+- PTT and TUNE can never be synced.
+
+[examples/sync-thetis-ftx1-xtouch-one.yaml](examples/sync-thetis-ftx1-xtouch-one.yaml)
+is a complete profile: an X-Touch One controls Thetis, and button 7 keeps
+a Yaesu FTX-1 in step with it. Details:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#39-sync-between-radios).
 
 ## Web UI
 
