@@ -27,7 +27,7 @@ function showTab(name) {
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
-  if (name === "devices") loadDevicePorts();
+  if (name === "devices") { loadDevicePorts(); loadServer(); }
 }
 
 // ---------------------------------------------------------------- api
@@ -1590,3 +1590,59 @@ window.addEventListener("hashchange", () => {
   if (t && $("#tab-" + t) && !$("#tab-" + t).classList.contains("active")) showTab(t);
 });
 connect();
+
+// --- Web UI address ------------------------------------------------------
+const SRV_CHOICES = [
+  ["local", "This computer only", (port) => `127.0.0.1:${port}`],
+  ["lan", "Whole network (other computers, tablets, phones)", (port) => `0.0.0.0:${port}`],
+  ["custom", "Custom address", null],
+];
+
+function splitAddr(addr) {
+  const port = addr.split(":").pop() || "8737";
+  return { host: addr.slice(0, addr.length - port.length - 1), port };
+}
+
+async function loadServer() {
+  const r = await api("GET", "/api/server");
+  if (!r.ok) return;
+  const d = r.data, inUse = d.in_use;
+  const { host } = splitAddr(inUse);
+  const kind = host === "127.0.0.1" || host === "[::1]" ? "local"
+    : host === "0.0.0.0" || host === "[::]" ? "lan" : "custom";
+  const open = kind !== "local";
+  $("#srv-body").innerHTML = `
+    <p>Listening on <code>${esc(inUse)}</code>${open && d.lan_url ? ` — open it from other devices at <a href="${esc(d.lan_url)}">${esc(d.lan_url)}</a>` : ""}.</p>
+    <div class="srv-choices">${SRV_CHOICES.map(([k, label]) =>
+      `<label><input type="radio" name="srv-kind" value="${k}" ${k === kind ? "checked" : ""}> ${esc(label)}</label>`).join("")}
+    </div>
+    <label>Address <input id="srv-addr" value="${esc(inUse)}" placeholder="0.0.0.0:8737" size="22"></label>
+    <button id="srv-save" class="primary">Save and switch</button>
+    <p class="muted small">There is no login: anyone who can reach this address can operate the radio, including PTT. Open it to the network only at home or over a VPN. The setting is saved in the profile (<code>server: { listen: … }</code>) and used from now on.${d.flag ? ` The bridge was started with <code>--listen ${esc(d.flag)}</code>, which wins at the next start.` : ""}</p>`;
+  document.querySelectorAll("input[name=srv-kind]").forEach((el) => el.addEventListener("change", () => {
+    const c = SRV_CHOICES.find(([k]) => k === el.value);
+    const p = splitAddr($("#srv-addr").value).port.replace(/\D/g, "") || "8737";
+    if (c[2]) $("#srv-addr").value = c[2](p);
+    else $("#srv-addr").focus();
+  }));
+  $("#srv-save").addEventListener("click", saveServer);
+}
+
+async function saveServer() {
+  const addr = $("#srv-addr").value.trim();
+  const r = await api("PUT", "/api/server", { listen: addr });
+  setMsg($("#srv-msg"), r.ok && r.data.ok, r.data.message || r.data);
+  if (!(r.ok && r.data.ok)) return;
+  // The server moves in a moment; go to the new address if this page
+  // would not be served there any more.
+  const { host, port } = splitAddr(addr);
+  const anyHost = host === "0.0.0.0" || host === "[::]";
+  const here = location.hostname;
+  const loopback = here === "localhost" || here === "127.0.0.1" || here === "[::1]";
+  const stillHere = port === (location.port || "80")
+    && (anyHost || host === here || (loopback && (host === "127.0.0.1" || host === "[::1]")));
+  setTimeout(() => {
+    if (stillHere) loadServer();
+    else location.href = `${location.protocol}//${anyHost ? here : host}:${port}/`;
+  }, 1500);
+}

@@ -372,6 +372,7 @@ async fn serve(
 ) -> Result<()> {
     let (ev_tx, mut ev_rx) = unbounded_channel::<Event>();
     let hub = Hub::new();
+    let flag = listen.clone();
     let listen = listen
         .or_else(|| profile.server.as_ref().map(|s| s.listen.clone()))
         .unwrap_or_else(|| DEFAULT_LISTEN.to_string());
@@ -379,6 +380,7 @@ async fn serve(
         start_port_watcher();
         tokio::spawn(crate::api::serve(
             listen,
+            flag,
             ev_tx.clone(),
             hub.clone(),
             path.clone(),

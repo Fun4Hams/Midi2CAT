@@ -360,6 +360,47 @@ fn finish(out: Vec<String>) -> Result<String, String> {
     Ok(s)
 }
 
+/// Check a web UI address: `host:port` with an IP address, e.g.
+/// `127.0.0.1:8737` or `0.0.0.0:8737`.
+pub fn check_listen(listen: &str) -> Result<(), String> {
+    listen
+        .trim()
+        .parse::<std::net::SocketAddr>()
+        .map(|_| ())
+        .map_err(|_| format!("'{listen}' is not an address like 0.0.0.0:8737"))
+}
+
+/// Set `server: { listen: ... }`, replacing the `server:` section when
+/// there is one, otherwise adding it after `name:` (or at the top).
+pub fn set_server_listen(text: &str, listen: &str) -> Result<String, String> {
+    check_listen(listen)?;
+    let line = format!("server: {{ listen: \"{}\" }}", listen.trim());
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    if let Some(first) = lines
+        .iter()
+        .position(|l| l.trim_end() == "server:" || l.starts_with("server: "))
+    {
+        let mut last = first + 1;
+        while last < lines.len() && (lines[last].starts_with(' ') || lines[last].trim().is_empty())
+        {
+            last += 1;
+        }
+        while last > first + 1 && lines[last - 1].trim().is_empty() {
+            last -= 1;
+        }
+        out.splice(first..last, [line]);
+    } else {
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("name:"))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        out.insert(at, line);
+    }
+    finish(out)
+}
+
 /// Remove the mapping called `name`.
 pub fn remove_mapping(text: &str, name: &str) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
@@ -719,5 +760,25 @@ feedback:
         // same key: nothing moves
         let (_, n) = replace_mapping_and_feedback(&out, "Volume", &m).unwrap();
         assert_eq!(n, 0);
+    }
+    #[test]
+    fn server_listen_is_added_or_replaced() {
+        let base = "name: t\nsurfaces: {}\nendpoints: {}\nmappings: []\n";
+        let a = set_server_listen(base, "0.0.0.0:8737").unwrap();
+        assert_eq!(
+            a.lines().nth(1),
+            Some("server: { listen: \"0.0.0.0:8737\" }")
+        );
+        let block = "name: t\nserver:\n  listen: \"127.0.0.1:8737\"\n\nsurfaces: {}\nendpoints: {}\nmappings: []\n";
+        let b = set_server_listen(block, "0.0.0.0:9000").unwrap();
+        assert!(
+            b.contains("server: { listen: \"0.0.0.0:9000\" }\n\nsurfaces"),
+            "{b}"
+        );
+        assert!(!b.contains("127.0.0.1"));
+        let p = Profile::from_yaml(&b).unwrap();
+        assert_eq!(p.server.unwrap().listen, "0.0.0.0:9000");
+        assert!(set_server_listen(base, "everywhere").is_err());
+        assert!(set_server_listen(base, "0.0.0.0").is_err());
     }
 }

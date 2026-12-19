@@ -185,3 +185,4 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .toast.down { border-left-color: var(--bad); }
 .toast .small { display: block; color: var(--muted); }
 button.link { background: none; border: none; padding: 0 0 0 .5em; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.srv-choices { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }

@@ -211,9 +211,13 @@ as `<profile>.yaml.bak`. Edits in another editor are applied as soon as the
 file is saved. Surfaces and endpoints only reconnect when their settings
 changed.
 
-The UI listens on this computer only. To reach it from another device, use
-`--listen 0.0.0.0:8737` (there is no login, so only in a trusted network).
-`--listen off` disables it.
+The UI listens on this computer only (`127.0.0.1:8737`). To reach it from
+another device, pick *Whole network* under **Devices → Web UI access**: the
+page shows the address to open elsewhere and moves to the new address at once.
+The choice is saved in the profile as `server: { listen: "0.0.0.0:8737" }`.
+There is no login, so only open it in a trusted network. On the command line,
+`--listen 0.0.0.0:8737` does the same and wins over the profile; `--listen off`
+disables the UI.
 
 ## Start automatically
 
