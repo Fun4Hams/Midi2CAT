@@ -14,6 +14,7 @@ use std::time::Instant;
 
 mod api;
 mod console;
+mod default_profile;
 mod demo;
 mod endpoint_util;
 mod http_client;
@@ -46,11 +47,12 @@ enum Command {
         #[arg(short, long)]
         port: Option<String>,
     },
-    /// Load and validate a profile.
-    Check { profile: PathBuf },
-    /// Run the bridge with a profile.
+    /// Load and validate a profile (default: your default profile).
+    Check { profile: Option<PathBuf> },
+    /// Run the bridge. Without a profile file it uses your default profile,
+    /// created on first start and set up in the web UI.
     Run {
-        profile: PathBuf,
+        profile: Option<PathBuf>,
         /// Print MIDI, state changes and protocol traffic.
         #[arg(short, long)]
         verbose: bool,
@@ -82,9 +84,9 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ServiceAction {
-    /// Install and start the service with this profile.
+    /// Install and start the service (default: your default profile).
     Install {
-        profile: PathBuf,
+        profile: Option<PathBuf>,
         /// Address of the web UI (default 127.0.0.1:8737).
         #[arg(short, long)]
         listen: Option<String>,
@@ -97,7 +99,10 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
-        Command::Check { profile } => check(profile),
+        Command::Check { profile } => check(match profile {
+            Some(p) => p,
+            None => default_profile::path()?,
+        }),
         Command::Run {
             profile,
             verbose,
@@ -111,14 +116,52 @@ fn main() -> Result<()> {
             if verbose {
                 console::start(meters);
             }
+            let profile = match profile {
+                Some(p) => p,
+                None => {
+                    let (p, created) = default_profile::ensure()?;
+                    let url = ui_url(&listen);
+                    if created {
+                        println!("Created a new profile: {}", p.display());
+                    } else {
+                        println!("Profile: {}", p.display());
+                    }
+                    if let Some(url) = url {
+                        println!("Set up your devices at {url}");
+                        if created && !background {
+                            default_profile::open_browser(url);
+                        }
+                    }
+                    p
+                }
+            };
             runtime::run(&profile, verbose, listen)
         }
         Command::Service { action } => match action {
-            ServiceAction::Install { profile, listen } => service::install(&profile, listen),
+            ServiceAction::Install { profile, listen } => {
+                let profile = match profile {
+                    Some(p) => p,
+                    None => default_profile::ensure()?.0,
+                };
+                service::install(&profile, listen)
+            }
             ServiceAction::Uninstall => service::uninstall(),
         },
         Command::DemoXtouchOne { port, device_id } => demo::run(&port, device_id),
     }
+}
+
+/// The web UI's address for a browser on this computer, or None when off.
+fn ui_url(listen: &Option<String>) -> Option<String> {
+    let l = listen.as_deref().unwrap_or("127.0.0.1:8737");
+    if l.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    let l = l
+        .strip_prefix("0.0.0.0:")
+        .map(|port| format!("127.0.0.1:{port}"))
+        .unwrap_or_else(|| l.to_string());
+    Some(format!("http://{l}/"))
 }
 
 fn parse_u8(s: &str) -> Result<u8, String> {

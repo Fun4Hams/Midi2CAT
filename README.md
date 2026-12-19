@@ -68,6 +68,20 @@ cargo build --release --no-default-features
 
 ## Trying it
 
+The quickest start needs no file at all:
+
+```sh
+midi2cat run        # or: cargo run -- run
+```
+
+On first start this creates an empty profile in your settings folder and
+opens the web UI, where you add your controller and radio (Devices tab) and
+assign controls with MIDI-learn (Mappings tab). The profile lives in
+`~/Library/Application Support/Midi2CAT/profile.yaml` on macOS,
+`%APPDATA%\Midi2CAT\profile.yaml` on Windows and
+`~/.config/midi2cat/profile.yaml` on Linux. Give a file name to use another
+profile, for example one of the examples:
+
 ```sh
 # list MIDI ports
 cargo run -- ports
@@ -133,7 +147,8 @@ The UI listens on this computer only. To reach it from another device, use
 ## Start automatically
 
 ```sh
-midi2cat service install /path/to/profile.yaml   # start now and at every login
+midi2cat service install                         # start now and at every login
+midi2cat service install /path/to/profile.yaml   # the same with another profile
 midi2cat service uninstall
 ```
 
@@ -141,8 +156,8 @@ This is a launchd agent on macOS (log in `~/Library/Logs/midi2cat.log`), a
 systemd user service on Linux (`journalctl --user -u midi2cat -f`; on a
 Raspberry Pi without a desktop login also run
 `sudo loginctl enable-linger $USER`), and a scheduled task at logon on
-Windows. Move the profile to its final place first: the service uses its
-full path.
+Windows. Without a file name it uses the default profile; with one, move
+the profile to its final place first: the service uses its full path.
 
 ## License
 
