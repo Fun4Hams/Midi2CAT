@@ -9,6 +9,8 @@ motor faders, scribble strips and 7-segment displays.
 It runs as a service on macOS, Windows, Linux and Raspberry Pi and comes
 with a web UI: live monitor, MIDI-learn, state view and profile editor.
 
+![Overview: two radios, an X-Touch and the connection state](docs/images/overview.png)
+
 > **Status:** early development. The architecture is in
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Working today: the mapping
 > engine (jog wheels with per-mode step ranges and acceleration, log faders,
@@ -189,6 +191,20 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
 - **Monitor:** MIDI in and out, state changes, protocol traffic, messages.
 - **State:** all values; click one to change it.
 - **Profile:** edit the YAML file, check it and apply it without a restart.
+- **Commands:** a searchable list of every Midi2CAT key and the raw TCI,
+  Thetis/Kenwood CAT, Yaesu CAT and rigctld commands; click a row to copy it.
+
+| | |
+|---|---|
+| ![Devices tab with controllers, radios and the radio selector](docs/images/devices.png) | ![Adding a Yaesu radio: Test connection shows its frequency](docs/images/add-radio.png) |
+| **Devices:** connection state and, when something is missing, why. | **Add radio or service:** *Test connection* before saving. |
+| ![MIDI-learn: a jog wheel detected and mapped to the filter width](docs/images/mappings-learn.png) | ![The list of mappings](docs/images/mappings.png) |
+| **Learn new mapping:** turn a knob, pick what it does. | **Mappings:** every mapping, with *Press*, *Edit* and *Delete*. |
+| ![Monitor with MIDI and protocol traffic](docs/images/monitor.png) | ![Command reference filtered for rx1](docs/images/commands.png) |
+| **Monitor:** MIDI in/out and what goes to the radios. | **Commands:** keys and raw commands with their values. |
+
+The screenshots were taken with simulated radios (Thetis over TCI, an FTX-1
+over Yaesu CAT) and a simulated X-Touch.
 
 Changes keep the comments in your profile, and the previous version is saved
 as `<profile>.yaml.bak`. Edits in another editor are applied as soon as the
