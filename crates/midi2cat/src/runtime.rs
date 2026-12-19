@@ -603,7 +603,9 @@ fn surface_manager(
         if conn.is_some() && !present {
             conn = None;
             outputs.lock().unwrap().remove(&name);
-            let _ = tx.send(Event::Log(format!("surface {name}: disconnected")));
+            let _ = tx.send(Event::Log(format!(
+                "surface {name}: disconnected (MIDI port '{in_pattern}' is gone), waiting for it again"
+            )));
         }
         if conn.is_none() && present {
             match connect_surface(&name, &in_pattern, &out_pattern, tx.clone()) {
@@ -624,8 +626,21 @@ fn surface_manager(
             }
         } else if conn.is_none() && !warned {
             warned = true;
+            let ports: Vec<String> = MidiInput::new("midi2cat-probe")
+                .map(|i| {
+                    i.ports()
+                        .iter()
+                        .filter_map(|p| i.port_name(p).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let seen = if ports.is_empty() {
+                "no MIDI inputs found: is it plugged in and switched on?".to_string()
+            } else {
+                format!("found: {}", ports.join(", "))
+            };
             let _ = tx.send(Event::Log(format!(
-                "surface {name}: waiting for MIDI port '{in_pattern}'"
+                "surface {name}: waiting for MIDI port '{in_pattern}' ({seen})"
             )));
         }
         for _ in 0..20 {
@@ -670,6 +685,7 @@ fn connect_surface(
     let input = MidiInput::new("midi2cat")?;
     let port = find_port(&input, in_pattern).context("input port vanished")?;
     let surface = name.to_string();
+    let tx_log = tx.clone();
     let conn = input
         .connect(
             &port,
@@ -692,7 +708,12 @@ fn connect_surface(
                 .connect(&p, "midi2cat-out")
                 .map_err(|e| anyhow::anyhow!("cannot open output: {e}"))?,
         ),
-        None => None,
+        None => {
+            let _ = tx_log.send(Event::Log(format!(
+                "surface {name}: no MIDI output '{out_pattern}', so no LED or display feedback"
+            )));
+            None
+        }
     };
     Ok((conn, out))
 }

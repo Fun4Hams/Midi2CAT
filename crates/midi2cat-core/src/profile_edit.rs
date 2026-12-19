@@ -208,6 +208,102 @@ fn insert_item(text: &str, section: &str, item: impl Fn(&str) -> String) -> Resu
     Ok(s)
 }
 
+/// Line range `[first, last)` and indent of the entry `name:` in a map
+/// section such as `surfaces:` or `endpoints:`.
+fn map_entry_range(lines: &[&str], section: &str, name: &str) -> Option<(usize, usize, usize)> {
+    let (start, end) = section_block(lines, section)?;
+    let key_of = |l: &str| -> Option<String> {
+        let t = l.trim_start();
+        if t.starts_with('#') || t.starts_with('-') {
+            return None;
+        }
+        let (k, _) = t.split_once(':')?;
+        Some(k.trim().trim_matches(['"', '\'']).to_string())
+    };
+    let first = (start..end).find(|&i| {
+        let ind = lines[i].len() - lines[i].trim_start().len();
+        ind > 0 && key_of(lines[i]).as_deref() == Some(name)
+    })?;
+    let indent = lines[first].len() - lines[first].trim_start().len();
+    let mut last = first + 1;
+    while last < end {
+        let t = lines[last].trim_start();
+        let ind = lines[last].len() - t.len();
+        if !t.is_empty() && ind <= indent {
+            break;
+        }
+        last += 1;
+    }
+    // Trailing blank lines stay with what follows.
+    while last > first + 1 && lines[last - 1].trim().is_empty() {
+        last -= 1;
+    }
+    Some((first, last, indent))
+}
+
+/// Add or replace the entry `name` of a map section (`surfaces` or
+/// `endpoints`), written as one flow-style line. The section is created when
+/// missing. The result is checked by parsing.
+pub fn upsert_map_entry(
+    text: &str,
+    section: &str,
+    name: &str,
+    value: &Json,
+) -> Result<String, String> {
+    let value = clean(value.clone());
+    let lines: Vec<&str> = text.lines().collect();
+    let entry = |indent: &str| format!("{indent}{}: {}", scalar(name), flow(&value));
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    if let Some((first, last, indent)) = map_entry_range(&lines, section, name) {
+        out.splice(first..last, [entry(&" ".repeat(indent))]);
+    } else if let Some((start, end)) = section_block(&lines, section) {
+        let key_line = lines[start - 1].trim_end();
+        if key_line != format!("{section}:") {
+            if key_line != format!("{section}: {{}}") {
+                return Err(format!(
+                    "`{section}:` is not a block map; add the entry by hand"
+                ));
+            }
+            out[start - 1] = format!("{section}:");
+        }
+        let indent = lines[start..end]
+            .iter()
+            .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            .map(|l| l[..l.len() - l.trim_start().len()].to_string())
+            .unwrap_or_else(|| "  ".into());
+        let mut at = end;
+        while at > start && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        out.insert(at, entry(&indent));
+    } else {
+        // Put a new section before `mappings:` when there is one.
+        let at = lines
+            .iter()
+            .position(|l| l.trim_end() == "mappings:" || l.starts_with("mappings: "))
+            .unwrap_or(lines.len());
+        let mut block = vec![format!("{section}:"), entry("  ")];
+        if at < lines.len() {
+            block.push(String::new());
+        } else if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            block.insert(0, String::new());
+        }
+        out.splice(at..at, block);
+    }
+    finish(out)
+}
+
+/// Remove the entry `name` of a map section. Fails (by parsing) when
+/// mappings or feedback still use it.
+pub fn remove_map_entry(text: &str, section: &str, name: &str) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (first, last, _) = map_entry_range(&lines, section, name)
+        .ok_or_else(|| format!("no {section} entry named '{name}'"))?;
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    out.drain(first..last);
+    finish(out)
+}
+
 /// Line range `[first, last)` and indent of the mapping called `name`.
 /// Only items that start with `- name: ...` are found, which is how the
 /// examples and MIDI-learn write them.
@@ -403,5 +499,43 @@ feedback: []
                 );
             }
         }
+    }
+
+    const MAPS: &str = "name: t\nsurfaces:\n  # controller\n  x1:\n    kind: midi\n    port: \"X-Touch One\"\n\nendpoints:\n  r1: { kind: tci, url: \"ws://127.0.0.1:50001\" }\n\nmappings: []\n";
+
+    #[test]
+    fn map_entry_add_replace_remove() {
+        let v = serde_json::json!({"kind": "rigctld", "address": "127.0.0.1:4532"});
+        let s = upsert_map_entry(MAPS, "endpoints", "ftx1", &v).unwrap();
+        assert!(s.contains("  r1: { kind: tci"));
+        assert!(s.contains("  ftx1: { kind: rigctld, address: \"127.0.0.1:4532\" }\n\nmappings"));
+        let v2 = serde_json::json!({"kind": "midi", "port": "X-Touch"});
+        let s = upsert_map_entry(&s, "surfaces", "x1", &v2).unwrap();
+        assert!(s.contains("  # controller\n  x1: { kind: midi, port: X-Touch }\n\nendpoints"));
+        let s = remove_map_entry(&s, "endpoints", "ftx1").unwrap();
+        assert!(!s.contains("ftx1"));
+        assert!(remove_map_entry(&s, "endpoints", "nope").is_err());
+    }
+
+    #[test]
+    fn map_entry_creates_section() {
+        let text = "name: t\nendpoints: {}\nmappings: []\n";
+        let v = serde_json::json!({"kind": "midi", "port": "X"});
+        let s = upsert_map_entry(text, "surfaces", "x", &v).unwrap();
+        assert!(
+            s.contains("surfaces:\n  x: { kind: midi, port: X }\n\nmappings"),
+            "{s}"
+        );
+        let v = serde_json::json!({"kind": "tci", "url": "ws://h:1"});
+        let s = upsert_map_entry(&s, "endpoints", "r", &v).unwrap();
+        assert!(s.contains("endpoints:\n  r: { kind: tci"), "{s}");
+    }
+
+    #[test]
+    fn removing_a_used_surface_is_refused() {
+        let text = "name: t\nsurfaces:\n  x: { kind: midi, port: X }\nendpoints: {}\nmappings:\n  - name: m\n    input: { surface: x, cc: 1 }\n    control: { kind: button }\n    action: { set: { key: var.a, value: 1 } }\n";
+        assert!(crate::config::Profile::from_yaml(text).is_ok());
+        let e = remove_map_entry(text, "surfaces", "x").unwrap_err();
+        assert!(e.contains("x"), "{e}");
     }
 }

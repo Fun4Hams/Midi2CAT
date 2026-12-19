@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
-async fn open(
+pub(crate) async fn open(
     address: &Option<String>,
     serial: &Option<SerialPort>,
 ) -> std::io::Result<(Box<dyn Stream>, String)> {
@@ -54,7 +54,10 @@ pub async fn run(
         let (stream, label) = match open(&address, &serial).await {
             Ok(s) => s,
             Err(e) => {
-                rep.log(format!("cannot open CAT connection: {e}"));
+                rep.log(format!(
+                    "cannot open CAT connection: {e}{}",
+                    crate::probe::hint(&e)
+                ));
                 drain(None, &mut cmds);
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(5));

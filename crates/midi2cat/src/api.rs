@@ -16,6 +16,13 @@
 //! - `POST /api/feedback`           add a feedback rule (JSON)
 //! - `GET  /api/status`             surfaces and endpoints: connected or not
 //! - `GET  /api/midi/ports`         MIDI ports of this computer
+//! - `GET  /api/serial/ports`       serial ports of this computer
+//! - `GET  /api/host?to=IP`         this computer's address on the way to IP
+//! - `PUT  /api/surfaces/{name}`    add or replace a surface (JSON)
+//! - `DELETE /api/surfaces/{name}`  remove a surface
+//! - `PUT  /api/endpoints/{name}`   add or replace an endpoint (JSON)
+//! - `DELETE /api/endpoints/{name}` remove an endpoint
+//! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
@@ -28,7 +35,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use midi2cat_core::config::{Feedback, Mapping, Profile};
+use midi2cat_core::config::{Endpoint, Feedback, Mapping, Profile, Surface};
 use midi2cat_core::profile_edit;
 use midi2cat_core::state::Value;
 use std::collections::BTreeMap;
@@ -105,6 +112,17 @@ pub async fn serve(listen: String, events: UnboundedSender<Event>, hub: Hub, pat
         .route("/api/profile/reload", post(reload))
         .route("/api/status", get(status))
         .route("/api/midi/ports", get(midi_ports))
+        .route("/api/serial/ports", get(serial_ports))
+        .route("/api/host", get(host_address))
+        .route(
+            "/api/surfaces/{name}",
+            axum::routing::put(put_surface).delete(delete_surface),
+        )
+        .route(
+            "/api/endpoints/{name}",
+            axum::routing::put(put_endpoint).delete(delete_endpoint),
+        )
+        .route("/api/endpoints/test", post(test_endpoint))
         .route("/api/ws", get(ws))
         .with_state(Api {
             events: events.clone(),
@@ -293,6 +311,117 @@ async fn midi_ports() -> Json<serde_json::Value> {
     .await
     .unwrap_or_default();
     Json(r)
+}
+
+fn valid_name(name: &str) -> Result<(), String> {
+    if !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Ok(())
+    } else {
+        Err("use letters, digits, '_' and '-' for the name".into())
+    }
+}
+
+async fn put_entry(
+    api: &Api,
+    section: &str,
+    name: &str,
+    body: serde_json::Value,
+) -> Result<String, String> {
+    valid_name(name)?;
+    // Check the shape first, for a clear message.
+    match section {
+        "surfaces" => serde_json::from_value::<Surface>(body.clone()).map(|_| ()),
+        _ => serde_json::from_value::<Endpoint>(body.clone()).map(|_| ()),
+    }
+    .map_err(|e| format!("{name}: {e}"))?;
+    let text = api.read_profile()?;
+    let new = profile_edit::upsert_map_entry(&text, section, name, &body)?;
+    api.save_and_reload(&new).await
+}
+
+async fn delete_entry(api: &Api, section: &str, name: &str) -> Result<String, String> {
+    let text = api.read_profile()?;
+    let new = profile_edit::remove_map_entry(&text, section, name).map_err(|e| {
+        if e.contains("unknown") || e.contains("not defined") {
+            format!("'{name}' is still used by mappings or feedback; remove those first ({e})")
+        } else {
+            e
+        }
+    })?;
+    api.save_and_reload(&new).await
+}
+
+async fn put_surface(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    outcome(put_entry(&api, "surfaces", &name, body).await)
+}
+
+async fn delete_surface(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    outcome(delete_entry(&api, "surfaces", &name).await)
+}
+
+async fn put_endpoint(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    outcome(put_entry(&api, "endpoints", &name, body).await)
+}
+
+async fn delete_endpoint(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    outcome(delete_entry(&api, "endpoints", &name).await)
+}
+
+async fn test_endpoint(Json(body): Json<serde_json::Value>) -> Json<crate::probe::ProbeResult> {
+    let r = match serde_json::from_value::<Endpoint>(body) {
+        Ok(ep) => crate::probe::probe(&ep).await,
+        Err(e) => crate::probe::ProbeResult {
+            ok: false,
+            detail: format!("endpoint: {e}"),
+            freq: None,
+        },
+    };
+    Json(r)
+}
+
+async fn serial_ports() -> Json<serde_json::Value> {
+    let ports = tokio::task::spawn_blocking(|| {
+        tokio_serial::available_ports()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| {
+                let desc = match p.port_type {
+                    tokio_serial::SerialPortType::UsbPort(u) => [u.manufacturer, u.product]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    tokio_serial::SerialPortType::BluetoothPort => "Bluetooth".into(),
+                    _ => String::new(),
+                };
+                serde_json::json!({ "port": p.port_name, "description": desc })
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    Json(serde_json::json!({ "ports": ports }))
+}
+
+#[derive(serde::Deserialize)]
+struct HostQuery {
+    to: String,
+}
+
+async fn host_address(Query(q): Query<HostQuery>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "address": crate::xctl_surface::local_address_towards(&q.to) }))
 }
 
 async fn ws(State(api): State<Api>, upgrade: WebSocketUpgrade) -> impl IntoResponse {

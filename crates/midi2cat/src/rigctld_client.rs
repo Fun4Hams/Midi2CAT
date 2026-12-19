@@ -63,7 +63,10 @@ pub async fn run(
         let stream = match TcpStream::connect(&address).await {
             Ok(s) => s,
             Err(e) => {
-                rep.log(format!("cannot connect to rigctld at {address}: {e}"));
+                rep.log(format!(
+                    "cannot connect to rigctld at {address}: {e}{}",
+                    crate::probe::hint(&e)
+                ));
                 drain(None, &mut cmds);
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(5));

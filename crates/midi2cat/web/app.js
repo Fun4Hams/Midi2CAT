@@ -27,6 +27,7 @@ function showTab(name) {
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
+  if (name === "devices") loadDevicePorts();
 }
 
 // ---------------------------------------------------------------- api
@@ -76,7 +77,7 @@ function onEvent(ev) {
       app.profile = ev.profile;
       $("#log-mini").innerHTML = "";
       (ev.logs || []).forEach((l) => miniLog(l, ""));
-      renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints();
+      renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices();
       break;
     case "state":
       app.state.set(ev.key, ev.value);
@@ -99,10 +100,13 @@ function onEvent(ev) {
     case "traffic":
       monitorAdd("traffic", "", ev.text);
       break;
-    case "status":
+    case "status": {
+      const before = app.status[ev.name];
       app.status[ev.name] = ev.status;
-      renderStatus();
+      renderStatus(); renderDevices();
+      statusChanged(ev.name, before, ev.status);
       break;
+    }
     case "profile":
       miniLog(ev.message);
       if (ev.ok) {
@@ -122,13 +126,14 @@ async function refreshProfile() {
   if (r.ok) { app.profile = r.data; renderMappings(); updateKeyList(); fillEndpoints(); renderRadio(); }
   const s = await api("GET", "/api/status");
   if (s.ok) { app.status = s.data; renderStatus(); }
+  renderDevices();
 }
 
 // ---------------------------------------------------------------- overview
 function renderStatus() {
   const ul = $("#status-list");
   const names = Object.keys(app.status).sort();
-  if (!names.length) { ul.innerHTML = '<li class="muted">Nothing configured.</li>'; return; }
+  if (!names.length) { ul.innerHTML = '<li class="muted">Nothing set up yet. Add your controller and radio in <a href="#devices">Devices</a>.</li>'; return; }
   ul.innerHTML = names.map((n) => {
     const s = app.status[n];
     return `<li><span class="dot ${s.up ? "up" : ""}"></span><span class="name">${esc(n)}</span>
@@ -900,6 +905,377 @@ $("#ports").addEventListener("click", (e) => {
   const p = e.target.closest(".p");
   if (p && navigator.clipboard) navigator.clipboard.writeText(p.textContent);
 });
+
+// ---------------------------------------------------------------- devices
+const dev = { midi: { inputs: [], outputs: [] }, serial: [], editing: null };
+
+const SURFACE_PROFILES = [
+  ["", "Generic MIDI controller"],
+  ["xtouch-one", "Behringer X-Touch One"],
+  ["xtouch-universal", "Behringer X-Touch (Universal), Mackie mode"],
+  ["mackie", "Other Mackie Control device"],
+];
+// Known controllers, recognised by their MIDI port name.
+function guessProfile(port) {
+  const p = port.toLowerCase();
+  if (p.includes("x-touch one") || p.includes("x-touch-one")) return "xtouch-one";
+  if (p.includes("x-touch") || p.includes("xtouch")) return "xtouch-universal";
+  if (p.includes("mackie") || p.includes("mcu")) return "mackie";
+  return "";
+}
+const RADIO_TYPES = {
+  tci: { label: "TCI (Thetis, ExpertSDR, AetherSDR, …)", kind: "tci" },
+  zz: { label: "Thetis / PowerSDR CAT (ZZ commands)", kind: "kenwood", dialect: "zz", port: 13013, baud: 115200 },
+  yaesu: { label: "Yaesu CAT (FTX-1, FTDX10, FT-710, FT-991A, …)", kind: "kenwood", dialect: "yaesu", port: 4533, baud: 38400 },
+  ts2000: { label: "Kenwood CAT (TS-2000 and compatible)", kind: "kenwood", dialect: "ts2000", port: 4533, baud: 9600 },
+  rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
+  mqtt: { label: "MQTT broker", kind: "mqtt" },
+  http: { label: "HTTP service", kind: "http" },
+};
+const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
+
+function slug(s) {
+  return (s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "device").slice(0, 24);
+}
+function freeName(base) {
+  const used = new Set([...Object.keys(app.profile?.surfaces || {}), ...Object.keys(app.profile?.endpoints || {})]);
+  let n = base, i = 2;
+  while (used.has(n)) n = `${base}_${i++}`;
+  return n;
+}
+
+async function loadDevicePorts() {
+  const [m, s] = await Promise.all([api("GET", "/api/midi/ports"), api("GET", "/api/serial/ports")]);
+  if (m.ok) dev.midi = m.data;
+  if (s.ok) dev.serial = s.data.ports || [];
+  $("#midi-in-list").innerHTML = (dev.midi.inputs || []).map((p) => `<option value="${esc(p)}">`).join("");
+  $("#midi-out-list").innerHTML = (dev.midi.outputs || []).map((p) => `<option value="${esc(p)}">`).join("");
+  renderDevices();
+}
+
+function surfaceSummary(c) {
+  if (!c) return ["", ""];
+  const prof = SURFACE_PROFILES.find(([v]) => v === (c.profile || ""));
+  switch (c.kind) {
+    case "midi":
+      return [prof ? prof[1] : c.profile, `MIDI port “${c.port}”` + (c.output_port ? `, out “${c.output_port}”` : "")];
+    case "xctl":
+      return [(prof ? prof[1] : "X-Touch") + " over Ethernet", `${c.address}, UDP ${c.port || 10111}`];
+    case "streamdeck":
+      return ["Stream Deck", c.serial ? `serial ${c.serial}` : "first one found"];
+  }
+  return [c.kind, ""];
+}
+function radioType(c) {
+  if (c.kind === "kenwood") return c.dialect || "ts2000";
+  return c.kind;
+}
+function endpointSummary(c) {
+  const t = RADIO_TYPES[radioType(c)];
+  const label = t ? t.label.replace(/ \(.*\)$/, "") : c.kind;
+  switch (c.kind) {
+    case "tci": return [label, c.url];
+    case "rigctld": return [label, c.address];
+    case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
+    case "mqtt": return [label, c.url];
+    case "http": return [label, c.base_url];
+  }
+  return [label, ""];
+}
+
+function devRow(name, kind, summary) {
+  const st = app.status[name];
+  const [what, where] = summary;
+  const up = st?.up;
+  const why = st?.detail || "not started yet";
+  return `<div class="dev" data-name="${esc(name)}" data-kind="${kind}">
+    <span class="dot ${up ? "up" : st ? "" : "idle"}"></span>
+    <div><div class="title">${esc(name)}<span class="kind">${esc(what || "")}</span></div>
+      <div class="what">${esc(where || "")}</div></div>
+    <div class="btns"><button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
+    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^connected/i.test(st.detail || "") ? "C" + st.detail.slice(1) : "Connected") : esc(why)}</div>
+  </div>`;
+}
+
+function renderDevices() {
+  const sf = app.profile?.surfaces || {}, ep = app.profile?.endpoints || {};
+  const sNames = Object.keys(sf).sort(), eNames = Object.keys(ep).sort();
+  $("#dev-surfaces").innerHTML = sNames.length
+    ? sNames.map((n) => devRow(n, "surface", surfaceSummary(sf[n]))).join("")
+    : '<div class="empty">No controller yet. Plug one in and pick it below, or use “Add controller”.</div>';
+  $("#dev-endpoints").innerHTML = eNames.length
+    ? eNames.map((n) => devRow(n, "endpoint", endpointSummary(ep[n]))).join("")
+    : '<div class="empty">No radio yet. Use “Add radio or service”.</div>';
+  // Ports that no surface or endpoint uses yet.
+  const patterns = Object.values(sf).filter((c) => c.kind === "midi").map((c) => c.port.toLowerCase());
+  const freeMidi = (dev.midi.inputs || []).filter((p) => !patterns.some((q) => p.toLowerCase().includes(q)));
+  const usedSerial = new Set(Object.values(ep).map((c) => c.serial?.port).filter(Boolean));
+  // macOS lists each port twice (/dev/cu.* and /dev/tty.*): keep cu.*.
+  // Linux lists legacy /dev/ttyS* ports that are rarely wired.
+  const names = new Set(dev.serial.map((p) => p.port));
+  const freeSerial = dev.serial.filter((p) => !usedSerial.has(p.port)
+    && !usedSerial.has(p.port.replace("/dev/cu.", "/dev/tty."))
+    && !(p.port.startsWith("/dev/tty.") && names.has(p.port.replace("/dev/tty.", "/dev/cu.")))
+    && !(/^\/dev\/ttyS\d+$/.test(p.port) && !p.description)
+    && !/bluetooth|debug-console|wlan/i.test(p.port + p.description));
+  const rows = [
+    ...freeMidi.map((p) => {
+      const g = guessProfile(p);
+      const label = g ? SURFACE_PROFILES.find(([v]) => v === g)[1] : "MIDI controller";
+      return `<div class="dev"><span class="dot idle"></span>
+        <div><div class="title">${esc(p)}<span class="kind">${esc(label)}</span></div><div class="what">MIDI input</div></div>
+        <div class="btns"><button class="small primary" data-add-midi="${esc(p)}">Add</button></div></div>`;
+    }),
+    ...freeSerial.map((p) => `<div class="dev"><span class="dot idle"></span>
+        <div><div class="title">${esc(p.port)}<span class="kind">${esc(p.description || "serial port")}</span></div><div class="what">serial port</div></div>
+        <div class="btns"><button class="small" data-add-serial="${esc(p.port)}">Add as radio</button></div></div>`),
+  ];
+  $("#dev-detected").innerHTML = rows.length ? rows.join("")
+    : '<div class="empty">Nothing new found. A controller on USB appears here when it is plugged in and switched on; an X-Touch on Ethernet is added with “Add controller”.</div>';
+}
+
+// ---- forms
+function opts(list, sel) {
+  return list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+function openSurfaceForm(name, cfg) {
+  const editing = !!name && !!app.profile?.surfaces?.[name];
+  dev.editing = { section: "surfaces", name: editing ? name : null, base: cfg || {} };
+  const c = cfg || {};
+  const kind = c.kind || "midi";
+  const f = $("#dev-form");
+  f.innerHTML = `<h2>${editing ? "Edit controller" : "Add controller"}</h2>
+    <div class="form-grid">
+      <label>Connection
+        <select name="kind">${opts([["midi", "USB / MIDI"], ["xctl", "X-Touch over Ethernet (Xctl)"], ["streamdeck", "Elgato Stream Deck (USB)"]], kind)}</select></label>
+      <label>Name <input name="name" required pattern="[A-Za-z0-9_\\-]+" value="${esc(name || freeName("controller"))}" ${editing ? "readonly" : ""}></label>
+      <label data-k="midi xctl">Device
+        <select name="profile">${opts(SURFACE_PROFILES, c.profile || "")}</select></label>
+      <label data-k="midi">MIDI input port (part of the name is enough)
+        <input name="port" list="midi-in-list" value="${esc(c.port || "")}"></label>
+      <label data-k="midi">MIDI output port, for LEDs and displays (empty: same as input)
+        <input name="output_port" list="midi-out-list" value="${esc(c.output_port || "")}"></label>
+      <label data-k="xctl">IP address of the X-Touch
+        <input name="address" value="${esc(c.address || "")}" placeholder="192.168.1.50"></label>
+      <label data-k="xctl">UDP port on this computer
+        <input name="xport" type="number" value="${esc(c.port || 10111)}"></label>
+      <p class="note" data-k="xctl" id="xctl-note">On the X-Touch, choose <b>Xctl</b> mode and set its host (DST) address to this computer.</p>
+      <label data-k="streamdeck">Serial number (empty: the first one found)
+        <input name="serial" value="${esc(c.serial || "")}"></label>
+      <label data-k="streamdeck">Brightness %
+        <input name="brightness" type="number" min="0" max="100" value="${esc(c.brightness ?? 70)}"></label>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button type="submit" class="primary">Save</button>
+      <button type="button" data-act="cancel">Cancel</button>
+      <span class="msg"></span>
+    </div>`;
+  const sync = () => {
+    const k = f.kind.value;
+    $$("[data-k]", f).forEach((el) => el.classList.toggle("hidden", !el.dataset.k.split(" ").includes(k)));
+  };
+  f.kind.onchange = sync;
+  f.port.oninput = () => { const g = guessProfile(f.port.value); if (g && !editing) f.profile.value = g; };
+  f.address.oninput = debounce(xctlNote, 400);
+  sync(); xctlNote();
+  f.classList.remove("hidden");
+  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function xctlNote() {
+  const f = $("#dev-form"), note = $("#xctl-note");
+  if (!note || !f.address) return;
+  const ip = f.address.value.trim();
+  if (!/^[0-9.]+$|:/.test(ip)) return;
+  const r = await api("GET", "/api/host?to=" + encodeURIComponent(ip));
+  if (r.ok && r.data.address)
+    note.innerHTML = `On the X-Touch, choose <b>Xctl</b> mode and set its host (DST) address to <b>${esc(r.data.address)}</b>.`;
+}
+
+function surfaceFromForm(f) {
+  const base = { ...(dev.editing?.base || {}) };
+  const k = f.kind.value;
+  if (base.kind !== k) for (const key of Object.keys(base)) delete base[key];
+  const c = { ...base, kind: k };
+  const val = (n) => f[n].value.trim();
+  if (k === "midi") {
+    c.port = val("port"); c.output_port = val("output_port") || null; c.profile = val("profile") || null;
+  } else if (k === "xctl") {
+    c.address = val("address"); c.port = Number(val("xport")) || null; c.profile = val("profile") || null;
+  } else {
+    c.serial = val("serial") || null; c.brightness = Number(val("brightness"));
+  }
+  return c;
+}
+
+function openRadioForm(name, cfg) {
+  const editing = !!name && !!app.profile?.endpoints?.[name];
+  dev.editing = { section: "endpoints", name: editing ? name : null, base: cfg || {} };
+  const c = cfg || {};
+  const type = c.kind ? radioType(c) : "tci";
+  const conn = c.serial ? "serial" : "net";
+  const f = $("#dev-form");
+  const serialOpts = dev.serial.map((p) => [p.port, p.description ? `${p.port} (${p.description})` : p.port]);
+  if (c.serial && !dev.serial.some((p) => p.port === c.serial.port)) serialOpts.unshift([c.serial.port, c.serial.port + " (not found now)"]);
+  f.innerHTML = `<h2>${editing ? "Edit radio or service" : "Add radio or service"}</h2>
+    <div class="form-grid">
+      <label>Type <select name="type">${opts(Object.entries(RADIO_TYPES).map(([k, t]) => [k, t.label]), type)}</select></label>
+      <label>Name <input name="name" required pattern="[A-Za-z0-9_\\-]+" value="${esc(name || freeName("radio"))}" ${editing ? "readonly" : ""}></label>
+      <label data-t="zz yaesu ts2000">Connection
+        <select name="conn">${opts([["net", "Network (TCP)"], ["serial", "Serial / USB port"]], conn)}</select></label>
+      <label data-t="tci">TCI address
+        <input name="url" value="${esc(c.url || "ws://127.0.0.1:50001")}" placeholder="ws://127.0.0.1:50001"></label>
+      <label data-t="rigctld zz yaesu ts2000" data-c="net">Address (host:port)
+        <input name="address" value="${esc(c.address || "")}"></label>
+      <label data-t="zz yaesu ts2000" data-c="serial">Serial port
+        <select name="sport">${serialOpts.length ? opts(serialOpts, c.serial?.port) : '<option value="">no serial port found</option>'}</select></label>
+      <label data-t="zz yaesu ts2000" data-c="serial">Baud rate
+        <select name="baud">${opts(BAUDS.map((b) => [b, b]), c.serial?.baud || "")}</select></label>
+      <label data-t="mqtt">Broker URL
+        <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
+      <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
+      <label data-t="mqtt">Password (optional) <input name="password" type="password" value="${esc(c.password || "")}"></label>
+      <label data-t="http">Base URL
+        <input name="base_url" value="${esc(c.base_url || "http://127.0.0.1:8080")}"></label>
+      <p class="note" data-t="zz">In Thetis: Setup → CAT Control → enable TCP/IP CAT and use its port here.</p>
+      <p class="note" data-t="yaesu">Radio menu: CAT RATE must match the baud rate. Over the network: address and port of the CAT server, e.g. the ESP32 bridge on port 4533.</p>
+      <p class="note" data-t="rigctld">Start Hamlib first, e.g. <code>rigctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4532.</p>
+      <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
+    </div>
+    <div class="test hidden"></div>
+    <div class="actions" style="margin-top:14px">
+      <button type="button" data-act="test">Test connection</button>
+      <button type="submit" class="primary">Save</button>
+      <button type="button" data-act="cancel">Cancel</button>
+      <span class="msg"></span>
+    </div>`;
+  const sync = (changedType) => {
+    const t = f.type.value, cn = f.conn.value;
+    $$("[data-t]", f).forEach((el) => {
+      const show = el.dataset.t.split(" ").includes(t) && (!el.dataset.c || el.dataset.c === cn);
+      el.classList.toggle("hidden", !show);
+    });
+    const rt = RADIO_TYPES[t];
+    if (changedType && !editing) {
+      if (t === "rigctld") f.address.value = "127.0.0.1:4532";
+      else if (rt.port) f.address.value = `127.0.0.1:${rt.port}`;
+      if (rt.baud) f.baud.value = rt.baud;
+    }
+    $(".test", f).classList.add("hidden");
+  };
+  f.type.onchange = () => sync(true);
+  f.conn.onchange = () => sync(false);
+  if (!editing) { sync(true); } else sync(false);
+  if (!f.baud.value) f.baud.value = RADIO_TYPES[type]?.baud || 38400;
+  f.classList.remove("hidden");
+  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function endpointFromForm(f) {
+  const t = f.type.value, rt = RADIO_TYPES[t];
+  const base = { ...(dev.editing?.base || {}) };
+  if (base.kind !== rt.kind) for (const key of Object.keys(base)) delete base[key];
+  const c = { ...base, kind: rt.kind };
+  const val = (n) => f[n].value.trim();
+  switch (t) {
+    case "tci": c.url = val("url"); break;
+    case "rigctld": c.address = val("address"); break;
+    case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
+    case "http": c.base_url = val("base_url"); break;
+    default:
+      c.dialect = rt.dialect;
+      if (f.conn.value === "serial") { c.serial = { port: f.sport.value, baud: Number(f.baud.value) }; c.address = null; }
+      else { c.address = val("address"); c.serial = null; }
+  }
+  return c;
+}
+
+async function testEndpoint() {
+  const f = $("#dev-form"), out = $(".test", f);
+  out.className = "test"; out.textContent = "Connecting…";
+  const r = await api("POST", "/api/endpoints/test", endpointFromForm(f));
+  const d = r.ok ? r.data : { ok: false, detail: "the bridge did not answer" };
+  out.className = "test " + (d.ok ? "ok" : "bad");
+  out.innerHTML = (d.ok ? "✓ " : "✗ ") + esc(d.detail) + (d.freq ? `<span class="freq">${esc(fmtFreq(d.freq))} Hz</span>` : "");
+}
+
+$("#dev-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, msg = $(".msg", f);
+  if (!f.reportValidity()) return;
+  const section = dev.editing.section;
+  const name = f.elements.name.value.trim();
+  const body = section === "surfaces" ? surfaceFromForm(f) : endpointFromForm(f);
+  msg.className = "msg"; msg.textContent = "Saving…";
+  const r = await api("PUT", `/api/${section}/${encodeURIComponent(name)}`, body);
+  if (r.ok && r.data.ok) {
+    f.classList.add("hidden");
+    setMsg($("#dev-msg"), true, `Saved “${name}”. ${section === "surfaces" ? "It connects as soon as the device is there." : "Connecting…"}`);
+    await refreshProfile();
+  } else {
+    setMsg(msg, false, r.data?.message || r.data || "not saved");
+  }
+});
+$("#dev-form").addEventListener("click", (e) => {
+  const act = e.target.dataset?.act;
+  if (act === "cancel") $("#dev-form").classList.add("hidden");
+  if (act === "test") testEndpoint();
+});
+
+$("#tab-devices").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.addMidi !== undefined) {
+    const p = b.dataset.addMidi, g = guessProfile(p);
+    const base = g === "xtouch-one" ? "xtouch_one" : g ? "xtouch" : slug(p);
+    openSurfaceForm(null, { kind: "midi", port: p, profile: g || null });
+    $("#dev-form").elements.name.value = freeName(base);
+    return;
+  }
+  if (b.dataset.addSerial !== undefined) {
+    openRadioForm(null, null);
+    const f = $("#dev-form");
+    f.type.value = "yaesu"; f.type.onchange(); f.conn.value = "serial"; f.conn.onchange();
+    f.sport.value = b.dataset.addSerial;
+    return;
+  }
+  const row = b.closest(".dev[data-name]");
+  if (!row) return;
+  const name = row.dataset.name, kind = row.dataset.kind;
+  if (b.dataset.act === "edit") {
+    if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
+    else openRadioForm(name, app.profile.endpoints[name]);
+  } else if (b.dataset.act === "remove") {
+    if (!confirm(`Remove “${name}” from the profile? A copy of the old file is kept as .yaml.bak.`)) return;
+    const r = await api("DELETE", `/api/${kind === "surface" ? "surfaces" : "endpoints"}/${encodeURIComponent(name)}`);
+    setMsg($("#dev-msg"), r.ok && r.data.ok, r.data?.message || "not removed");
+    if (r.ok) refreshProfile();
+  }
+});
+$("#dev-add-ctl").onclick = () => { openSurfaceForm(null, null); };
+$("#dev-add-radio").onclick = () => { openRadioForm(null, null); };
+$("#dev-refresh").onclick = loadDevicePorts;
+
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+// ---- connect / drop notices
+function toast(cls, title, detail) {
+  const box = $("#toasts");
+  const d = document.createElement("div");
+  d.className = "toast " + cls;
+  d.innerHTML = `${esc(title)}${detail ? `<span class="small">${esc(detail)}</span>` : ""}`;
+  box.append(d);
+  while (box.children.length > 4) box.firstChild.remove();
+  setTimeout(() => d.remove(), cls === "down" ? 9000 : 4000);
+}
+function statusChanged(name, before, after) {
+  if (!before || before.up === after.up) return;
+  if (after.up) toast("up", `${name} connected`);
+  else toast("down", `${name} is not connected`, after.detail);
+  // a controller plugged in or out: update the list of ports
+  if (after.kind === "surface" && $("#tab-devices").classList.contains("active")) loadDevicePorts();
+}
 
 if (location.hash.length > 1) showTab(location.hash.slice(1));
 window.addEventListener("hashchange", () => {

@@ -46,6 +46,20 @@ pub fn split_messages(data: &[u8]) -> Vec<&[u8]> {
     out
 }
 
+/// This computer's IP address on the route to `ip` (no packet is sent),
+/// which is what the X-Touch must be given as its host address.
+pub fn local_address_towards(ip: &str) -> Option<String> {
+    let target: IpAddr = ip.trim().parse().ok()?;
+    let s = UdpSocket::bind(if target.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })
+    .ok()?;
+    s.connect((target, 10111)).ok()?;
+    Some(s.local_addr().ok()?.ip().to_string())
+}
+
 pub fn run(
     name: String,
     device: String,
@@ -72,9 +86,14 @@ pub fn run(
         }
     };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
-    log(format!(
-        "waiting for the X-Touch at {device} (Xctl mode, host port {port})"
-    ));
+    let waiting = || {
+        let host =
+            local_address_towards(&device).unwrap_or_else(|| "this computer's address".into());
+        format!(
+            "waiting for packets from the X-Touch at {device}: put it in Xctl mode and set its host (DST) address to {host}, port {port}"
+        )
+    };
+    log(waiting());
     let mut peer: Option<SocketAddr> = None;
     let mut last_seen = Instant::now();
     let mut buf = [0u8; 2048];
@@ -123,7 +142,11 @@ pub fn run(
         if peer.is_some() && last_seen.elapsed() > LINK_TIMEOUT {
             peer = None;
             outputs.lock().unwrap().remove(&name);
-            log("link lost".into());
+            log(format!(
+                "link lost: no packets for {} s; {}",
+                LINK_TIMEOUT.as_secs(),
+                waiting()
+            ));
         }
         if stop.load(Ordering::Relaxed) || tx.is_closed() {
             return;
@@ -142,5 +165,14 @@ mod tests {
         ];
         let parts = split_messages(&d);
         assert_eq!(parts, vec![&d[0..3], &d[3..7], &d[7..10], &d[10..12]]);
+    }
+
+    #[test]
+    fn local_address_for_loopback() {
+        assert_eq!(
+            local_address_towards("127.0.0.1").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(local_address_towards("not an ip"), None);
     }
 }

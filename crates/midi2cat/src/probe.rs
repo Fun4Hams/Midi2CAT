@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One-shot connection test for an endpoint, used by the web UI before a
+//! radio is added: connect, read the frequency, disconnect.
+
+use futures_util::StreamExt;
+use midi2cat_core::config::{Endpoint, KenwoodDialect};
+use serde::Serialize;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+const LIMIT: Duration = Duration::from_secs(5);
+
+#[derive(Serialize, Default)]
+pub struct ProbeResult {
+    pub ok: bool,
+    /// What was found, or why it failed, in words.
+    pub detail: String,
+    /// VFO A frequency in Hz, when the endpoint reports one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freq: Option<u64>,
+}
+
+fn fail(detail: impl Into<String>) -> ProbeResult {
+    ProbeResult {
+        ok: false,
+        detail: detail.into(),
+        freq: None,
+    }
+}
+
+pub async fn probe(ep: &Endpoint) -> ProbeResult {
+    match tokio::time::timeout(LIMIT, run(ep)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => fail(e),
+        Err(_) => fail(format!(
+            "no answer within {} s: check the address, the port and that the program or radio is running",
+            LIMIT.as_secs()
+        )),
+    }
+}
+
+async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
+    match ep {
+        Endpoint::Tci { url, .. } => tci(url).await,
+        Endpoint::Rigctld { address, .. } => rigctld(address).await,
+        Endpoint::Kenwood {
+            address,
+            serial,
+            dialect,
+            ..
+        } => cat(address, serial, *dialect).await,
+        Endpoint::Mqtt { url, .. } => {
+            let addr = mqtt_addr(url)?;
+            tcp_reach(&addr).await?;
+            Ok(ok(format!("MQTT broker reachable at {addr}"), None))
+        }
+        Endpoint::Http { base_url, .. } => {
+            let client = reqwest::Client::builder()
+                .timeout(LIMIT)
+                .build()
+                .map_err(|e| e.to_string())?;
+            let r = client
+                .get(base_url)
+                .send()
+                .await
+                .map_err(|e| format!("cannot reach {base_url}: {e}"))?;
+            Ok(ok(
+                format!("{base_url} answers (HTTP {})", r.status().as_u16()),
+                None,
+            ))
+        }
+    }
+}
+
+fn ok(detail: String, freq: Option<u64>) -> ProbeResult {
+    ProbeResult {
+        ok: true,
+        detail,
+        freq,
+    }
+}
+
+fn explain(what: &str, e: std::io::Error) -> String {
+    format!("cannot open {what}: {e}{}", hint(&e))
+}
+
+/// A short hint on what to check after a failed connect.
+pub fn hint(e: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        ConnectionRefused => ". Is the program running, and is the port right?",
+        TimedOut => ". Is the address right and reachable from here?",
+        PermissionDenied => ". Is the port in use by another program?",
+        NotFound => ". Is the device plugged in?",
+        _ => "",
+    }
+}
+
+async fn tcp_reach(addr: &str) -> Result<(), String> {
+    tokio::net::TcpStream::connect(addr)
+        .await
+        .map(|_| ())
+        .map_err(|e| explain(addr, e))
+}
+
+fn mqtt_addr(url: &str) -> Result<String, String> {
+    let rest = url
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let rest = rest.rsplit('@').next().unwrap_or(rest);
+    if rest.is_empty() {
+        return Err(format!("no host in '{url}'"));
+    }
+    Ok(if rest.contains(':') {
+        rest.to_string()
+    } else {
+        format!("{rest}:1883")
+    })
+}
+
+async fn tci(url: &str) -> Result<ProbeResult, String> {
+    let (mut ws, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .map_err(|e| format!("cannot open {url}: {e}"))?;
+    let mut device = String::new();
+    let mut freq = None;
+    while let Some(msg) = ws.next().await {
+        let msg = msg.map_err(|e| e.to_string())?;
+        let Ok(text) = msg.to_text() else { continue };
+        for cmd in text.split(';') {
+            let cmd = cmd.trim();
+            let (name, args) = cmd.split_once(':').unwrap_or((cmd, ""));
+            match name.to_ascii_lowercase().as_str() {
+                "device" => device = args.to_string(),
+                "vfo" => {
+                    let a: Vec<&str> = args.split(',').collect();
+                    if a.len() == 3 && a[0] == "0" && a[1] == "0" {
+                        freq = a[2].trim().parse().ok();
+                    }
+                }
+                "ready" => {
+                    let _ = ws.close(None).await;
+                    let who = if device.is_empty() {
+                        "TCI server".into()
+                    } else {
+                        device
+                    };
+                    return Ok(ok(format!("{who} answers"), freq));
+                }
+                _ => {}
+            }
+        }
+    }
+    Err("the TCI server closed the connection".into())
+}
+
+async fn rigctld(address: &str) -> Result<ProbeResult, String> {
+    let s = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| explain(address, e))?;
+    let (r, mut w) = s.into_split();
+    w.write_all(b"f\n").await.map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(r)
+        .read_line(&mut line)
+        .await
+        .map_err(|e| e.to_string())?;
+    let line = line.trim();
+    match line.parse::<f64>() {
+        Ok(f) => Ok(ok("rigctld answers".into(), Some(f as u64))),
+        Err(_) => Err(format!("rigctld answered '{line}' instead of a frequency")),
+    }
+}
+
+async fn cat(
+    address: &Option<String>,
+    serial: &Option<midi2cat_core::config::SerialPort>,
+    dialect: KenwoodDialect,
+) -> Result<ProbeResult, String> {
+    let what = address
+        .clone()
+        .or_else(|| serial.as_ref().map(|s| s.port.clone()))
+        .unwrap_or_default();
+    let (mut s, label) = crate::kenwood_client::open(address, serial)
+        .await
+        .map_err(|e| explain(&what, e))?;
+    let (query, prefix) = match dialect {
+        KenwoodDialect::Zz => ("ZZFA;", "ZZFA"),
+        _ => ("FA;", "FA"),
+    };
+    s.write_all(query.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 256];
+    loop {
+        let n = s.read(&mut chunk).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err(format!("{label} closed the connection"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let text = String::from_utf8_lossy(&buf).to_string();
+        for reply in text.split(';') {
+            if let Some(digits) = reply.trim().strip_prefix(prefix) {
+                if let Ok(f) = digits.parse::<u64>() {
+                    return Ok(ok(format!("radio answers on {label}"), Some(f)));
+                }
+            }
+            if reply.trim() == "?" {
+                return Err(format!(
+                    "{label} answered '?;': the radio does not know {query} (wrong CAT dialect?)"
+                ));
+            }
+        }
+        if buf.len() > 4096 {
+            return Err(format!(
+                "{label} sends data, but no answer to {query} (wrong dialect or baud rate?)"
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mqtt_address() {
+        assert_eq!(
+            mqtt_addr("mqtt://broker.local").unwrap(),
+            "broker.local:1883"
+        );
+        assert_eq!(
+            mqtt_addr("mqtt://u:p@10.0.0.2:1884/x").unwrap(),
+            "10.0.0.2:1884"
+        );
+    }
+
+    #[tokio::test]
+    async fn cat_probe_reads_frequency() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut b = [0u8; 16];
+            let _ = s.read(&mut b).await;
+            s.write_all(b"FA014074000;").await.unwrap();
+        });
+        let ep = Endpoint::Kenwood {
+            address: Some(addr),
+            serial: None,
+            dialect: KenwoodDialect::Yaesu,
+            poll_ms: 100,
+            commands: vec![],
+        };
+        let r = probe(&ep).await;
+        assert!(r.ok, "{}", r.detail);
+        assert_eq!(r.freq, Some(14_074_000));
+    }
+
+    #[tokio::test]
+    async fn refused_connection_is_explained() {
+        let ep = Endpoint::Rigctld {
+            address: "127.0.0.1:1".into(),
+            poll_ms: 100,
+            commands: vec![],
+        };
+        let r = probe(&ep).await;
+        assert!(!r.ok);
+        assert!(r.detail.contains("refused"), "{}", r.detail);
+    }
+}
