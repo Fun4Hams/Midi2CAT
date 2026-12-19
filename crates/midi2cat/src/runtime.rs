@@ -684,7 +684,9 @@ fn surface_manager(
                 "surface {name}: waiting for MIDI port '{in_pattern}' ({seen})"
             )));
         }
-        for _ in 0..20 {
+        // Check often: a power cycle (e.g. to change the X-Touch mode) must
+        // not go unnoticed, or the old connection stays open and deaf.
+        for _ in 0..5 {
             if stop.load(Ordering::Relaxed) || tx.is_closed() {
                 return;
             }
