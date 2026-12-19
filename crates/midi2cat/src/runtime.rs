@@ -277,6 +277,10 @@ impl Ctx {
     fn reload(&mut self) -> Result<String, String> {
         self.mtime = mtime(&self.path);
         let profile = load(&self.path).map_err(|e| format!("{e:#}"))?;
+        // A button held during the reload would never see its release.
+        let now = self.now();
+        let released = self.engine.release_buttons(None, now);
+        self.dispatch_all(released);
         let old_state: Vec<(String, Value)> = self
             .engine
             .state()
@@ -400,7 +404,11 @@ async fn serve(
                         for ms in [700, 2000, 5000, 9000, 15000] {
                             resync.push((Instant::now() + Duration::from_millis(ms), surface.clone()));
                         }
-                        ctx.engine.refresh_all(Some(&surface), now)
+                        // A release lost while it was away must not leave
+                        // SHIFT or PTT on.
+                        let mut fx = ctx.engine.release_buttons(Some(&surface), now);
+                        fx.extend(ctx.engine.refresh_all(Some(&surface), now));
+                        fx
                     }
                     Event::State { key, value } => {
                         let changed = ctx.engine.state().get(&key) != Some(&value);

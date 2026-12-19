@@ -456,6 +456,48 @@ impl Engine {
         Some(fx)
     }
 
+    /// Let go of momentary buttons whose release may never come: after a
+    /// controller (re)connects, or before a profile reload. A button that is
+    /// still down, or a `var.*` it holds that is still on, is released, so
+    /// SHIFT or PTT cannot stay stuck. `surface` None means every controller.
+    pub fn release_buttons(&mut self, surface: Option<&str>, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for idx in 0..self.profile.mappings.len() {
+            let m = &self.profile.mappings[idx];
+            if !matches!(
+                m.control,
+                Control::Button {
+                    mode: ButtonMode::Momentary,
+                    ..
+                }
+            ) || !uses_pressed(&m.action)
+                || surface.is_some_and(|s| !m.input.surface.contains(s))
+            {
+                continue;
+            }
+            let held = self.rt[idx].pressed_at.is_some();
+            let var_on = match &m.action {
+                Action::Set { key, .. } => {
+                    key.starts_with("var.") && self.state.get(key).is_some_and(|v| v.as_bool())
+                }
+                _ => false,
+            };
+            if !held && !var_on {
+                continue;
+            }
+            self.rt[idx].pressed_at = None;
+            let action = m.action.clone();
+            let ctx = Ctx {
+                pressed: false,
+                value: Some(0.0),
+                now,
+                ..Default::default()
+            };
+            self.run_action(idx, &action, ctx, &mut fx);
+        }
+        fx
+    }
+
     /// Call regularly (e.g. every 20 ms) for long presses.
     pub fn tick(&mut self, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
@@ -2252,6 +2294,51 @@ feedback:
         // Switching on copies the current value.
         let fx = e.set_external("var.sync", Value::Bool(true), 10.0);
         assert_eq!(synced(&fx).last().unwrap().0, "radio.b.rx1.vfo.a.freq");
+    }
+
+    #[test]
+    fn release_buttons_unsticks_shift_and_ptt() {
+        let text = "name: t
+surfaces:
+  x: { kind: midi, port: X }
+  y: { kind: midi, port: Y }
+endpoints:
+  a: { kind: rigctld, address: \"h:1\" }
+mappings:
+  - input: { surface: x, cc: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: var.shift, value: \"{pressed}\" } }
+  - input: { surface: x, cc: 1 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: radio.a.tx.ptt, value: \"{pressed}\" } }
+";
+        let mut e = Engine::new(Profile::from_yaml(text).unwrap());
+        let cc = |n, v| MidiMessage::ControlChange {
+            channel: 1,
+            cc: n,
+            value: v,
+        };
+        e.handle_midi("x", &cc(0, 127), 0.0);
+        e.handle_midi("x", &cc(1, 127), 0.0);
+        assert!(e.state().get("var.shift").unwrap().as_bool());
+        // another controller connecting leaves them alone
+        e.release_buttons(Some("y"), 10.0);
+        assert!(e.state().get("var.shift").unwrap().as_bool());
+        // the releases were lost while x was away: it comes back
+        let fx = e.release_buttons(Some("x"), 20.0);
+        assert!(!e.state().get("var.shift").unwrap().as_bool());
+        assert!(
+            fx.iter().any(|f| matches!(f, Effect::Set { key, value, .. }
+                if key.ends_with("tx.ptt") && *value == Value::Bool(false))),
+            "{fx:?}"
+        );
+        // after a reload the engine is new, but a var left on is still released
+        let mut e2 = Engine::new(Profile::from_yaml(text).unwrap());
+        e2.seed_state("var.shift", Value::Bool(true));
+        e2.release_buttons(None, 0.0);
+        assert!(!e2.state().get("var.shift").unwrap().as_bool());
+        // nothing held: nothing sent
+        assert!(e2.release_buttons(None, 1.0).is_empty());
     }
 
     #[test]
