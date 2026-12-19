@@ -272,8 +272,13 @@ async fn update_mapping(
     let r = async {
         let m: Mapping = serde_json::from_value(body).map_err(|e| format!("mapping: {e}"))?;
         let text = api.read_profile()?;
-        let new = profile_edit::replace_mapping(&text, &name, &m)?;
-        api.save_and_reload(&new).await
+        let (new, moved) = profile_edit::replace_mapping_and_feedback(&text, &name, &m)?;
+        let msg = api.save_and_reload(&new).await?;
+        Ok(match moved {
+            0 => msg,
+            1 => format!("{msg}; its feedback now follows the new key too"),
+            n => format!("{msg}; {n} feedback rules now follow the new key too"),
+        })
     }
     .await;
     outcome(r)

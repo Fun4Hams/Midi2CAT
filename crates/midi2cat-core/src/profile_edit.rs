@@ -2,7 +2,7 @@
 //! Text edits of a profile file that keep the user's comments and layout:
 //! add a mapping (e.g. from MIDI-learn) or remove one by name.
 
-use crate::config::{Feedback, Mapping, Profile};
+use crate::config::{Action, Feedback, Mapping, Profile};
 use serde_json::Value as Json;
 
 /// One mapping as a YAML list item in compact flow style:
@@ -384,6 +384,111 @@ pub fn replace_mapping(text: &str, name: &str, m: &Mapping) -> Result<String, St
     finish(out)
 }
 
+/// The state key a mapping's action changes, if it has one.
+pub fn action_key(a: &Action) -> Option<&str> {
+    match a {
+        Action::Set { key, .. } | Action::Step { key, .. } | Action::Cycle { key, .. } => Some(key),
+        Action::Toggle(key) => Some(key),
+        _ => None,
+    }
+}
+
+/// Replace the mapping called `name` by `m`, and move the feedback that
+/// showed the old key on the same controller (its LED, fader, bar or
+/// display) to the new key, so the control keeps showing what it changes.
+/// Returns the new text and how many feedback rules moved.
+pub fn replace_mapping_and_feedback(
+    text: &str,
+    name: &str,
+    m: &Mapping,
+) -> Result<(String, usize), String> {
+    let old = Profile::from_yaml(text).map_err(|e| e.to_string())?;
+    let old_m = old
+        .mappings
+        .iter()
+        .find(|x| x.name.as_deref() == Some(name));
+    let mut out = replace_mapping(text, name, m)?;
+    let (Some(old_m), Some(new_key)) = (old_m, action_key(&m.action)) else {
+        return Ok((out, 0));
+    };
+    let Some(old_key) = action_key(&old_m.action) else {
+        return Ok((out, 0));
+    };
+    if old_key == new_key {
+        return Ok((out, 0));
+    }
+    let hits: Vec<usize> = old
+        .feedback
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            f.key.as_deref() == Some(old_key)
+                && f.output
+                    .surface
+                    .iter()
+                    .any(|s| old_m.input.surface.contains(s))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut moved = 0;
+    for i in hits {
+        let mut f = old.feedback[i].clone();
+        f.key = Some(new_key.to_string());
+        if let Some(t) = &f.when {
+            f.when = Some(t.clone());
+        }
+        match replace_feedback(&out, i, &f) {
+            Ok(t) => {
+                out = t;
+                moved += 1;
+            }
+            // Written in a form we can't edit item by item: leave it.
+            Err(_) => break,
+        }
+    }
+    Ok((out, moved))
+}
+
+/// Replace the feedback rule number `index` (from 0, in file order).
+fn replace_feedback(text: &str, index: usize, f: &Feedback) -> Result<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (start, end) = section_block(&lines, "feedback").ok_or("no feedback list")?;
+    let indent = lines[start..end]
+        .iter()
+        .find(|l| l.trim_start().starts_with("- "))
+        .map(|l| l.len() - l.trim_start().len())
+        .ok_or("feedback is not a block list")?;
+    let items: Vec<usize> = (start..end)
+        .filter(|&i| {
+            let l = lines[i];
+            l.len() - l.trim_start().len() == indent && l.trim_start().starts_with("- ")
+        })
+        .collect();
+    let first = *items.get(index).ok_or("feedback item not found")?;
+    let mut last = items.get(index + 1).copied().unwrap_or(end);
+    // Keep blank lines and comments that come before the next item.
+    while last > first + 1 && {
+        let t = lines[last - 1].trim_start();
+        t.is_empty() || t.starts_with('#')
+    } {
+        last -= 1;
+    }
+    let mut out: Vec<String> = lines[..first].iter().map(|s| s.to_string()).collect();
+    out.extend(
+        feedback_yaml(f, &" ".repeat(indent))
+            .lines()
+            .map(String::from),
+    );
+    out.extend(lines[last..].iter().map(|s| s.to_string()));
+    let s = finish(out)?;
+    // The rule must still be number `index`, with the new key.
+    let p = Profile::from_yaml(&s).map_err(|e| e.to_string())?;
+    if p.feedback.get(index).and_then(|x| x.key.as_deref()) != f.key.as_deref() {
+        return Err("feedback item not found".into());
+    }
+    Ok(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,5 +679,45 @@ feedback:
         .unwrap();
         let y = feedback_yaml(&p.feedback[0], "  ");
         assert!(y.contains("when: var.shift"), "{y}");
+    }
+
+    #[test]
+    fn editing_a_mapping_moves_its_feedback() {
+        let text = "surfaces:
+  x1: { kind: midi, port: X }
+  x2: { kind: midi, port: Y }
+endpoints:
+  radio: { kind: tci, url: \"ws://h:1\" }
+mappings:
+  - name: Volume
+    input: { surface: x1, cc: 70 }
+    control: { kind: absolute }
+    action: { set: { key: radio.radio.volume } }
+feedback:
+  - key: radio.radio.rx1.nr
+    output: { surface: x1, led: { cc: 2 } }
+  # fader follows the volume
+  - key: radio.radio.volume
+    output: { surface: x1, fader: { cc: 70 } }
+
+  - key: radio.radio.volume
+    output: { surface: x2, fader: { cc: 70 } }
+";
+        let mut m = Profile::from_yaml(text).unwrap().mappings[0].clone();
+        m.action = serde_json::from_value(
+            serde_json::json!({ "set": { "key": "radio.radio.rx1.volume" } }),
+        )
+        .unwrap();
+        let (out, n) = replace_mapping_and_feedback(text, "Volume", &m).unwrap();
+        assert_eq!(n, 1, "{out}");
+        let p = Profile::from_yaml(&out).unwrap();
+        assert_eq!(p.feedback[0].key.as_deref(), Some("radio.radio.rx1.nr"));
+        assert_eq!(p.feedback[1].key.as_deref(), Some("radio.radio.rx1.volume"));
+        // another controller's feedback is left alone
+        assert_eq!(p.feedback[2].key.as_deref(), Some("radio.radio.volume"));
+        assert!(out.contains("# fader follows the volume"), "{out}");
+        // same key: nothing moves
+        let (_, n) = replace_mapping_and_feedback(&out, "Volume", &m).unwrap();
+        assert_eq!(n, 0);
     }
 }
