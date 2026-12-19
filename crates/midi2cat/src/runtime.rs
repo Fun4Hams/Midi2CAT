@@ -352,6 +352,7 @@ async fn serve(
         .or_else(|| profile.server.as_ref().map(|s| s.listen.clone()))
         .unwrap_or_else(|| DEFAULT_LISTEN.to_string());
     if listen != "off" {
+        start_port_watcher();
         tokio::spawn(crate::api::serve(
             listen,
             ev_tx.clone(),
@@ -574,6 +575,46 @@ fn dispatch(
     }
 }
 
+/// MIDI ports (inputs, outputs) as last seen by the port watcher.
+static MIDI_PORTS: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
+
+fn list_ports() -> (Vec<String>, Vec<String>) {
+    fn names<T: midir::MidiIO>(io: Option<T>) -> Vec<String> {
+        io.map(|io| {
+            io.ports()
+                .iter()
+                .filter_map(|p| io.port_name(p).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+    (
+        names(MidiInput::new("midi2cat-ports").ok()),
+        names(MidiOutput::new("midi2cat-ports").ok()),
+    )
+}
+
+/// The MIDI ports of this computer, for the web UI. On macOS a device
+/// plugged in after the start only shows up for a thread that runs a run
+/// loop, so a watcher thread keeps the list; elsewhere it is listed now.
+pub fn midi_ports() -> (Vec<String>, Vec<String>) {
+    MIDI_PORTS
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(list_ports)
+}
+
+fn start_port_watcher() {
+    std::thread::spawn(|| loop {
+        let ports = list_ports();
+        *MIDI_PORTS.lock().unwrap() = Some(ports);
+        for _ in 0..10 {
+            midi_idle(Duration::from_millis(100));
+        }
+    });
+}
+
 fn find_port<T: midir::MidiIO>(io: &T, pattern: &str) -> Option<T::Port> {
     let p = pattern.to_lowercase();
     io.ports().into_iter().find(|port| {
@@ -643,7 +684,9 @@ fn surface_manager(
                 "surface {name}: waiting for MIDI port '{in_pattern}' ({seen})"
             )));
         }
-        for _ in 0..20 {
+        // Check often: a power cycle (e.g. to change the X-Touch mode) must
+        // not go unnoticed, or the old connection stays open and deaf.
+        for _ in 0..5 {
             if stop.load(Ordering::Relaxed) || tx.is_closed() {
                 return;
             }
