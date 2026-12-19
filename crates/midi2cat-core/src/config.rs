@@ -31,6 +31,9 @@ pub struct Profile {
     pub mappings: Vec<Mapping>,
     #[serde(default)]
     pub feedback: Vec<Feedback>,
+    /// Values copied between radios, e.g. frequency and mode.
+    #[serde(default)]
+    pub sync: Vec<SyncRule>,
     #[serde(default)]
     pub server: Option<ServerConfig>,
     /// Limits that hold for every source of commands: controls, the REST
@@ -43,6 +46,52 @@ pub struct Profile {
     /// templates stands for it, and the `select` action switches it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub selectors: BTreeMap<String, Vec<String>>,
+}
+
+/// Copy a value from one radio to others:
+///
+/// ```yaml
+/// sync:
+///   - { from: radio.thetis.rx1.vfo.a.freq, to: radio.ftx1.rx1.vfo.a.freq }
+///   - keys: [radio.thetis.rx1.mode, radio.ftx1.rx1.mode]   # both ways
+///     when: var.sync                                       # only while on
+///     map: { SAM: AM }                                     # value names
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SyncRule {
+    /// One way: changes of `from` are copied to `to`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// One key or a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Surfaces>,
+    /// Both ways: a change of any of these keys is copied to the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// Only while this condition holds; copies the current value when it
+    /// becomes true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// Rename values on the way, e.g. a mode one radio lacks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub map: BTreeMap<String, String>,
+}
+
+impl SyncRule {
+    /// (source, targets) pairs.
+    pub fn routes(&self) -> Vec<(String, Vec<String>)> {
+        if let (Some(f), Some(t)) = (&self.from, &self.to) {
+            return vec![(f.clone(), t.iter().map(|s| s.to_string()).collect())];
+        }
+        self.keys
+            .iter()
+            .map(|k| {
+                let others = self.keys.iter().filter(|o| *o != k).cloned().collect();
+                (k.clone(), others)
+            })
+            .collect()
+    }
 }
 
 /// Transmit safety limits.
@@ -800,6 +849,27 @@ impl Profile {
             ];
             for t in texts.into_iter().flatten() {
                 self.check_vars("feedback", t, &mut errors);
+            }
+        }
+        for (i, r) in self.sync.iter().enumerate() {
+            let label = format!("sync #{}", i + 1);
+            let one_way = r.from.is_some() || r.to.is_some();
+            if one_way && !r.keys.is_empty() {
+                errors.push(format!("{label}: use either from/to or keys, not both"));
+            } else if one_way && (r.from.is_none() || r.to.is_none()) {
+                errors.push(format!("{label}: needs both from and to"));
+            } else if !one_way && r.keys.len() < 2 {
+                errors.push(format!("{label}: keys needs at least two keys"));
+            }
+            for (src, targets) in r.routes() {
+                for k in std::iter::once(&src).chain(targets.iter()) {
+                    if k.ends_with(".tx.ptt") || k.ends_with(".tx.tune") {
+                        errors.push(format!("{label}: {k} cannot be synced (transmit)"));
+                    }
+                }
+                if targets.contains(&src) {
+                    errors.push(format!("{label}: {src} is copied to itself"));
+                }
             }
         }
         if let Some(t) = self.safety.ptt_timeout_s {

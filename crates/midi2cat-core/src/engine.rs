@@ -100,6 +100,10 @@ pub struct Engine {
     rt: Vec<MappingRt>,
     feedback: Vec<FeedbackRt>,
     local_set_ms: HashMap<String, f64>,
+    /// Per sync rule: was its `when` condition true at the last change.
+    sync_on: Vec<bool>,
+    /// Guards against sync rules feeding each other without end.
+    sync_depth: u8,
     /// Which surface last changed a key: only that surface's motor fader is
     /// held back; the same fader on another surface follows at once.
     local_src: HashMap<String, String>,
@@ -206,6 +210,7 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        let n_sync = profile.sync.len();
         // Every selector starts at its first choice.
         let mut state = StateStore::default();
         for (name, choices) in &profile.selectors {
@@ -221,6 +226,8 @@ impl Engine {
             rt,
             feedback,
             local_set_ms: HashMap::new(),
+            sync_on: vec![false; n_sync],
+            sync_depth: 0,
             local_src: HashMap::new(),
             current_surface: None,
             out_cache: HashMap::new(),
@@ -367,7 +374,58 @@ impl Engine {
                 }
             }
         }
+        self.run_sync(key, now, fx);
         self.feedback_for(key, now, fx);
+    }
+
+    /// Copy a changed value to the other radios of its sync rules. A copy
+    /// that the target already has is skipped, so two radios do not echo
+    /// each other; numbers from a radio that lag behind are held back by
+    /// the usual echo hold of `handle_state`.
+    fn run_sync(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
+        if self.profile.sync.is_empty() || self.sync_depth > 3 {
+            return;
+        }
+        self.sync_depth += 1;
+        for i in 0..self.profile.sync.len() {
+            let rule = self.profile.sync[i].clone();
+            let active = rule
+                .when
+                .as_ref()
+                .is_none_or(|c| eval_condition(c, &self.state));
+            let turned_on = active
+                && !self.sync_on[i]
+                && rule.when.as_ref().is_some_and(|c| condition_key(c) == key);
+            self.sync_on[i] = active;
+            if !active {
+                continue;
+            }
+            let routes = rule.routes();
+            for (n, (src, targets)) in routes.iter().enumerate() {
+                // When switched on, the first key leads.
+                if src != key && !(turned_on && n == 0) {
+                    continue;
+                }
+                let mapped = |v: &Value| match v {
+                    Value::Text(t) => rule
+                        .map
+                        .get(t)
+                        .map_or_else(|| v.clone(), |m| Value::Text(m.clone())),
+                    _ => v.clone(),
+                };
+                let Some(v) = self.state.get(src).map(mapped) else {
+                    continue;
+                };
+                for t in targets {
+                    // Equal after renaming counts as equal: SAM on one radio
+                    // and AM on the other do not fight.
+                    if self.state.get(t).map(mapped).as_ref() != Some(&v) {
+                        self.set_key(t, v.clone(), now, fx);
+                    }
+                }
+            }
+        }
+        self.sync_depth -= 1;
     }
 
     /// Set a key as if a control had done it (REST API, scripts).
@@ -2126,5 +2184,128 @@ feedback:
                 "USB"
             )]
         );
+    }
+
+    fn sync_engine(rules: &str) -> Engine {
+        let text = format!(
+            "name: t\nendpoints:\n  a: {{ kind: rigctld, address: \"h:1\" }}\n  b: {{ kind: rigctld, address: \"h:2\" }}\nsync:\n{rules}"
+        );
+        Engine::new(Profile::from_yaml(&text).unwrap())
+    }
+
+    fn synced(fx: &[Effect]) -> Vec<(String, String)> {
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::Set { key, value, .. } => Some((key.clone(), value.to_string())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sync_one_way() {
+        let mut e =
+            sync_engine("  - { from: radio.a.rx1.vfo.a.freq, to: radio.b.rx1.vfo.a.freq }\n");
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(14074000.0), 0.0);
+        assert_eq!(
+            synced(&fx),
+            vec![("radio.b.rx1.vfo.a.freq".into(), "14074000".into())]
+        );
+        // The other way nothing happens.
+        let fx = e.handle_state("radio.b.rx1.vfo.a.freq", Value::Number(7074000.0), 5000.0);
+        assert!(synced(&fx).is_empty());
+    }
+
+    #[test]
+    fn sync_both_ways_without_echo() {
+        let mut e =
+            sync_engine("  - keys: [radio.a.rx1.mode, radio.b.rx1.mode]\n    map: { SAM: AM }\n");
+        let fx = e.handle_state("radio.a.rx1.mode", Value::Text("USB".into()), 0.0);
+        assert_eq!(synced(&fx), vec![("radio.b.rx1.mode".into(), "USB".into())]);
+        // b's answer is the same value: nothing goes back to a.
+        let fx = e.handle_state("radio.b.rx1.mode", Value::Text("USB".into()), 10.0);
+        assert!(synced(&fx).is_empty());
+        let fx = e.handle_state("radio.b.rx1.mode", Value::Text("CWU".into()), 20.0);
+        assert_eq!(synced(&fx), vec![("radio.a.rx1.mode".into(), "CWU".into())]);
+        let fx = e.handle_state("radio.a.rx1.mode", Value::Text("SAM".into()), 30.0);
+        assert_eq!(synced(&fx), vec![("radio.b.rx1.mode".into(), "AM".into())]);
+    }
+
+    #[test]
+    fn sync_follows_tuning_from_a_control() {
+        let mut e = sync_engine("  - keys: [radio.a.rx1.vfo.a.freq, radio.b.rx1.vfo.a.freq]\n");
+        let fx = e.set_external("radio.a.rx1.vfo.a.freq", Value::Number(100.0), 0.0);
+        assert_eq!(synced(&fx).len(), 2); // a, then b
+        e.set_external("radio.a.rx1.vfo.a.freq", Value::Number(120.0), 10.0);
+        // b's late answer for the old value must not pull a back.
+        let fx = e.handle_state("radio.b.rx1.vfo.a.freq", Value::Number(100.0), 20.0);
+        assert!(synced(&fx).is_empty());
+    }
+
+    #[test]
+    fn sync_switch() {
+        let mut e = sync_engine(
+            "  - { from: radio.a.rx1.vfo.a.freq, to: radio.b.rx1.vfo.a.freq, when: var.sync }\n",
+        );
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(100.0), 0.0);
+        assert!(synced(&fx).is_empty());
+        // Switching on copies the current value.
+        let fx = e.set_external("var.sync", Value::Bool(true), 10.0);
+        assert_eq!(synced(&fx).last().unwrap().0, "radio.b.rx1.vfo.a.freq");
+    }
+
+    #[test]
+    fn sync_button_momentary_and_latching() {
+        let text = "name: t
+surfaces:
+  x: { kind: midi, port: X }
+endpoints:
+  a: { kind: rigctld, address: \"h:1\" }
+  b: { kind: rigctld, address: \"h:2\" }
+sync:
+  - { from: radio.a.rx1.vfo.a.freq, to: radio.b.rx1.vfo.a.freq, when: var.sync }
+mappings:
+  - input: { surface: x, cc: 1 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: var.sync, value: \"{pressed}\" } }
+  - input: { surface: x, cc: 2 }
+    control: { kind: button }
+    action: { toggle: var.sync }
+";
+        let mut e = Engine::new(Profile::from_yaml(text).unwrap());
+        let cc = |n, v| MidiMessage::ControlChange {
+            channel: 1,
+            cc: n,
+            value: v,
+        };
+        e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(100.0), 0.0);
+        // held: copies, and follows while held
+        let fx = e.handle_midi("x", &cc(1, 127), 10.0);
+        assert_eq!(
+            synced(&fx),
+            vec![("radio.b.rx1.vfo.a.freq".into(), "100".into())]
+        );
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(200.0), 2000.0);
+        assert_eq!(synced(&fx).len(), 1);
+        // released: no more copies
+        e.handle_midi("x", &cc(1, 0), 3000.0);
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(300.0), 5000.0);
+        assert!(synced(&fx).is_empty());
+        // latching: on with one press, off with the next
+        let fx = e.handle_midi("x", &cc(2, 127), 6000.0);
+        assert_eq!(
+            synced(&fx),
+            vec![("radio.b.rx1.vfo.a.freq".into(), "300".into())]
+        );
+        e.handle_midi("x", &cc(2, 0), 6100.0);
+        e.handle_midi("x", &cc(2, 127), 7000.0);
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(400.0), 9000.0);
+        assert!(synced(&fx).is_empty());
+    }
+
+    #[test]
+    fn sync_refuses_transmit_keys() {
+        let text = "name: t\nsync:\n  - { from: radio.a.tx.ptt, to: radio.b.tx.ptt }\n";
+        assert!(Profile::from_yaml(text).is_err());
     }
 }
