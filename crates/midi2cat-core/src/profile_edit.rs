@@ -21,15 +21,23 @@ pub fn mapping_yaml(m: &Mapping, indent: &str) -> String {
 /// A feedback rule as a YAML list item.
 pub fn feedback_yaml(f: &Feedback, indent: &str) -> String {
     let v = clean(serde_json::to_value(f).unwrap_or(Json::Null));
-    item_yaml(&v, &["key", "text", "output"], indent)
+    item_yaml(&v, &["key", "text", "when", "output"], indent)
 }
 
 fn item_yaml(v: &Json, order: &[&str], indent: &str) -> String {
     let mut out = String::new();
     let mut first = true;
     if let Json::Object(map) = v {
-        for key in order {
-            let Some(val) = map.get(*key) else { continue };
+        // Known fields in their usual order, then any others, so no field
+        // is ever lost (a missing `when` changed what a rule does).
+        let rest = map.keys().filter(|k| !order.contains(&k.as_str()));
+        let keys: Vec<&str> = order
+            .iter()
+            .copied()
+            .chain(rest.map(String::as_str))
+            .collect();
+        for key in keys {
+            let Some(val) = map.get(key) else { continue };
             let lead = if first {
                 format!("{indent}- ")
             } else {
@@ -551,5 +559,20 @@ feedback: []
         );
         // Still used by the mapping.
         assert!(remove_map_entry(&s, "selectors", "radio").is_err());
+    }
+
+    #[test]
+    fn feedback_keeps_its_condition() {
+        let p = crate::config::Profile::from_yaml(
+            "surfaces: { x: { kind: midi, port: X } }
+feedback:
+  - text: \"DRIVE\"
+    when: var.shift
+    output: { surface: x, display: lcd, color: red }
+",
+        )
+        .unwrap();
+        let y = feedback_yaml(&p.feedback[0], "  ");
+        assert!(y.contains("when: var.shift"), "{y}");
     }
 }
