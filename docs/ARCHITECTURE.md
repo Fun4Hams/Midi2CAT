@@ -191,6 +191,28 @@ base:
 acceleration: { slow: 4, fast: 16, curve: 1.5 }
 ```
 
+All fields of a `step` action:
+
+| Field | Meaning |
+|---|---|
+| `key` | the value that changes, e.g. `radio.thetis.rx1.vfo.a.freq` |
+| `base` | the step: a number (`base: 10`), or step ranges per mode as above. `min`, `max` and `snap` inside `base` are **numbers only** |
+| `mode_key` | where the mode for the per-mode ranges is read, e.g. `radio.thetis.rx1.mode` |
+| `min_from` | a state key whose value raises the smallest step, e.g. `radio.thetis_cat.tune_step` (Thetis's own tune step over ZZ CAT). It sits **next to** `base`, not inside it |
+| `snap` | `true`: round the value to the step grid |
+| `acceleration` | `{ slow, fast, curve }`; `{}` takes the defaults |
+| `min`, `max` | limits of the **value** (e.g. `min: 0` for a frequency), not of the step |
+
+A state key inside `base` (`base: { default: { min: radio.x.tune_step } }`)
+is refused with "data did not match any variant of untagged enum StepBase";
+use `min_from` instead:
+
+```yaml
+action: { step: { key: radio.thetis.rx1.vfo.a.freq, mode_key: radio.thetis.rx1.mode,
+                  min_from: radio.thetis_cat.tune_step,
+                  base: { default: { min: 500, max: 5000 }, CW: { min: 1, max: 500 } } } }
+```
+
 ### 3.6 Feedback (state → MIDI)
 
 A feedback rule binds a state key (or expression) to a MIDI output:
