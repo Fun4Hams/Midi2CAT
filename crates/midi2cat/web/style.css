@@ -160,7 +160,8 @@ table.cmds tr { cursor: pointer; }
 table.cmds td.vals { color: var(--muted); font-size: 12px; }
 
 /* Devices */
-.dev-list .dev { display: grid; grid-template-columns: 12px 1fr auto; gap: 4px 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dev-list .dev { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dev-list { container: devlist / inline-size; }
 .dev-list .dev:last-child { border: 0; }
 .dev-list .dev .dot { margin-top: 5px; }
 .dev-list .dev .dot.idle { background: var(--muted); box-shadow: none; }
@@ -170,7 +171,13 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .dev-list .dev .why { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
 .dev-list .dev .why.bad { color: var(--bad); }
 .dev-list .dev .why.wait { color: var(--accent); }
-.dev-list .dev .btns { display: flex; gap: 6px; white-space: nowrap; }
+.dev-list .dev .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
+.dev-list .dev .btns button { white-space: nowrap; }
+/* Narrow cards: the buttons go below the name instead of past the edge. */
+@container devlist (max-width: 420px) {
+  .dev-list .dev { grid-template-columns: 12px minmax(0, 1fr); }
+  .dev-list .dev .btns { grid-column: 2; grid-row: 3; justify-content: flex-start; }
+}
 .dev-list .empty { color: var(--muted); padding: 6px 0; }
 #dev-form .test { margin: 12px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--panel-2); font-size: 13px; }
 #dev-form .test.ok { color: var(--ok); }
