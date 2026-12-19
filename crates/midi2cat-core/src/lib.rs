@@ -11,6 +11,7 @@ pub mod curve;
 pub mod encoder;
 pub mod engine;
 pub mod expr;
+pub mod icom;
 pub mod kenwood;
 pub mod midi;
 pub mod profile_edit;

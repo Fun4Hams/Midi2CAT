@@ -346,6 +346,14 @@ function commandInfo(kind, text, ep) {
     const head = t.replace(/^\+/, "").split(/\s/)[0];
     return app.catalog.rigctld.find((c) => c.cmd.split(" ")[0] === head);
   }
+  if (kind === "icom") {
+    const hex = t.toUpperCase().replace(/[^0-9A-F]/g, "");
+    // longest catalog prefix (command + sub-command) that matches
+    return (app.catalog.icom || [])
+      .map((c) => [c, c.cmd.split("/")[0].toUpperCase().replace(/[^0-9A-F]/g, "")])
+      .filter(([, p]) => p && hex.startsWith(p.slice(0, Math.min(p.length, 4))))
+      .sort((a, b) => b[1].length - a[1].length)[0]?.[0] || null;
+  }
   return null;
 }
 
@@ -357,6 +365,7 @@ function commandsFor(kind, ep) {
     return app.catalog.cat.filter((c) => ds.includes(c.dialect)).map((c) => [c.usage || c.read, c.desc]);
   }
   if (kind === "rigctld") return app.catalog.rigctld.map((c) => [c.cmd, c.desc]);
+  if (kind === "icom") return (app.catalog.icom || []).map((c) => [c.cmd, c.desc]);
   return [];
 }
 
@@ -389,6 +398,7 @@ const CMD_INTRO = {
   cat: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint with dialect zz (Thetis) or ts2000. n = one digit; a command with no digits is a plain action. From the Thetis source.",
   yaesu: "Raw CAT commands for a \"Send a raw command\" action on a kenwood endpoint with dialect yaesu (FTX-1 and other new-CAT Yaesu radios). From the FTX-1 command list of Hamlib.",
   rigctld: "Raw Hamlib rigctld commands for a \"Send a raw command\" action on a rigctld endpoint.",
+  icom: "Raw Icom CI-V commands for a \"Send a raw command\" action on an icom endpoint, written in hex: command, sub-command, data (e.g. 14 01 01 28). Midi2CAT adds FE FE, the addresses and FD. nn = one BCD byte.",
 };
 function commandRows(kind) {
   return {
@@ -397,6 +407,7 @@ function commandRows(kind) {
     yaesu: app.catalog.cat.filter((c) => c.dialect === "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : ""].filter(Boolean).join(" · ")]),
     cat: app.catalog.cat.filter((c) => c.dialect !== "yaesu").map((c) => [c.usage || c.read, c.desc, [c.values, c.read && c.usage !== c.read ? `read: ${c.read}` : "", c.dialect === "ts2000" ? "TS-2000" : ""].filter(Boolean).join(" · ")]),
     rigctld: app.catalog.rigctld.map((c) => [c.cmd, c.desc, c.read ? `read: ${c.read}` : ""]),
+    icom: (app.catalog.icom || []).map((c) => [c.cmd, c.desc, [c.values, c.read ? `read: ${c.read}` : ""].filter(Boolean).join(" · ")]),
   }[kind];
 }
 function renderCommands() {
@@ -1022,6 +1033,7 @@ const RADIO_TYPES = {
   zz: { label: "Thetis / PowerSDR CAT (ZZ commands)", kind: "kenwood", dialect: "zz", port: 13013, baud: 115200 },
   yaesu: { label: "Yaesu CAT (FTX-1, FTDX10, FT-710, FT-991A, …)", kind: "kenwood", dialect: "yaesu", port: 4533, baud: 38400 },
   ts2000: { label: "Kenwood CAT (TS-2000 and compatible)", kind: "kenwood", dialect: "ts2000", port: 4533, baud: 9600 },
+  icom: { label: "Icom CI-V (IC-7300, IC-705, IC-9700, IC-7610, …)", kind: "icom", port: 4533, baud: 115200, serial: true },
   rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
   mqtt: { label: "MQTT broker", kind: "mqtt" },
   http: { label: "HTTP service", kind: "http" },
@@ -1074,6 +1086,7 @@ function endpointSummary(c) {
     case "tci": return [label, c.url];
     case "rigctld": return [label, c.address];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
+    case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
     case "http": return [label, c.base_url];
   }
@@ -1212,7 +1225,7 @@ function openRadioForm(name, cfg) {
   dev.editing = { section: "endpoints", name: editing ? name : null, base: cfg || {} };
   const c = cfg || {};
   const type = c.kind ? radioType(c) : "tci";
-  const conn = c.serial ? "serial" : "net";
+  const conn = c.serial || (!c.kind && type === "icom") ? "serial" : "net";
   const f = $("#dev-form");
   const serialOpts = dev.serial.map((p) => [p.port, p.description ? `${p.port} (${p.description})` : p.port]);
   if (c.serial && !dev.serial.some((p) => p.port === c.serial.port)) serialOpts.unshift([c.serial.port, c.serial.port + " (not found now)"]);
@@ -1220,16 +1233,20 @@ function openRadioForm(name, cfg) {
     <div class="form-grid">
       <label>Type <select name="type">${opts(Object.entries(RADIO_TYPES).map(([k, t]) => [k, t.label]), type)}</select></label>
       <label>Name <input name="name" required pattern="[A-Za-z0-9_\\-]+" value="${esc(name || freeName("radio"))}" ${editing ? "readonly" : ""}></label>
-      <label data-t="zz yaesu ts2000">Connection
+      <label data-t="zz yaesu ts2000 icom">Connection
         <select name="conn">${opts([["net", "Network (TCP)"], ["serial", "Serial / USB port"]], conn)}</select></label>
       <label data-t="tci">TCI address
         <input name="url" value="${esc(c.url || "ws://127.0.0.1:50001")}" placeholder="ws://127.0.0.1:50001"></label>
-      <label data-t="rigctld zz yaesu ts2000" data-c="net">Address (host:port)
+      <label data-t="rigctld zz yaesu ts2000 icom" data-c="net">Address (host:port)
         <input name="address" value="${esc(c.address || "")}"></label>
-      <label data-t="zz yaesu ts2000" data-c="serial">Serial port
+      <label data-t="zz yaesu ts2000 icom" data-c="serial">Serial port
         <select name="sport">${serialOpts.length ? opts(serialOpts, c.serial?.port) : '<option value="">no serial port found</option>'}</select></label>
-      <label data-t="zz yaesu ts2000" data-c="serial">Baud rate
+      <label data-t="zz yaesu ts2000 icom" data-c="serial">Baud rate
         <select name="baud">${opts(BAUDS.map((b) => [b, b]), c.serial?.baud || "")}</select></label>
+      <label data-t="icom">CI-V address (hex)
+        <select name="civ">${opts([["94", "94 – IC-7300"], ["A4", "A4 – IC-705"], ["A2", "A2 – IC-9700"], ["98", "98 – IC-7610"], ["AC", "AC – IC-905"], ["88", "88 – IC-7100"], ["A6", "A6 – IC-7300MK2 / other"]].concat(c.civ_address && !["94","A4","A2","98","AC","88","A6"].includes(c.civ_address.toUpperCase()) ? [[c.civ_address, c.civ_address]] : []), (c.civ_address || "94").toUpperCase())}</select></label>
+      <label data-t="icom">Full power (W)
+        <input name="max_power" type="number" min="1" max="2000" value="${esc(c.max_power_w || 100)}"></label>
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
       <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
@@ -1238,6 +1255,7 @@ function openRadioForm(name, cfg) {
         <input name="base_url" value="${esc(c.base_url || "http://127.0.0.1:8080")}"></label>
       <p class="note" data-t="zz">In Thetis: Setup → CAT Control → enable TCP/IP CAT and use its port here.</p>
       <p class="note" data-t="yaesu">Radio menu: CAT RATE must match the baud rate. Over the network: address and port of the CAT server, e.g. the ESP32 bridge on port 4533.</p>
+      <p class="note" data-t="icom">Radio menu (Set → Connectors → CI-V): the CI-V address and the baud rate must match; turn <b>CI-V Transceive</b> on so dial changes show at once. Over the network: a TCP bridge that passes CI-V bytes through (e.g. ser2net), not the Icom LAN/RS-BA1 protocol.</p>
       <p class="note" data-t="rigctld">Start Hamlib first, e.g. <code>rigctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4532.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
@@ -1249,7 +1267,9 @@ function openRadioForm(name, cfg) {
       <span class="msg"></span>
     </div>`;
   const sync = (changedType) => {
-    const t = f.type.value, cn = f.conn.value;
+    const t = f.type.value;
+    if (changedType && !editing && RADIO_TYPES[t].serial) f.conn.value = "serial";
+    const cn = f.conn.value;
     $$("[data-t]", f).forEach((el) => {
       const show = el.dataset.t.split(" ").includes(t) && (!el.dataset.c || el.dataset.c === cn);
       el.classList.toggle("hidden", !show);
@@ -1281,6 +1301,11 @@ function endpointFromForm(f) {
     case "rigctld": c.address = val("address"); break;
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
     case "http": c.base_url = val("base_url"); break;
+    case "icom":
+      c.civ_address = f.civ.value; c.max_power_w = Number(f.max_power.value) || 100;
+      if (f.conn.value === "serial") { c.serial = { port: f.sport.value, baud: Number(f.baud.value) }; c.address = null; }
+      else { c.address = val("address"); c.serial = null; }
+      break;
     default:
       c.dialect = rt.dialect;
       if (f.conn.value === "serial") { c.serial = { port: f.sport.value, baud: Number(f.baud.value) }; c.address = null; }

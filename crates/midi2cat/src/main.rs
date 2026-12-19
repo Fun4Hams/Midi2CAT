@@ -19,6 +19,7 @@ mod demo;
 mod endpoint_util;
 mod http_client;
 mod hub;
+mod icom_client;
 mod kenwood_client;
 mod mqtt_client;
 mod probe;

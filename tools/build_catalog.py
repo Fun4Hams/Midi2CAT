@@ -193,6 +193,46 @@ TCI_CMDS = [
     ("rx_antenna", "rx,0..2", "Zeus: receive antenna"),
 ]
 
+# --- Icom CI-V ------------------------------------------------------------------
+# Keys the icom endpoint supports (added to their kinds below).
+ICOM_KEYS = {
+    "rx1.vfo.a.freq", "rx1.mode", "volume", "rx1.rf_gain", "rx1.nr", "rx1.nb", "rx1.anf",
+    "rx1.split", "tx.ptt", "tx.drive", "rx1.meter.s", "tx.meter.power", "tx.meter.swr",
+}
+# Raw CI-V commands (hex: command, sub-command, data), as on the IC-7300,
+# IC-705, IC-9700 and IC-7610. Midi2CAT adds FE FE <radio> E0 … FD.
+ICOM = [
+    ("03", "Read the operating frequency", "", "answer: 5 BCD bytes, least significant first"),
+    ("05 nn nn nn nn nn", "Set the operating frequency", "", "5 BCD bytes, e.g. 05 00 40 07 14 00 = 14.074 MHz"),
+    ("04", "Read the mode and filter", "", "00 LSB, 01 USB, 02 AM, 03 CW, 04 RTTY, 05 FM, 07 CW-R, 08 RTTY-R"),
+    ("06 mm ff", "Set the mode (and filter 01..03)", "", "mode codes as 04"),
+    ("07 00 / 07 01", "Select VFO A / VFO B", "", ""),
+    ("07 B0", "Exchange main and sub (A/B swap)", "", ""),
+    ("0F 00 / 0F 01", "Split off / on", "0F", ""),
+    ("11 nn", "Attenuator (00 off, 20 = 20 dB)", "11", ""),
+    ("14 01 nn nn", "AF gain (volume)", "14 01", "0000..0255"),
+    ("14 02 nn nn", "RF gain", "14 02", "0000..0255"),
+    ("14 03 nn nn", "Squelch level", "14 03", "0000..0255"),
+    ("14 06 nn nn", "NR level", "14 06", "0000..0255"),
+    ("14 0A nn nn", "RF power", "14 0A", "0000..0255 = 0..100 %"),
+    ("14 0C nn nn", "CW keying speed", "14 0C", "0000..0255 = 6..48 WPM"),
+    ("14 12 nn nn", "NB level", "14 12", "0000..0255"),
+    ("15 02", "S-meter", "", "0000 = S0, 0120 = S9, 0241 = S9+60"),
+    ("15 11", "Power meter (TX)", "", "0000..0143 = 0..50 %, 0213 = 100 %"),
+    ("15 12", "SWR meter (TX)", "", "0000 = 1.0, 0048 = 1.5, 0080 = 2.0, 0120 = 3.0"),
+    ("16 02 nn", "Preamp (00 off, 01 P.AMP1, 02 P.AMP2)", "16 02", ""),
+    ("16 12 nn", "AGC (01 fast, 02 mid, 03 slow)", "16 12", ""),
+    ("16 22 nn", "Noise blanker off/on", "16 22", "00 / 01"),
+    ("16 40 nn", "Noise reduction off/on", "16 40", "00 / 01"),
+    ("16 41 nn", "Auto notch off/on", "16 41", "00 / 01"),
+    ("16 48 nn", "Manual notch off/on", "16 48", "00 / 01"),
+    ("1A 06 dd ff", "Data mode off/on (with filter)", "1A 06", "00 00 off, 01 01 on (D1)"),
+    ("1C 00 nn", "Transmit off/on", "1C 00", "00 receive, 01 transmit"),
+    ("1C 01 nn", "Antenna tuner: 00 off, 01 on, 02 tune", "1C 01", ""),
+    ("21 00 nn nn nn", "RIT frequency", "21 00", ""),
+    ("21 01 nn", "RIT off/on", "21 01", ""),
+]
+
 # --- Hamlib rigctld (raw) ----------------------------------------------------
 RIGCTLD = [
     ("F <Hz>", "Set frequency", "f"),
@@ -347,10 +387,11 @@ def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     data = {
-        "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in KEYS],
+        "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds + (["icom"] if k in ICOM_KEYS else [])} for k, d, v, kinds in KEYS],
         "tci": [{"cmd": c, "args": a, "desc": d, "usage": f"{c}:{a};" if a else f"{c};"} for c, a, d in TCI_CMDS],
         "cat": zz_commands(sys.argv[1]) + (yaesu_commands(sys.argv[2]) if len(sys.argv) > 2 else []),
         "rigctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in RIGCTLD],
+        "icom": [{"cmd": c, "desc": d, "read": r, "values": v} for c, d, r, v in ICOM],
     }
     with open(OUT, "w") as f:
         json.dump(data, f, indent=0, ensure_ascii=False)
@@ -358,4 +399,5 @@ def main():
     print(f"{OUT}: {len(data['keys'])} keys, {len(data['tci'])} TCI, {len(data['cat'])} CAT, {len(data['rigctld'])} rigctld")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,139 @@
+# Example profile: X-Touch One + Icom IC-7300 (CI-V).
+#
+# 1. Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
+#    hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
+#    the knob three times to confirm.
+# 2. Connect the IC-7300 by USB. In its menu (SET > Connectors > CI-V) set
+#    CI-V USB Baud Rate to 115200, CI-V Address to 94h and CI-V Transceive ON.
+#    Other Icoms work too: change civ_address (IC-705 A4, IC-9700 A2,
+#    IC-7610 98, IC-905 AC, IC-7100 88).
+# 3. cargo run -- run examples/icom-ic7300-xtouch-one.yaml --verbose
+#
+# Button numbers (CC 0..34) are listed by `cargo run -- monitor`; change
+# them to the buttons you like.
+
+name: Icom IC-7300 + X-Touch One
+
+surfaces:
+  xtouch1:
+    kind: midi
+    port: "X-Touch One"
+    profile: xtouch-one
+
+endpoints:
+  ic7300:
+    kind: icom
+    civ_address: "94"
+    max_power_w: 100
+    serial: { port: "/dev/tty.SLAB_USBtoUART", baud: 115200 }   # Windows: COM3, Linux: /dev/ttyUSB0
+    # or through a serial-to-network gateway such as ser2net:
+    # address: "192.168.1.50:4001"
+
+mappings:
+  # --- Tuning -------------------------------------------------------------
+  - name: Tune VFO A (jog wheel)
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: "radio.ic7300.rx1.vfo.a.freq"
+        mode_key: "radio.ic7300.rx1.mode"
+        # Step size per mode: `min` when turning slowly, growing up to `max`
+        # the faster you turn. Values snap to the `snap` grid (default: min).
+        # CW matches CWL/CWU, DIG matches DIGL/DIGU, FM matches NFM/WFM.
+        base:
+          default: { min: 10,    max: 5000 }      # SSB
+          CW:      { min: 1,     max: 500 }
+          DIG:     { min: 1,     max: 1000 }
+          AM:      { min: 100,   max: 10000, snap: 1000 }
+          SAM:     { min: 100,   max: 10000, snap: 1000 }
+          FM:      { min: 12500, max: 100000 }    # 12.5 kHz channel grid
+        snap: true
+        min: 0
+        # Turning speed in ticks per second: at or below `slow` the min step
+        # is used, at `fast` the max step. The X-Touch One jog wheel sends at
+        # most about 20 ticks per second.
+        acceleration: { slow: 4, fast: 16, curve: 1.5 }
+
+  # --- Encoder: RF gain, or drive while SHIFT is held ----------------------
+  - name: RF gain
+    when: "!var.shift"
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.ic7300.rx1.rf_gain", base: 0.02, min: 0, max: 1 } }
+
+  - name: Drive (with SHIFT)
+    when: "var.shift"
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.ic7300.tx.drive", base: 1, min: 0, max: 100 } }
+
+  - name: SHIFT (hold)
+    input: { surface: xtouch1, cc: 0 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "var.shift", value: "{pressed}" } }
+
+  # --- Fader: master volume with audio taper -------------------------------
+  - name: Volume
+    input: { surface: xtouch1, cc: 70 }
+    control:
+      kind: absolute
+      curve: { log: { range_db: 60 } }
+    action: { set: { key: "radio.ic7300.volume" } }
+
+  # --- Buttons -------------------------------------------------------------
+  - name: Mode
+    input: { surface: xtouch1, cc: 1 }
+    control: { kind: button }
+    action: { cycle: { key: "radio.ic7300.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+
+  - name: Noise reduction
+    input: { surface: xtouch1, cc: 2 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.ic7300.rx1.nr" }
+
+  - name: Noise blanker
+    input: { surface: xtouch1, cc: 3 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.ic7300.rx1.nb" }
+
+  - name: Auto notch
+    input: { surface: xtouch1, cc: 4 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.ic7300.rx1.anf" }
+
+  - name: Split
+    input: { surface: xtouch1, cc: 5 }
+    control: { kind: button, mode: latching }
+    action: { toggle: "radio.ic7300.rx1.split" }
+
+  - name: Start the antenna tuner
+    input: { surface: xtouch1, cc: 8 }
+    control: { kind: button }
+    action: { raw: { endpoint: ic7300, command: "1C 01 02" } }
+
+  - name: PTT (foot switch, only while held)
+    input: { surface: xtouch1, cc: 64 }
+    control: { kind: button, mode: momentary }
+    action: { set: { key: "radio.ic7300.tx.ptt", value: "{pressed}" } }
+
+feedback:
+  - { key: "radio.ic7300.rx1.nr",    output: { surface: xtouch1, led: { cc: 2 } } }
+  - { key: "radio.ic7300.rx1.nb",    output: { surface: xtouch1, led: { cc: 3 } } }
+  - { key: "radio.ic7300.rx1.anf",   output: { surface: xtouch1, led: { cc: 4 } } }
+  - { key: "radio.ic7300.rx1.split", output: { surface: xtouch1, led: { cc: 5 } } }
+  - { key: "var.shift",              output: { surface: xtouch1, led: { cc: 0 } } }
+  - { key: "radio.ic7300.tx.ptt",    output: { surface: xtouch1, led: { cc: 8 } } }
+  - key: "radio.ic7300.volume"
+    output: { surface: xtouch1, fader: { cc: 70, touch_note: 110, curve: { log: { range_db: 60 } } } }
+  - key: "radio.ic7300.rx1.meter.s"           # S1 = -121 dBm … S9+60 = -13 dBm
+    output: { surface: xtouch1, bar: { cc: 90, min: -121, max: -13 } }
+  - key: "radio.ic7300.rx1.vfo.a.freq"
+    output: { surface: xtouch1, display: segments }
+  # LCD: what the encoder controls; DRIVE while SHIFT is held
+  - text: "{radio.ic7300.rx1.mode}|{radio.ic7300.tx.drive:int} %"
+    when: "!var.shift"
+    output: { surface: xtouch1, display: lcd, color: cyan }
+  - text: "DRIVE|{radio.ic7300.tx.drive:int} %"
+    when: "var.shift"
+    output: { surface: xtouch1, display: lcd, color: red }
