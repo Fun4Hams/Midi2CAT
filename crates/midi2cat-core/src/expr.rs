@@ -10,6 +10,10 @@
 //!
 //! Templates: `{key}` or `{key:format}` with the formats `freq`
 //! (`14.074.000`), `int`, `0`…`3` (decimals) and `db` (amplitude → dB).
+//! `{= formula}` or `{= formula :format}` shows a calculated value.
+//!
+//! A condition that starts with `=` is a formula (see `formula`), e.g.
+//! `= {radio.x.tx.swr} > 2 and {radio.x.tx.ptt}`.
 //!
 //! Selector variables: `$name` in a key, condition or template stands for
 //! the value of `var.name`, e.g. `radio.$radio.rx1.vfo.a.freq` with
@@ -69,6 +73,9 @@ pub fn resolve_vars<'a>(text: &'a str, state: &StateStore) -> Cow<'a, str> {
 
 pub fn eval_condition(expr: &str, state: &StateStore) -> bool {
     let expr = expr.trim();
+    if crate::formula::is_formula(expr) {
+        return crate::formula::truthy(expr, state);
+    }
     for op in ["==", "!=", ">=", "<=", ">", "<"] {
         if let Some((lhs, rhs)) = expr.split_once(op) {
             let lhs = lhs.trim();
@@ -107,40 +114,116 @@ fn compare(v: &Value, op: &str, rhs: &str) -> bool {
     }
 }
 
+/// Keys a condition reads.
+pub fn condition_keys(cond: &str) -> Vec<String> {
+    if crate::formula::is_formula(cond) {
+        return crate::formula::keys(cond);
+    }
+    let c = cond.trim().trim_start_matches('!');
+    let end = c.find(|ch: char| "=!<> ".contains(ch)).unwrap_or(c.len());
+    vec![c[..end].to_string()]
+}
+
+/// The `{…}` parts of a template: (text before, inner, rest). Braces inside
+/// a `{= formula}` are matched, so `{= {a} + {b}}` is one part.
+fn next_part(t: &str) -> Option<(&str, &str, &str)> {
+    let start = t.find('{')?;
+    let mut depth = 0;
+    let mut quote: Option<char> = None;
+    for (i, ch) in t[start..].char_indices() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, '{') => depth += 1,
+            (None, '}') => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = start + i;
+                    return Some((&t[..start], &t[start + 1..end], &t[end + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A formula part `= expr :fmt`: the formula and its format, if the text
+/// after the last ':' outside braces and quotes is a known format.
+fn split_formula(inner: &str) -> (&str, Option<&str>) {
+    let mut depth = 0;
+    let mut quote: Option<char> = None;
+    let mut last = None;
+    for (i, ch) in inner.char_indices() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, '{') => depth += 1,
+            (None, '}') => depth -= 1,
+            (None, ':') if depth == 0 => last = Some(i),
+            _ => {}
+        }
+    }
+    if let Some(i) = last {
+        let f = inner[i + 1..].trim();
+        let known = matches!(f, "freq" | "int" | "db")
+            || (f.len() == 1 && f.as_bytes()[0].is_ascii_digit());
+        if known {
+            return (&inner[..i], Some(f));
+        }
+    }
+    (inner, None)
+}
+
 /// Keys referenced by a template.
 pub fn template_keys(template: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        let Some(end) = rest[start..].find('}') else {
-            break;
-        };
-        let inner = &rest[start + 1..start + end];
-        let key = inner.split(':').next().unwrap_or("").trim();
-        if !key.is_empty() {
-            keys.push(key.to_string());
+    while let Some((_, inner, after)) = next_part(rest) {
+        if crate::formula::is_formula(inner) {
+            keys.extend(crate::formula::keys(split_formula(inner).0));
+        } else {
+            let key = inner.split(':').next().unwrap_or("").trim();
+            if !key.is_empty() {
+                keys.push(key.to_string());
+            }
         }
-        rest = &rest[start + end + 1..];
+        rest = after;
     }
     keys
+}
+
+/// Check the formulas in a template.
+pub fn check_template(template: &str) -> Result<(), String> {
+    let mut rest = template;
+    while let Some((_, inner, after)) = next_part(rest) {
+        if crate::formula::is_formula(inner) {
+            crate::formula::check(split_formula(inner).0)?;
+        }
+        rest = after;
+    }
+    Ok(())
 }
 
 pub fn render_template(template: &str, state: &StateStore) -> String {
     let mut out = String::new();
     let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        out.push_str(&rest[..start]);
-        let Some(end) = rest[start..].find('}') else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let inner = &rest[start + 1..start + end];
-        let (key, fmt) = match inner.split_once(':') {
-            Some((k, f)) => (k.trim(), Some(f.trim())),
-            None => (inner.trim(), None),
-        };
-        out.push_str(&format_value(state.get(key), fmt));
-        rest = &rest[start + end + 1..];
+    while let Some((before, inner, after)) = next_part(rest) {
+        out.push_str(before);
+        if crate::formula::is_formula(inner) {
+            let (f, fmt) = split_formula(inner);
+            let v = crate::formula::eval(f, state, None).ok();
+            out.push_str(&format_value(v.as_ref(), fmt));
+        } else {
+            let (key, fmt) = match inner.split_once(':') {
+                Some((k, f)) => (k.trim(), Some(f.trim())),
+                None => (inner.trim(), None),
+            };
+            out.push_str(&format_value(state.get(key), fmt));
+        }
+        rest = after;
     }
     out.push_str(rest);
     out
@@ -189,6 +272,30 @@ mod tests {
         assert!(!eval_condition("!r.nr", &s));
         assert!(!eval_condition("missing", &s));
         assert!(eval_condition("!missing", &s));
+    }
+
+    #[test]
+    fn formulas_in_conditions_and_templates() {
+        let s = state();
+        assert!(eval_condition("= {r.swr} > 2 and {r.nr}", &s));
+        assert!(!eval_condition("= {r.swr} > 3", &s));
+        assert_eq!(
+            render_template(
+                "{= {r.freq} / 1000 :1} kHz, SWR {= round({r.swr}) :int}",
+                &s
+            ),
+            "7074.0 kHz, SWR 3"
+        );
+        assert_eq!(render_template("{= {r.missing} + 1}", &s), "--");
+        assert_eq!(render_template("{= \"a:b\" + 1}", &s), "a:b1");
+        assert_eq!(
+            template_keys("{r.freq:freq} {= {r.swr} * 2 :1}"),
+            vec!["r.freq", "r.swr"]
+        );
+        assert_eq!(condition_keys("= {a.b} > {c.d}"), vec!["a.b", "c.d"]);
+        assert_eq!(condition_keys("!a.b"), vec!["a.b"]);
+        assert!(check_template("{= 1 +}").is_err());
+        assert!(check_template("{a.b} {= 1 + 2 :int}").is_ok());
     }
 
     #[test]

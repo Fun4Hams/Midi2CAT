@@ -164,6 +164,50 @@ a Yaesu FTX-1 in step with it. Details:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#39-sync-between-radios).
 
 
+## Formulas
+
+A text that starts with `=` is a formula: it calculates a value from other
+values. Formulas work in `set` values, sync rules, conditions (`when:`,
+`on_when:`, `blink_when:`) and display texts:
+
+```yaml
+sync:
+  # 2 m transverter with a 28 MHz IF: the IF radio follows the 2 m radio.
+  - { from: radio.ic9700.rx1.vfo.a.freq, to: radio.ftx1.rx1.vfo.a.freq, formula: "= value - 116000000" }
+
+mappings:
+  - name: Jump to the IF
+    input: { surface: x1, cc: 7 }
+    control: { kind: button }
+    action: { set: { key: radio.ftx1.rx1.vfo.a.freq, value: "= {radio.ftx1.rx1.vfo.a.freq} + 455000" } }
+  - name: Drive, at most 50 %
+    input: { surface: x1, cc: 70 }
+    control: { kind: absolute }
+    action: { set: { key: radio.ftx1.tx.drive, value: "= round(value * 50)" } }
+
+feedback:
+  - text: "{= {radio.ftx1.rx1.vfo.a.freq} / 1000 :1} kHz|SWR {= round({radio.ftx1.tx.swr}, 1)}"
+    output: { surface: x1, display: lcd }
+  - key: radio.ftx1.tx.ptt
+    output: { surface: x1, led: { cc: 0, blink_when: "= {radio.ftx1.tx.swr} > 2 and {radio.ftx1.tx.ptt}" } }
+```
+
+- `{key}` is the current value of a state key (`$radio` works inside);
+  `value` is the incoming value: the control's value in a `set`, the copied
+  value in a sync rule.
+- Numbers (`1e6` too), text in quotes, `true`/`false`; `+ - * / %`, `^`
+  (power), `== != < > <= >=` (text is compared without case), `and`/`&&`,
+  `or`/`||`, `not`/`!`, parentheses. `+` joins text when one side is text.
+- Functions: `min`, `max`, `abs`, `round(x)` or `round(x, decimals)`, `floor`,
+  `ceil`, `trunc`, `sqrt`, `log10`, `ln`, `exp`, `clamp(x, lo, hi)`,
+  `if(condition, a, b)`, `db(x)`, `number(x)`, `text(x)`, `has({key})`.
+- In a display text write `{= formula}` or `{= formula :format}` with the
+  formats `freq`, `int`, `0`…`3` and `db`.
+- A formula that reads a key without a value has no result: a condition is
+  false, a display shows `--`, a `set` does nothing. Mistakes in a formula
+  are reported when the profile is checked. A sync rule with a formula works
+  one way; add a second rule (e.g. `= value + 116000000`) for the way back.
+
 ## Band switching and automations
 
 Every radio reports its band as `radio.<name>.rx1.band` (`160m` … `10m`,

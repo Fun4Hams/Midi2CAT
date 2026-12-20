@@ -781,4 +781,19 @@ feedback:
         assert!(set_server_listen(base, "everywhere").is_err());
         assert!(set_server_listen(base, "0.0.0.0").is_err());
     }
+
+    #[test]
+    fn formulas_survive_a_round_trip() {
+        let src = "name: t\nsurfaces:\n  x: { kind: midi, port: X }\nmappings:\n  - input: { surface: x, cc: 1 }\n    control: { kind: button }\n    action: { set: { key: radio.a.x, value: \"= max({radio.a.y}, 1) + ': q'\" } }\n";
+        let m = Profile::from_yaml(src).unwrap().mappings.remove(0);
+        let text =
+            insert_mapping("name: t\nsurfaces:\n  x: { kind: midi, port: X }\n", &m).unwrap();
+        let p = Profile::from_yaml(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        match &p.mappings[0].action {
+            Action::Set { value, .. } => {
+                assert_eq!(value.as_deref(), Some("= max({radio.a.y}, 1) + ': q'"))
+            }
+            a => panic!("{a:?}"),
+        }
+    }
 }

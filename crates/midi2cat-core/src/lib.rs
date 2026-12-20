@@ -12,6 +12,7 @@ pub mod curve;
 pub mod encoder;
 pub mod engine;
 pub mod expr;
+pub mod formula;
 pub mod icom;
 pub mod kenwood;
 pub mod logger;
