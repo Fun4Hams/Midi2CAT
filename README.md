@@ -3,7 +3,8 @@
 A standalone bridge between physical MIDI controllers and radios.
 Midi2CAT maps any MIDI input to any radio command (TCI, Hamlib rigctld,
 Kenwood/Thetis/Yaesu CAT and Icom CI-V over TCP or serial, Hamlib rotctld
-for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call, and
+for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call,
+reports radios to Wavelog, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
@@ -18,7 +19,7 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > momentary/latching buttons, layers, LED/fader/meter/display feedback);
 > endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld and rotctld,
 > Kenwood, Thetis ZZ, Yaesu CAT and Icom CI-V (TCP and serial), 4O3A Antenna Genius,
-> N1MM Logger+ / DXLog.net broadcasts, MQTT and HTTP; a REST API;
+> N1MM Logger+ / DXLog.net broadcasts, Wavelog, MQTT and HTTP; a REST API;
 > X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl); the web UI
 > with MIDI-learn; autostart on macOS, Linux and Windows.
 
@@ -265,6 +266,62 @@ computer running Midi2CAT with port 12060. For the rotor, point N1MM Rotor at
 port 12040. Several programs on one computer can listen to the same port.
 `examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
 and the call, QSO count and heading on its display.
+
+## Wavelog
+
+A `wavelog` endpoint does what WaveLogGate does, for several radios and
+several Wavelog accounts at once:
+
+- **Radio → Wavelog.** Each radio's frequency, mode and split (and its power
+  if you give a formula) go to every account it is assigned to, at most once a
+  second while you turn the dial, and again every 5 minutes so Wavelog keeps
+  the radio. The QSO entry form and the bandmap then follow the radio.
+- **Wavelog → radio (QSY).** Clicking a spot or a frequency in Wavelog tunes
+  the radio you picked there.
+- **Switching at runtime.** Which radio reports to which account is the key
+  `assign.<radio>` (a comma list). The Overview shows each account as a
+  button to switch it on or off; a controller button, an automation or MQTT can
+  set it too.
+
+```yaml
+endpoints:
+  ftx1:   { kind: kenwood, dialect: yaesu, address: "192.168.1.20:4533" }
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  wavelog:
+    kind: wavelog
+    url: https://log.example.org          # /index.php is added
+    accounts:
+      dl1abc: { token: wl2_xxxxxxxx }      # API v2 key (radio:write scope)
+      club:   { token: 0123456789abcdef }  # API v1 key (read+write)
+    radios:
+      ftx1:   { accounts: [dl1abc], name: "FTX-1", power: "= {radio.ftx1.tx.power}" }
+      thetis: { accounts: [dl1abc, club] }
+    qsy_listen: 127.0.0.1:54321           # default; "off" turns QSY off
+
+mappings:   # a button moves the FTX-1 between the two accounts
+  - name: FTX-1 to the club log
+    input: { surface: xtouch, cc: 1 }
+    control: { kind: button }
+    action: { cycle: { key: radio.wavelog.assign.ftx1, values: [dl1abc, club] } }
+```
+
+Both Wavelog APIs work, chosen by the key: `wl2_…` keys use API v2 (token in
+the Authorization header), other keys API v1, like WaveLogGate. **Test
+connection** in the Devices tab checks every key: a v1 key needs read+write
+rights, a v2 key the `radio:write` scope.
+
+For QSY, Wavelog's page in your browser calls `<cat_url>/<Hz>/<mode>`, where
+`cat_url` is stored with each radio in Wavelog. Midi2CAT answers on
+`qsy_listen` under `/<radio>`, e.g. `http://127.0.0.1:54321/ftx1`. With a v1
+key Midi2CAT registers this address itself. With a v2 key, which cannot set
+it, enter it in Wavelog's radio settings; the state key `cat_url.<radio>`
+shows it. The default address only works in a browser on the computer that
+runs Midi2CAT. For other computers, listen on `0.0.0.0:54321`, set `cat_url`
+to an address they reach and set a `qsy_secret`, which then comes first in the
+path. An HTTPS Wavelog page may not call plain `http://` on another
+computer; serve the QSY port through your reverse proxy with HTTPS (see
+below) in that case. A QSY never transmits: it only sets the frequency and
+the mode.
 
 ## Web UI
 

@@ -24,4 +24,5 @@ pub mod starter;
 pub mod state;
 pub mod streamdeck;
 pub mod tci;
+pub mod wavelog;
 pub mod xtouch;

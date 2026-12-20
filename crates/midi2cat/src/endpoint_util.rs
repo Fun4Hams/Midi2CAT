@@ -34,7 +34,9 @@ pub fn coalesce(cmds: impl IntoIterator<Item = EndpointCmd>) -> Batch {
             }
             EndpointCmd::Raw(r) => raws.push(r),
             // Not used by the radio endpoints.
-            EndpointCmd::Publish { .. } | EndpointCmd::Http { .. } => {}
+            EndpointCmd::Publish { .. }
+            | EndpointCmd::Http { .. }
+            | EndpointCmd::Observe { .. } => {}
         }
     }
     let sets = order
@@ -54,6 +56,24 @@ pub fn drain(first: Option<EndpointCmd>, rx: &mut UnboundedReceiver<EndpointCmd>
         all.push(c);
     }
     coalesce(all)
+}
+
+/// Make HTTPS work for reqwest clients (Wavelog). ring builds on every
+/// platform without extra tools; post-quantum key exchange is not needed
+/// here. Safe to call more than once.
+pub fn ensure_tls() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Stops a helper task when the endpoint task that started it ends
+/// (a profile reload aborts the endpoint task, not what it spawned).
+pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Sends events tagged with the endpoint name.

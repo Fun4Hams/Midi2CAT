@@ -22,13 +22,14 @@ pub async fn run(
     let rep = Reporter::new(&name, "radio", events);
     let qsos = Arc::new(AtomicU64::new(0));
     rep.state("qsos", Value::Number(0.0));
+    let mut _listeners = Vec::new();
     for addr in listen {
-        tokio::spawn(listen_on(
+        _listeners.push(crate::endpoint_util::AbortOnDrop(tokio::spawn(listen_on(
             addr,
             my_locator.clone(),
             rep.clone(),
             qsos.clone(),
-        ));
+        ))));
     }
     // Nothing to send: keep the queue empty.
     while let Some(c) = cmds.recv().await {

@@ -436,6 +436,10 @@ AG_KEYS = [
     ('entry.bearing', 'Logger: bearing to the call being entered, from its locator and my_locator (read only)', 'degrees', ['logger']),
     ('rotor.az', "Logger: heading N1MM Rotor asks for (read only); sync it to a rotator's rot.target.az", 'degrees', ['logger']),
     ('rotor.stop', 'Logger: N1MM Rotor asked to stop (read only)', 'true/false', ['logger']),
+    ('assign.<radio>', 'Wavelog: the accounts this radio reports to, a comma list (settable at runtime; empty = none)', 'e.g. dl1abc,club', ['wavelog']),
+    ('account.<name>.ok', 'Wavelog: the last update to this account worked (read only)', 'true/false', ['wavelog']),
+    ('cat_url.<radio>', 'Wavelog: the QSY address of this radio, to enter in Wavelog for v2 keys (read only)', 'URL', ['wavelog']),
+    ('qsy', 'Wavelog: the last QSY request from Wavelog (read only)', 'e.g. ftx1 14074000 USB', ['wavelog']),
 ]
 
 

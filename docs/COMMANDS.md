@@ -252,6 +252,24 @@ address or a list (default `0.0.0.0:12060` for the broadcasts and
 Bearings are great-circle bearings from `my_locator` to the station's
 locator (4, 6 or 8 characters), in whole degrees.
 
+## Wavelog (`kind: wavelog`)
+
+Reports radios to Wavelog accounts and takes QSY requests. Keys of the
+endpoint itself:
+
+| Key | Notes |
+|---|---|
+| `assign.<radio>` | accounts the radio reports to, a comma list; settable (empty = none) |
+| `account.<name>.ok` | the last update to that account worked |
+| `cat_url.<radio>` | the QSY address of the radio, to enter in Wavelog for v2 keys |
+| `qsy` | the last QSY request, e.g. `ftx1 14074000 USB` |
+
+What is sent, per radio: `rx1.vfo.a.freq` as `frequency` and `rx1.mode` as
+`mode` (DIGU → PKTUSB, DIGL → PKTLSB, CWR → CW, SAM → AM, …). With `split`
+on, the radio transmits on `rx1.vfo.b.freq`: that is `frequency` and VFO A
+is `frequency_rx`. `power` is the radio's `power` formula, in W. A QSY
+`<Hz>/<mode>` sets `rx1.vfo.a.freq` and `rx1.mode` (`pktusb` → DIGU, …).
+
 ## The band and automations
 
 `rx1.band` (and `rx2.band`) of every radio is worked out from its VFO A

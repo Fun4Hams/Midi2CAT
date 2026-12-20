@@ -640,6 +640,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::Rotctld { .. } => "rotctld",
                         Endpoint::AntennaGenius { .. } => "antenna_genius",
                         Endpoint::Logger { .. } => "logger",
+                        Endpoint::Wavelog { .. } => "wavelog",
                         _ => "http",
                     },
                     serde_json::Value::Null,
@@ -1023,8 +1024,32 @@ async fn delete_user(State(api): State<Api>, Path(name): Path<String>) -> impl I
     )
 }
 
-async fn profile(State(api): State<Api>) -> Result<Json<serde_json::Value>, StatusCode> {
-    api.ask(ApiRequest::GetProfile).await.map(Json)
+async fn profile(
+    State(api): State<Api>,
+    Extension(who): Extension<Who>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let mut p = api.ask(ApiRequest::GetProfile).await?;
+    if who.role < Role::Admin {
+        hide_secrets(&mut p);
+    }
+    Ok(Json(p))
+}
+
+/// Blank out tokens and passwords (Wavelog, MQTT) for non-admins.
+fn hide_secrets(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if matches!(k.as_str(), "token" | "password" | "qsy_secret") && x.is_string() {
+                    *x = serde_json::Value::String("***".into());
+                } else {
+                    hide_secrets(x);
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(hide_secrets),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

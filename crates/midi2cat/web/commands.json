@@ -991,6 +991,38 @@
 "kinds": [
 "logger"
 ]
+},
+{
+"key": "assign.<radio>",
+"desc": "Wavelog: the accounts this radio reports to, a comma list (settable at runtime; empty = none)",
+"values": "e.g. dl1abc,club",
+"kinds": [
+"wavelog"
+]
+},
+{
+"key": "account.<name>.ok",
+"desc": "Wavelog: the last update to this account worked (read only)",
+"values": "true/false",
+"kinds": [
+"wavelog"
+]
+},
+{
+"key": "cat_url.<radio>",
+"desc": "Wavelog: the QSY address of this radio, to enter in Wavelog for v2 keys (read only)",
+"values": "URL",
+"kinds": [
+"wavelog"
+]
+},
+{
+"key": "qsy",
+"desc": "Wavelog: the last QSY request from Wavelog (read only)",
+"values": "e.g. ftx1 14074000 USB",
+"kinds": [
+"wavelog"
+]
 }
 ],
 "tci": [
