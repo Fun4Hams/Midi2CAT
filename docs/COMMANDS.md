@@ -232,6 +232,26 @@ Band names come from `band list`. The ports are read every `poll_ms` (500 ms)
 and after each change. Raw commands are sent without the `C<n>|` prefix, e.g.
 `raw: { endpoint: ag, command: "output set 1 state=1" }`.
 
+## Contest loggers (`kind: logger`)
+
+N1MM Logger+ / DXLog.net XML broadcasts over UDP, read only. `listen` is one
+address or a list (default `0.0.0.0:12060` for the broadcasts and
+`0.0.0.0:12040` for N1MM Rotor). `my_locator` gives the bearings.
+
+| Key | From | Notes |
+|---|---|---|
+| `radio1.freq`, `radio1.tx_freq` | `<RadioInfo>` | Hz (N1MM sends tens of Hz). `radio2.*` = second radio |
+| `radio1.mode`, `radio1.op`, `radio1.antenna` | `<RadioInfo>` | |
+| `radio1.running`, `radio1.transmitting`, `radio1.split` | `<RadioInfo>` | true/false; running = run, false = S&P |
+| `active_radio`, `focus_radio` | `<RadioInfo>` | 1 or 2 |
+| `entry.call`, `entry.grid`, `entry.prefix`, `entry.bearing` | `<lookupinfo>` | the call being entered |
+| `last.call`, `last.band`, `last.mode`, `last.grid`, `last.prefix`, `last.continent`, `last.run`, `last.bearing` | `<contactinfo>`, `<contactreplace>` | last logged QSO; an edit leaves out what it does not send |
+| `qsos` | `<contactinfo>` | QSOs logged since Midi2CAT started |
+| `rotor.az`, `rotor.name`, `rotor.stop` | `<N1MMRotor>` | the heading N1MM Rotor asks for |
+
+Bearings are great-circle bearings from `my_locator` to the station's
+locator (4, 6 or 8 characters), in whole degrees.
+
 ## The band and automations
 
 `rx1.band` (and `rx2.band`) of every radio is worked out from its VFO A

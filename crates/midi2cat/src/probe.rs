@@ -45,6 +45,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
+        Endpoint::Logger { listen, .. } => logger_udp(&listen.0),
         Endpoint::Kenwood {
             address,
             serial,
@@ -208,6 +209,31 @@ async fn antenna_genius(address: &str) -> Result<ProbeResult, String> {
             "{address} answered '{line}', not like an Antenna Genius (port 9007)"
         )),
     }
+}
+
+/// A logger only sends: check that its UDP ports can be opened.
+fn logger_udp(listen: &[String]) -> Result<ProbeResult, String> {
+    if listen.is_empty() {
+        return Err("no UDP address to listen on".into());
+    }
+    for a in listen {
+        let sa: std::net::SocketAddr = a
+            .parse()
+            .map_err(|_| format!("'{a}' is not an address like 0.0.0.0:12060"))?;
+        // The running bridge may already hold the port; that is fine.
+        if let Err(e) = std::net::UdpSocket::bind(sa) {
+            if e.kind() != std::io::ErrorKind::AddrInUse {
+                return Err(format!("cannot listen on UDP {a}: {e}"));
+            }
+        }
+    }
+    Ok(ok(
+        format!(
+            "ready to receive on UDP {}. In N1MM+ turn on Config > Broadcast Data (Radio, Contact, Lookup) to this computer",
+            listen.join(", ")
+        ),
+        None,
+    ))
 }
 
 /// Ask rotctld for the position.

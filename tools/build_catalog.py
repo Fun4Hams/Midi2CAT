@@ -419,6 +419,23 @@ AG_KEYS = [
     ('port.a.tx_on', 'Antenna Genius port A is transmitting (read only)', 'true/false', ['antenna_genius']),
     ('port.a.inhibit', 'Antenna Genius port A is blocked from transmitting (read only)', 'true/false', ['antenna_genius']),
     ('antenna.<n>', 'Name of Antenna Genius antenna n (read only)', 'text', ['antenna_genius']),
+    ('radio1.freq', 'Logger: frequency of radio 1 (read only); radio2.* = second radio (SO2R)', 'Hz', ['logger']),
+    ('radio1.tx_freq', 'Logger: transmit frequency of radio 1 (read only)', 'Hz', ['logger']),
+    ('radio1.mode', 'Logger: mode of radio 1 (read only)', 'e.g. CW, USB', ['logger']),
+    ('radio1.running', 'Logger: radio 1 is running (CQ) rather than search and pounce (read only)', 'true/false', ['logger']),
+    ('radio1.transmitting', 'Logger: radio 1 is transmitting (read only)', 'true/false', ['logger']),
+    ('radio1.split', 'Logger: radio 1 is in split (read only)', 'true/false', ['logger']),
+    ('radio1.antenna', 'Logger: antenna selected for radio 1 (read only)', 'number', ['logger']),
+    ('radio1.op', 'Logger: operator call at radio 1 (read only)', 'text', ['logger']),
+    ('active_radio', 'Logger: radio that transmits (read only)', '1 or 2', ['logger']),
+    ('focus_radio', 'Logger: radio with the keyboard focus (read only)', '1 or 2', ['logger']),
+    ('qsos', 'Logger: QSOs logged since Midi2CAT started (read only)', 'number', ['logger']),
+    ('last.call', 'Logger: call of the last logged QSO (read only); also last.band, last.mode, last.grid, last.prefix, last.continent, last.run', 'text', ['logger']),
+    ('last.bearing', 'Logger: bearing to the last logged station, from its locator and my_locator (read only)', 'degrees', ['logger']),
+    ('entry.call', 'Logger: call being entered (read only); also entry.grid, entry.prefix', 'text', ['logger']),
+    ('entry.bearing', 'Logger: bearing to the call being entered, from its locator and my_locator (read only)', 'degrees', ['logger']),
+    ('rotor.az', "Logger: heading N1MM Rotor asks for (read only); sync it to a rotator's rot.target.az", 'degrees', ['logger']),
+    ('rotor.stop', 'Logger: N1MM Rotor asked to stop (read only)', 'true/false', ['logger']),
 ]
 
 

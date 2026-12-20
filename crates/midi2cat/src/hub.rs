@@ -159,7 +159,7 @@ impl Hub {
             return;
         }
         let lower = msg.to_lowercase();
-        let up = if lower.starts_with("connected") {
+        let up = if lower.starts_with("connected") || lower.starts_with("listening") {
             true
         } else if lower.starts_with("disconnected")
             || lower.starts_with("waiting")

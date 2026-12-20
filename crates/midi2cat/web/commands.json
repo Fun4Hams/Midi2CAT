@@ -855,6 +855,142 @@
 "kinds": [
 "antenna_genius"
 ]
+},
+{
+"key": "radio1.freq",
+"desc": "Logger: frequency of radio 1 (read only); radio2.* = second radio (SO2R)",
+"values": "Hz",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.tx_freq",
+"desc": "Logger: transmit frequency of radio 1 (read only)",
+"values": "Hz",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.mode",
+"desc": "Logger: mode of radio 1 (read only)",
+"values": "e.g. CW, USB",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.running",
+"desc": "Logger: radio 1 is running (CQ) rather than search and pounce (read only)",
+"values": "true/false",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.transmitting",
+"desc": "Logger: radio 1 is transmitting (read only)",
+"values": "true/false",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.split",
+"desc": "Logger: radio 1 is in split (read only)",
+"values": "true/false",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.antenna",
+"desc": "Logger: antenna selected for radio 1 (read only)",
+"values": "number",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "radio1.op",
+"desc": "Logger: operator call at radio 1 (read only)",
+"values": "text",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "active_radio",
+"desc": "Logger: radio that transmits (read only)",
+"values": "1 or 2",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "focus_radio",
+"desc": "Logger: radio with the keyboard focus (read only)",
+"values": "1 or 2",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "qsos",
+"desc": "Logger: QSOs logged since Midi2CAT started (read only)",
+"values": "number",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "last.call",
+"desc": "Logger: call of the last logged QSO (read only); also last.band, last.mode, last.grid, last.prefix, last.continent, last.run",
+"values": "text",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "last.bearing",
+"desc": "Logger: bearing to the last logged station, from its locator and my_locator (read only)",
+"values": "degrees",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "entry.call",
+"desc": "Logger: call being entered (read only); also entry.grid, entry.prefix",
+"values": "text",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "entry.bearing",
+"desc": "Logger: bearing to the call being entered, from its locator and my_locator (read only)",
+"values": "degrees",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "rotor.az",
+"desc": "Logger: heading N1MM Rotor asks for (read only); sync it to a rotator's rot.target.az",
+"values": "degrees",
+"kinds": [
+"logger"
+]
+},
+{
+"key": "rotor.stop",
+"desc": "Logger: N1MM Rotor asked to stop (read only)",
+"values": "true/false",
+"kinds": [
+"logger"
+]
 }
 ],
 "tci": [

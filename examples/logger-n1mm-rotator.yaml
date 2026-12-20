@@ -1,0 +1,71 @@
+# Example profile: N1MM Logger+ (or DXLog.net) turns the rotator, and an
+# X-Touch One shows the contest at a glance.
+#
+# 1. N1MM+: Config > Configure Ports, Mode Control, Winkey, etc. >
+#    Broadcast Data: tick Radio, Contacts and Lookup, and enter this
+#    computer's address with port 12060 (127.0.0.1:12060 on the same PC).
+#    For the rotor, start N1MM Rotor and point it at this computer, port 12040
+#    (or use the bearing from the call being entered, see below).
+# 2. Start Hamlib's rotator daemon, e.g. rotctld -m 603 -r COM5 -s 9600
+# 3. Put the X-Touch One into "CChgRel" mode (display shows "Cr").
+# 4. midi2cat run examples/logger-n1mm-rotator.yaml --verbose
+#
+# Button 1 switches "follow the logger" on and off (its LED shows the state).
+# The LCD shows the call being worked, the QSO count and the heading.
+
+name: N1MM+ logger + rotator + X-Touch One
+
+surfaces:
+  xtouch1:
+    kind: midi
+    port: "X-Touch One"
+    profile: xtouch-one
+
+endpoints:
+  n1mm:
+    kind: logger
+    # Default: both ports. A list or a single address.
+    listen: ["0.0.0.0:12060", "0.0.0.0:12040"]
+    # Your locator: gives entry.bearing and last.bearing.
+    my_locator: JN58td
+  rotor:
+    kind: rotctld
+    address: "127.0.0.1:4533"
+
+sync:
+  # N1MM Rotor's "turn to" commands move the rotator while follow is on.
+  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.az, when: var.follow }
+  # Instead (no N1MM Rotor): turn to the station being entered.
+  # - { from: radio.n1mm.entry.bearing, to: radio.rotor.rot.target.az, when: var.follow }
+
+mappings:
+  - name: Follow the logger
+    input: { surface: xtouch1, cc: 0 }
+    control: { kind: button }
+    action: { toggle: var.follow }
+
+  - name: Stop the rotator
+    input: { surface: xtouch1, cc: 1 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.stop", value: true } }
+
+  - name: Turn by hand (jog wheel)
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: "radio.rotor.rot.target.az"
+        base: { min: 1, max: 15 }
+        snap: true
+        min: 0
+        max: 450
+        acceleration: { slow: 4, fast: 16, curve: 1.5 }
+
+feedback:
+  - { key: var.follow, output: { surface: xtouch1, led: { cc: 0 } } }
+  - { key: "radio.rotor.rot.moving", output: { surface: xtouch1, led: { cc: 1 } } }
+  - text: "{radio.n1mm.last.call}|{radio.n1mm.qsos:int} Q {radio.rotor.rot.az:int}"
+    output: { surface: xtouch1, display: lcd, color: cyan }
+  - text: "{radio.n1mm.entry.call}|{radio.n1mm.qsos:int} Q {radio.rotor.rot.az:int}"
+    when: "radio.n1mm.entry.call != ''"
+    output: { surface: xtouch1, display: lcd, color: yellow }
