@@ -1379,12 +1379,15 @@ function openRadioForm(name, cfg) {
       <label data-t="wavelog">Accounts, one per line: <code>name = API key</code> (wl2_… for API v2)
         <textarea name="wl_accounts" rows="3" spellcheck="false" placeholder="dl1abc = wl2_…">${esc(Object.entries(c.accounts || {}).map(([n, a]) => `${n} = ${a.token}`).join("\n"))}</textarea></label>
       <div data-t="wavelog" class="wl-radios">${wavelogRadioRows(name, c)}</div>
-      <label data-t="wavelog">QSY: listen on (host:port, or off)
-        <input name="qsy_listen" value="${esc(c.qsy_listen || "127.0.0.1:54321")}"></label>
-      <label data-t="wavelog">QSY address Wavelog's page calls (optional)
-        <input name="cat_url" value="${esc(c.cat_url || "")}" placeholder="http://127.0.0.1:54321"></label>
-      <label data-t="wavelog">QSY secret (when reachable from the network)
-        <input name="qsy_secret" value="${esc(c.qsy_secret || "")}" pattern="[A-Za-z0-9_\-]*"></label>
+      <details data-t="wavelog" class="wl-adv" ${c.cat_url || c.qsy_secret || (c.qsy_listen && !/^127\.0\.0\.1:/.test(c.qsy_listen)) ? "open" : ""}>
+        <summary>QSY, advanced: only when Midi2CAT runs on another computer than your browser</summary>
+        <div class="wl-adv-grid">
+        <p class="note">Like WaveLogGate, Midi2CAT waits for clicks on spots at <code>127.0.0.1:${esc(qsyPort(name, c))}</code>; that works as it is when Wavelog is open in a browser on this computer. Each Wavelog entry gets its own port.</p>
+        <label>Listen on (host:port, or off) <input name="qsy_listen" value="${esc(c.qsy_listen || "127.0.0.1:" + qsyPort(name, c))}"></label>
+        <label>Address Wavelog's page calls <input name="cat_url" value="${esc(c.cat_url || "")}" placeholder="empty = http://127.0.0.1:${esc(qsyPort(name, c))}; else e.g. http://192.168.1.50:${esc(qsyPort(name, c))}"></label>
+        <label>Secret (needed when listening on 0.0.0.0) <input name="qsy_secret" value="${esc(c.qsy_secret || "")}" pattern="[A-Za-z0-9_\-]*"></label>
+        </div>
+      </details>
       <label data-t="wavelog" class="check"><input type="checkbox" name="insecure" ${c.insecure ? "checked" : ""}> Accept a self-signed certificate</label>
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
@@ -1444,6 +1447,19 @@ function openRadioForm(name, cfg) {
 
 /// One row per radio endpoint: the accounts it reports to, its name in
 /// Wavelog and an optional power formula.
+// The QSY port of a Wavelog entry: its own, else the first one from 54321
+// that no other Wavelog entry uses.
+function qsyPort(name, c) {
+  const own = /:(\d+)$/.exec(c?.qsy_listen || "");
+  if (own) return own[1];
+  const used = new Set(Object.entries(app.profile?.endpoints || {})
+    .filter(([n, e]) => n !== name && e.kind === "wavelog" && e.qsy_listen !== "off")
+    .map(([, e]) => (/:(\d+)$/.exec(e.qsy_listen || "127.0.0.1:54321") || [])[1]));
+  let p = 54321;
+  while (used.has(String(p))) p++;
+  return String(p);
+}
+
 function wavelogRadioRows(self, c) {
   const radios = Object.entries(app.profile?.endpoints || {})
     .filter(([n, e]) => n !== self && ["tci", "rigctld", "kenwood", "icom"].includes(e.kind))
@@ -1492,7 +1508,7 @@ function endpointFromForm(f) {
         const base = (dev.editing?.base?.radios || {})[row.dataset.wlRow] || {};
         c.radios[row.dataset.wlRow] = { ...base, accounts: accts, name: nm || null, power: pw || null };
       });
-      c.qsy_listen = val("qsy_listen") || "127.0.0.1:54321";
+      c.qsy_listen = val("qsy_listen") || "127.0.0.1:" + qsyPort(f.name?.value.trim(), {});
       c.cat_url = val("cat_url") || null;
       c.qsy_secret = val("qsy_secret") || null;
       c.insecure = f.insecure.checked;

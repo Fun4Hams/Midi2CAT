@@ -296,7 +296,8 @@ endpoints:
     radios:
       ftx1:   { accounts: [dl1abc], name: "FTX-1", power: "= {radio.ftx1.tx.power}" }
       thetis: { accounts: [dl1abc, club] }
-    qsy_listen: 127.0.0.1:54321           # default; "off" turns QSY off
+    qsy_listen: 127.0.0.1:54321           # default, as WaveLogGate; "off" turns QSY off
+                                          # a second Wavelog entry needs its own port, e.g. 54322
 
 mappings:   # a button moves the FTX-1 between the two accounts
   - name: FTX-1 to the club log
