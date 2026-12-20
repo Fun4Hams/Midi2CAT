@@ -231,6 +231,10 @@ pub fn render_template(template: &str, state: &StateStore) -> String {
 
 pub fn format_value(v: Option<&Value>, fmt: Option<&str>) -> String {
     let Some(v) = v else { return "--".into() };
+    // `true` / `false`, e.g. for a URL query that wants a boolean.
+    if fmt == Some("bool") {
+        return v.as_bool().to_string();
+    }
     match (fmt, v.as_f64()) {
         (Some("freq"), Some(n)) => crate::xtouch::format_frequency(n.max(0.0) as u64),
         (Some("int"), Some(n)) => format!("{}", n.round() as i64),
@@ -259,6 +263,16 @@ mod tests {
         s.set("r.nr", Value::Bool(true));
         s.set("r.freq", Value::Number(7_074_000.0));
         s
+    }
+
+    #[test]
+    fn bool_format() {
+        let mut st = state();
+        st.set("var.l", Value::Bool(false));
+        assert_eq!(
+            render_template("v={r.nr:bool}&w={var.l:bool}", &st),
+            "v=true&w=false"
+        );
     }
 
     #[test]

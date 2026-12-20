@@ -1043,10 +1043,13 @@ impl Engine {
                 let body = body.as_ref().map(|b| {
                     render_template(&b.replace("{value}", &fmt_ctx_value(ctx)), &self.state)
                 });
+                // The path may carry values too, e.g. `?value={var.light:bool}`.
+                let path =
+                    render_template(&path.replace("{value}", &fmt_ctx_value(ctx)), &self.state);
                 fx.push(Effect::Http {
                     endpoint: endpoint.clone(),
                     method: method.clone(),
-                    path: path.clone(),
+                    path,
                     body,
                 });
             }
@@ -1598,6 +1601,47 @@ feedback:
   - key: radio.sdr.tx.swr
     output: { surface: x1, led: { cc: 5, blink_when: "radio.sdr.tx.swr > 2" } }
 "#;
+
+    #[test]
+    fn http_path_toggles_a_value() {
+        let p = Profile::from_yaml(
+            r#"
+surfaces:
+  x: { kind: midi, port: X }
+endpoints:
+  home: { kind: http, base_url: "http://h" }
+mappings:
+  - input: { surface: x, cc: 5 }
+    control: { kind: button }
+    action:
+      macro:
+        - toggle: var.light
+        - http_request: { endpoint: home, path: "/set?item=L1&value={var.light:bool}" }
+"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(p);
+        let mut paths = Vec::new();
+        for (i, v) in [127u8, 0, 127, 0].into_iter().enumerate() {
+            let fx = e.handle_midi(
+                "x",
+                &MidiMessage::ControlChange {
+                    channel: 1,
+                    cc: 5,
+                    value: v,
+                },
+                i as f64,
+            );
+            paths.extend(fx.into_iter().filter_map(|f| match f {
+                Effect::Http { path, .. } => Some(path),
+                _ => None,
+            }));
+        }
+        assert_eq!(
+            paths,
+            ["/set?item=L1&value=true", "/set?item=L1&value=false"]
+        );
+    }
 
     #[test]
     fn min_step_from_a_key() {
