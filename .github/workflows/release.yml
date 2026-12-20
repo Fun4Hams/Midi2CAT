@@ -71,7 +71,10 @@ jobs:
           path: ${{ env.ASSET }}
 
   release:
-    if: github.ref_type == 'tag'
+    # Publish what was built even when a platform is missing (GitHub's
+    # macOS runners are sometimes not available and the job is cancelled);
+    # a re-run of the failed build adds the missing archive later.
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
     needs: build
     runs-on: ubuntu-latest
     steps:
