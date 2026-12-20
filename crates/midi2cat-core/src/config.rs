@@ -1174,6 +1174,23 @@ impl Profile {
                 errors.push("safety: max_drive must be 0..100".into());
             }
         }
+        // Each Wavelog entry needs its own QSY port.
+        let mut qsy_ports: BTreeMap<String, &str> = BTreeMap::new();
+        for (name, e) in &self.endpoints {
+            if let Endpoint::Wavelog { qsy_listen, .. } = e {
+                if qsy_listen == "off" {
+                    continue;
+                }
+                let port = qsy_listen.rsplit(':').next().unwrap_or("").to_string();
+                if let Some(other) = qsy_ports.get(&port) {
+                    errors.push(format!(
+                        "endpoint {name}: QSY port {port} is already used by endpoint {other}; give each Wavelog entry its own port"
+                    ));
+                } else {
+                    qsy_ports.insert(port, name);
+                }
+            }
+        }
         for (name, e) in &self.endpoints {
             if let Endpoint::Wavelog {
                 url,
@@ -1385,6 +1402,27 @@ mappings:
             }
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn wavelog_qsy_ports_must_differ() {
+        let y = |second: &str| {
+            format!(
+                r#"
+endpoints:
+  rig: {{ kind: tci, url: "ws://127.0.0.1:50001" }}
+  wl1: {{ kind: wavelog, url: "https://a.org", accounts: {{ me: {{ token: x }} }}, radios: {{ rig: {{ accounts: [me] }} }} }}
+  wl2: {{ kind: wavelog, url: "https://b.org", accounts: {{ me: {{ token: y }} }}, radios: {{ rig: {{ accounts: [me] }} }}{second} }}
+"#
+            )
+        };
+        let err = Profile::from_yaml(&y("")).unwrap_err().to_string();
+        assert!(
+            err.contains("QSY port 54321 is already used by endpoint wl1"),
+            "{err}"
+        );
+        assert!(Profile::from_yaml(&y(", qsy_listen: \"127.0.0.1:54322\"")).is_ok());
+        assert!(Profile::from_yaml(&y(", qsy_listen: \"off\"")).is_ok());
     }
 
     #[test]
