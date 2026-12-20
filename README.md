@@ -348,6 +348,10 @@ For a POST, use `method: POST`, give the parameters in `body`, and set
 `headers: { Content-Type: application/x-www-form-urlencoded }` on the endpoint.
 A device behind a login takes `username:` and `password:` on the endpoint
 (HTTP Basic auth).
+More examples (Tasmota, Shelly with read-back, Home Assistant with a token,
+form posts, a fader as dimmer): [examples/http-smarthome-xtouch-one.yaml](examples/http-smarthome-xtouch-one.yaml).
+A JSON body keeps its braces; only `{key}` placeholders are filled in.
+
 In the web UI: **Devices → Add radio or service → HTTP service** (URL, login,
 headers such as `Authorization: Bearer …`, values to read), and in a mapping
 **Do: HTTP request** with **Switch first** set to e.g. `var.light1`.

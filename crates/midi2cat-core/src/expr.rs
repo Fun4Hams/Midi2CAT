@@ -126,6 +126,13 @@ pub fn condition_keys(cond: &str) -> Vec<String> {
 
 /// The `{…}` parts of a template: (text before, inner, rest). Braces inside
 /// a `{= formula}` are matched, so `{= {a} + {b}}` is one part.
+/// A state key such as `radio.sdr.rx1.mode` or `var.light1`.
+fn is_key(k: &str) -> bool {
+    !k.is_empty()
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-$".contains(c))
+}
+
 fn next_part(t: &str) -> Option<(&str, &str, &str)> {
     let start = t.find('{')?;
     let mut depth = 0;
@@ -221,7 +228,15 @@ pub fn render_template(template: &str, state: &StateStore) -> String {
                 Some((k, f)) => (k.trim(), Some(f.trim())),
                 None => (inner.trim(), None),
             };
-            out.push_str(&format_value(state.get(key), fmt));
+            if is_key(key) {
+                out.push_str(&format_value(state.get(key), fmt));
+            } else {
+                // Not a placeholder, e.g. a JSON object in an HTTP body:
+                // keep the braces, fill in placeholders inside.
+                out.push('{');
+                out.push_str(&render_template(inner, state));
+                out.push('}');
+            }
         }
         rest = after;
     }
@@ -263,6 +278,20 @@ mod tests {
         s.set("r.nr", Value::Bool(true));
         s.set("r.freq", Value::Number(7_074_000.0));
         s
+    }
+
+    #[test]
+    fn json_braces_stay() {
+        let mut st = state();
+        st.set("var.dim", Value::Number(42.4));
+        assert_eq!(
+            render_template(
+                r#"{"entity_id": "light.x", "brightness_pct": {var.dim:int}}"#,
+                &st
+            ),
+            r#"{"entity_id": "light.x", "brightness_pct": 42}"#
+        );
+        assert_eq!(render_template(r#"{"on": true}"#, &st), r#"{"on": true}"#);
     }
 
     #[test]
