@@ -173,7 +173,8 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .dev-list .dev .title { font-weight: 600; }
 .dev-list .dev .title .kind { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
 .dev-list .dev .what { font: 12px var(--mono); color: #c9d1dc; word-break: break-all; }
-.dev-list .dev .why { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+.dev-list .dev .why { grid-column: 2 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.dev-list .dev .what { overflow-wrap: anywhere; min-width: 0; }
 .dev-list .dev .why.bad { color: var(--bad); }
 .dev-list .dev .why.wait { color: var(--accent); }
 .dev-list .dev .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }

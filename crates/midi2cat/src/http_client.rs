@@ -30,16 +30,21 @@ pub async fn run(
             return;
         }
     };
+    // Shown as the device status: red after a failed request, green again
+    // after the next one that works.
+    let failing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    rep.log(format!("ready: {base_url}"));
     let base = base_url.trim_end_matches('/').to_string();
     let url = move |path: &str| format!("{base}/{}", path.trim_start_matches('/'));
 
     for p in polls {
-        let (client, rep, url, headers, auth) = (
+        let (client, rep, url, headers, auth, failing) = (
             client.clone(),
             rep.clone(),
             url(&p.path),
             headers.clone(),
             auth.clone(),
+            failing.clone(),
         );
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(p.interval_ms.max(100)));
@@ -54,7 +59,15 @@ pub async fn run(
                     req = req.basic_auth(u, pw.as_deref());
                 }
                 match req.send().await {
+                    Ok(resp) if !resp.status().is_success() => {
+                        report(
+                            &rep,
+                            &failing,
+                            Some(format!("HTTP {} (GET {})", resp.status(), p.path)),
+                        );
+                    }
                     Ok(resp) => {
+                        report(&rep, &failing, None);
                         let Ok(body) = resp.text().await else {
                             continue;
                         };
@@ -89,7 +102,7 @@ pub async fn run(
         let m = reqwest::Method::from_bytes(method.to_ascii_uppercase().as_bytes())
             .unwrap_or(reqwest::Method::POST);
         rep.traffic(format!("-> {m} {u} {}", body.as_deref().unwrap_or("")));
-        let mut req = client.request(m, &u);
+        let mut req = client.request(m.clone(), &u);
         for (k, v) in &headers {
             req = req.header(k, v);
         }
@@ -99,13 +112,33 @@ pub async fn run(
         if let Some(b) = body {
             req = req.body(b);
         }
-        let rep = rep.clone();
+        let (rep, failing, what) = (rep.clone(), failing.clone(), format!("{m} {path}"));
         tokio::spawn(async move {
             match req.send().await {
-                Ok(r) if !r.status().is_success() => rep.log(format!("{u}: HTTP {}", r.status())),
-                Ok(_) => {}
-                Err(e) => rep.log(format!("{u}: {e}")),
+                Ok(r) if !r.status().is_success() => report(
+                    &rep,
+                    &failing,
+                    Some(format!("HTTP {} ({what})", r.status())),
+                ),
+                Ok(_) => report(&rep, &failing, None),
+                Err(e) => report(&rep, &failing, Some(format!("{e} ({what})"))),
             }
         });
+    }
+}
+
+/// Log a failed request, and the first one that works again after a failure.
+fn report(rep: &Reporter, failing: &std::sync::atomic::AtomicBool, err: Option<String>) {
+    use std::sync::atomic::Ordering;
+    match err {
+        Some(e) => {
+            failing.store(true, Ordering::Relaxed);
+            rep.log(format!("request failed: {e}"));
+        }
+        None => {
+            if failing.swap(false, Ordering::Relaxed) {
+                rep.log("ready: the last request worked");
+            }
+        }
     }
 }
