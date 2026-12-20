@@ -110,6 +110,11 @@ pub struct SyncRule {
     /// Rename values on the way, e.g. a mode one radio lacks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub map: BTreeMap<String, String>,
+    /// Calculate the copied value, e.g. a transverter offset:
+    /// `formula: "= value - 116000000"` (`value` is the source's value).
+    /// One way (`from` / `to`) only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
 }
 
 /// Run actions when a key changes, e.g.
@@ -967,6 +972,7 @@ impl Profile {
             self.check_action(&label, &m.action, &mut errors);
             if let Some(w) = &m.when {
                 self.check_vars(&label, w, &mut errors);
+                check_formula(&label, w, &mut errors);
             }
         }
         for (name, choices) in &self.selectors {
@@ -1033,6 +1039,12 @@ impl Profile {
             ];
             for t in texts.into_iter().flatten() {
                 self.check_vars("feedback", t, &mut errors);
+                check_formula("feedback", t, &mut errors);
+            }
+            if let Some(t) = &f.text {
+                if let Err(e) = crate::expr::check_template(t) {
+                    errors.push(format!("feedback: formula in '{t}': {e}"));
+                }
             }
         }
         for (i, r) in self.sync.iter().enumerate() {
@@ -1055,6 +1067,23 @@ impl Profile {
                     errors.push(format!("{label}: {src} is copied to itself"));
                 }
             }
+            if let Some(f) = &r.formula {
+                if !r.keys.is_empty() {
+                    errors.push(format!(
+                        "{label}: a formula works one way only; use from/to (and a second rule for the way back)"
+                    ));
+                }
+                if crate::formula::is_formula(f) {
+                    check_formula(&label, f, &mut errors);
+                } else {
+                    errors.push(format!(
+                        "{label}: formula must start with '=', e.g. \"= value + 1000\""
+                    ));
+                }
+            }
+            if let Some(w) = &r.when {
+                check_formula(&label, w, &mut errors);
+            }
         }
         for (i, a) in self.automations.iter().enumerate() {
             let label = a.label(i);
@@ -1067,6 +1096,12 @@ impl Profile {
             self.check_vars("automation", &a.on, &mut errors);
             if let Some(w) = &a.when {
                 self.check_vars("automation", w, &mut errors);
+                check_formula(&label, w, &mut errors);
+            }
+            for act in &a.actions {
+                if let Action::Set { value: Some(v), .. } = act {
+                    check_formula(&label, v, &mut errors);
+                }
             }
         }
         if let Some(t) = self.safety.ptt_timeout_s {
@@ -1111,6 +1146,9 @@ impl Profile {
     }
 
     fn check_action(&self, label: &str, a: &Action, errors: &mut Vec<String>) {
+        if let Action::Set { value: Some(v), .. } = a {
+            check_formula(label, v, errors);
+        }
         match a {
             Action::Set { key, .. } | Action::Toggle(key) | Action::Cycle { key, .. } => {
                 self.check_vars(label, key, errors)
@@ -1163,6 +1201,15 @@ impl Profile {
             } else if !self.endpoints.contains_key(ep) {
                 errors.push(format!("{label}: unknown endpoint '{ep}'"));
             }
+        }
+    }
+}
+
+/// A text that starts with `=` must be a valid formula.
+fn check_formula(label: &str, text: &str, errors: &mut Vec<String>) {
+    if crate::formula::is_formula(text) {
+        if let Err(e) = crate::formula::check(text) {
+            errors.push(format!("{label}: formula '{}': {e}", text.trim()));
         }
     }
 }

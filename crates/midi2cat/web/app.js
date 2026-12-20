@@ -865,7 +865,7 @@ function buildMapping() {
     // A button that sets one value (e.g. NR level 2) lights only while the
     // key has that value.
     const v = act === "set" ? f.value.value.trim() : "";
-    if (v && !v.startsWith("{")) led.on_when = `${key} == ${v}`;
+    if (v && !v.startsWith("{") && !v.startsWith("=")) led.on_when = `${key} == ${v}`;
     feedback = { key, output: { surface: g.input.surface, led } };
     if (input.channel) feedback.output.channel = input.channel;
   } else if (fbFader) {

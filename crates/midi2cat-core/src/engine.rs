@@ -16,7 +16,8 @@ use crate::curve::{Takeover, TakeoverState};
 use crate::encoder::StepRange;
 use crate::encoder::{snap, AccelerationConfig, Accelerator, RelativeDecoder};
 use crate::expr::{
-    eval_condition, format_value, render_template, resolve_vars, selector_vars, template_keys,
+    condition_keys, eval_condition, format_value, render_template, resolve_vars, selector_vars,
+    template_keys,
 };
 use crate::midi::MidiMessage;
 use crate::state::{StateStore, Value};
@@ -208,11 +209,11 @@ impl Engine {
                     deps.extend(template_keys(t));
                 }
                 if let Some(cond) = &f.when {
-                    deps.push(condition_key(cond));
+                    deps.extend(condition_keys(cond));
                 }
                 if let Some(led) = &f.output.led {
                     for cond in [&led.blink_when, &led.on_when].into_iter().flatten() {
-                        deps.push(condition_key(cond));
+                        deps.extend(condition_keys(cond));
                     }
                 }
                 // `radio.$radio.…` follows the selector: render again when
@@ -486,7 +487,10 @@ impl Engine {
                 .is_none_or(|c| eval_condition(c, &self.state));
             let turned_on = active
                 && !self.sync_on[i]
-                && rule.when.as_ref().is_some_and(|c| condition_key(c) == key);
+                && rule
+                    .when
+                    .as_ref()
+                    .is_some_and(|c| condition_keys(c).iter().any(|k| k == key));
             self.sync_on[i] = active;
             if !active {
                 continue;
@@ -507,10 +511,23 @@ impl Engine {
                 let Some(v) = self.state.get(src).map(mapped) else {
                     continue;
                 };
+                // `formula: "= value - 116000000"`, e.g. a transverter.
+                let v = match &rule.formula {
+                    Some(f) => match crate::formula::eval(f, &self.state, Some(&v)) {
+                        Ok(v) => v,
+                        Err(_) => continue,
+                    },
+                    None => v,
+                };
                 for t in targets {
                     // Equal after renaming counts as equal: SAM on one radio
                     // and AM on the other do not fight.
-                    if self.state.get(t).map(mapped).as_ref() != Some(&v) {
+                    let cur = self.state.get(t);
+                    let same = match &rule.formula {
+                        Some(_) => cur == Some(&v),
+                        None => cur.map(mapped).as_ref() == Some(&v),
+                    };
+                    if !same {
                         self.set_key(t, v.clone(), now, fx);
                     }
                 }
@@ -893,6 +910,17 @@ impl Engine {
                         Some(n) => Value::Number(n),
                         None => return,
                     },
+                    Some(t) if crate::formula::is_formula(t) => {
+                        let incoming = match ctx.value {
+                            Some(n) => Value::Number(n),
+                            None => Value::Number(ctx.ticks as f64),
+                        };
+                        match crate::formula::eval(t, &self.state, Some(&incoming)) {
+                            Ok(v) => v,
+                            // A key without a value yet: nothing to set.
+                            Err(_) => return,
+                        }
+                    }
                     Some(t) => parse_value_template(t, ctx),
                 };
                 self.set_key(key, v, ctx.now, fx);
@@ -1502,12 +1530,6 @@ fn uses_pressed(a: &Action) -> bool {
         Action::Macro(list) => list.iter().any(uses_pressed),
         _ => false,
     }
-}
-
-fn condition_key(cond: &str) -> String {
-    let c = cond.trim().trim_start_matches('!');
-    let end = c.find(|ch: char| "=!<> ".contains(ch)).unwrap_or(c.len());
-    c[..end].to_string()
 }
 
 fn fmt_ctx_value(ctx: Ctx) -> String {
@@ -2484,6 +2506,63 @@ mappings:
         e.handle_midi("x", &cc(2, 127), 7000.0);
         let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(400.0), 9000.0);
         assert!(synced(&fx).is_empty());
+    }
+
+    #[test]
+    fn sync_with_a_formula() {
+        // A 2 m transverter on a 28 MHz IF: the IF radio follows the 2 m dial.
+        let mut e = sync_engine(
+            "  - { from: radio.a.rx1.vfo.a.freq, to: radio.b.rx1.vfo.a.freq, formula: \"= value - 116000000\" }\n",
+        );
+        let fx = e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(144_300_000.0), 0.0);
+        assert_eq!(
+            synced(&fx),
+            vec![("radio.b.rx1.vfo.a.freq".into(), "28300000".into())]
+        );
+        let bad =
+            "name: t\nsync:\n  - { keys: [radio.a.x, radio.b.x], formula: \"= value * 2\" }\n";
+        assert!(Profile::from_yaml(bad).is_err());
+        let bad =
+            "name: t\nsync:\n  - { from: radio.a.x, to: radio.b.x, formula: \"= value *\" }\n";
+        assert!(Profile::from_yaml(bad).is_err());
+    }
+
+    #[test]
+    fn set_and_feedback_with_formulas() {
+        let text = "name: t
+surfaces:
+  x: { kind: midi, port: X }
+endpoints:
+  a: { kind: rigctld, address: \"h:1\" }
+mappings:
+  - input: { surface: x, cc: 1 }
+    control: { kind: button }
+    action: { set: { key: radio.a.rx1.vfo.a.freq, value: \"= {radio.a.rx1.vfo.a.freq} + 455000\" } }
+  - input: { surface: x, cc: 2 }
+    control: { kind: absolute }
+    action: { set: { key: radio.a.tx.drive, value: \"= round(value * 50)\" } }
+feedback:
+  - { text: \"{= {radio.a.rx1.vfo.a.freq} / 1000 :1}\", output: { surface: x, led: { cc: 9 } }, when: \"= {radio.a.tx.swr} < 3\" }
+";
+        let mut e = Engine::new(Profile::from_yaml(text).unwrap());
+        let cc = |n, v| MidiMessage::ControlChange {
+            channel: 1,
+            cc: n,
+            value: v,
+        };
+        // No frequency yet: nothing is set.
+        assert!(synced(&e.handle_midi("x", &cc(1, 127), 0.0)).is_empty());
+        e.handle_midi("x", &cc(1, 0), 10.0);
+        e.handle_state("radio.a.rx1.vfo.a.freq", Value::Number(7_000_000.0), 100.0);
+        let fx = e.handle_midi("x", &cc(1, 127), 200.0);
+        assert_eq!(
+            synced(&fx),
+            vec![("radio.a.rx1.vfo.a.freq".into(), "7455000".into())]
+        );
+        let fx = e.handle_midi("x", &cc(2, 127), 300.0);
+        assert_eq!(synced(&fx), vec![("radio.a.tx.drive".into(), "50".into())]);
+        let bad = text.replace("+ 455000", "+");
+        assert!(Profile::from_yaml(&bad).is_err());
     }
 
     #[test]
