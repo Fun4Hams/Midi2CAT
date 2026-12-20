@@ -17,7 +17,8 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > engine (jog wheels with per-mode step ranges and acceleration, log faders,
 > momentary/latching buttons, layers, LED/fader/meter/display feedback);
 > endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld and rotctld,
-> Kenwood, Thetis ZZ, Yaesu CAT and Icom CI-V (TCP and serial), MQTT and HTTP; a REST API;
+> Kenwood, Thetis ZZ, Yaesu CAT and Icom CI-V (TCP and serial), 4O3A Antenna Genius,
+> N1MM Logger+ / DXLog.net broadcasts, MQTT and HTTP; a REST API;
 > X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl); the web UI
 > with MIDI-learn; autostart on macOS, Linux and Windows.
 
@@ -192,6 +193,35 @@ automations:
 HTTP, macro), except `step`. An automation can never transmit: keys such as
 `tx.ptt` and `tx.tune` are refused when the profile is checked.
 `examples/band-antenna-switching.yaml` is a complete profile.
+
+## Contest loggers (N1MM Logger+, DXLog.net)
+
+A `logger` endpoint listens for the UDP broadcasts of N1MM Logger+ (and
+DXLog.net, which sends the same format). It only reads; nothing is sent to
+the logger. It gives the radio state as the logger sees it (`radio1.freq`,
+`radio1.mode`, `radio1.running` for run or S&P, …), the call being entered
+(`entry.call`, `entry.grid`), the last logged QSO (`last.call`, `last.band`,
+…), the number of QSOs logged since the start (`qsos`) and, with your
+locator, the bearing to the station (`entry.bearing`, `last.bearing`). The
+headings that N1MM Rotor asks for arrive as `rotor.az`, so a sync rule turns
+a rotctld rotator:
+
+```yaml
+endpoints:
+  n1mm: { kind: logger, my_locator: JN58td }   # listens on UDP 12060 and 12040
+  rotor: { kind: rotctld, address: "127.0.0.1:4533" }
+
+sync:
+  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.az, when: var.follow }
+```
+
+In N1MM+, open Config → Configure Ports, Mode Control, Winkey, etc. →
+Broadcast Data, tick Radio, Contacts and Lookup, and enter the address of the
+computer running Midi2CAT with port 12060. For the rotor, point N1MM Rotor at
+port 12040. Several programs on one computer can listen to the same port.
+`examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
+and the call, QSO count and heading on its display.
+
 ## Web UI
 
 While `midi2cat run` is running, open <http://127.0.0.1:8737/>.

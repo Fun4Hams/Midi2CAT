@@ -22,6 +22,7 @@ mod http_client;
 mod hub;
 mod icom_client;
 mod kenwood_client;
+mod logger_client;
 mod mqtt_client;
 mod probe;
 mod rigctld_client;

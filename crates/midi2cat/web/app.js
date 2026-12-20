@@ -159,7 +159,7 @@ function renderRadio() {
   radioTimer = setTimeout(() => {
     radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
-      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius"].includes(e.kind))
+      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "logger"].includes(e.kind))
       .map(([n]) => n);
     const el = $("#radio-summary");
     if (!radios.length) { el.innerHTML = '<p class="muted">No radio endpoints.</p>'; return; }
@@ -175,6 +175,16 @@ function renderRadio() {
             <div class="freq">${esc(g(`port.${p}.band`) || "no band")}</div><div class="tags">${tags.join("")}</div>`;
         });
         return `<div class="radio">${rows.join("") || `<div class="rname">${esc(r)}</div><div class="muted">waiting for values…</div>`}</div>`;
+      }
+      if (app.profile.endpoints[r].kind === "logger") {
+        const tags = [`<span class="tag">${Number(g("qsos") || 0)} QSOs</span>`];
+        const run = g("radio1.running");
+        if (run !== undefined) tags.push(`<span class="tag${isOn(run) ? " on" : ""}">${isOn(run) ? "RUN" : "S&amp;P"}</span>`);
+        if (g("rotor.az") !== undefined) tags.push(`<span class="tag">rotor ${Math.round(g("rotor.az"))}°</span>`);
+        const call = g("entry.call") || g("last.call");
+        const brg = g("entry.call") ? g("entry.bearing") : g("last.bearing");
+        return `<div class="radio"><div class="rname">${esc(r)} · logger</div>
+          <div class="freq">${call ? esc(call) + (brg !== undefined ? ` <span class="muted">${Math.round(brg)}°</span>` : "") : '<span class="muted">no QSO yet</span>'}</div><div class="tags">${tags.join("")}</div></div>`;
       }
       if (app.profile.endpoints[r].kind === "rotctld") {
         const az = g("rot.az"), el = g("rot.el"), taz = g("rot.target.az");
@@ -1064,6 +1074,7 @@ const RADIO_TYPES = {
   rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
   rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld" },
   antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius" },
+  logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger" },
   mqtt: { label: "MQTT broker", kind: "mqtt" },
   http: { label: "HTTP service", kind: "http" },
 };
@@ -1116,6 +1127,7 @@ function endpointSummary(c) {
     case "rigctld": return [label, c.address];
     case "rotctld": return [label, c.address];
     case "antenna_genius": return [label, c.address];
+    case "logger": return [label, "UDP " + [].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", ") + (c.my_locator ? `, ${c.my_locator}` : "")];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
@@ -1278,6 +1290,10 @@ function openRadioForm(name, cfg) {
         <select name="civ">${opts([["94", "94 – IC-7300"], ["A4", "A4 – IC-705"], ["A2", "A2 – IC-9700"], ["98", "98 – IC-7610"], ["AC", "AC – IC-905"], ["88", "88 – IC-7100"], ["A6", "A6 – IC-7300MK2 / other"]].concat(c.civ_address && !["94","A4","A2","98","AC","88","A6"].includes(c.civ_address.toUpperCase()) ? [[c.civ_address, c.civ_address]] : []), (c.civ_address || "94").toUpperCase())}</select></label>
       <label data-t="icom">Full power (W)
         <input name="max_power" type="number" min="1" max="2000" value="${esc(c.max_power_w || 100)}"></label>
+      <label data-t="logger">Listen on (UDP, comma separated)
+        <input name="listen" value="${esc([].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", "))}"></label>
+      <label data-t="logger">My locator (for bearings, optional)
+        <input name="my_locator" value="${esc(c.my_locator || "")}" placeholder="JN58td" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?"></label>
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
       <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
@@ -1290,6 +1306,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="rigctld">Start Hamlib first, e.g. <code>rigctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4532.</p>
       <p class="note" data-t="rotctld">Start Hamlib first, e.g. <code>rotctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4533. Map a knob or the jog wheel to <code>rot.target.az</code>, buttons to <code>rot.stop</code> or <code>rot.park</code>, and show <code>rot.az</code> on a display.</p>
       <p class="note" data-t="antenna_genius">The Antenna Genius listens on port 9007. To switch antennas with the band, add a sync rule from the radio's <code>rx1.band</code> to this switch's <code>port.a.band</code> in the profile (see Commands → keys); the Antenna Genius then picks the antennas you set up for that band.</p>
+      <p class="note" data-t="logger">In N1MM+: Config → Configure Ports… → Broadcast Data: tick Radio, Contacts and Lookup and add this computer's address with port 12060; for the rotor, run N1MM Rotor with this computer on port 12040. The logger is read only. To turn the antenna to the station being logged, add a sync rule from this endpoint's <code>rotor.az</code> (or <code>entry.bearing</code>) to the rotator's <code>rot.target.az</code>.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
     <div class="test hidden"></div>
@@ -1336,6 +1353,10 @@ function endpointFromForm(f) {
     case "rigctld": c.address = val("address"); break;
     case "rotctld": c.address = val("address"); break;
     case "antenna_genius": c.address = val("address"); break;
+    case "logger": {
+      const l = val("listen").split(/[\s,]+/).filter(Boolean);
+      c.listen = l.length === 1 ? l[0] : l; c.my_locator = val("my_locator") || null; break;
+    }
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
     case "http": c.base_url = val("base_url"); break;
     case "icom":

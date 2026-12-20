@@ -234,6 +234,16 @@ pub enum Endpoint {
         #[serde(default = "default_poll_ms")]
         poll_ms: u64,
     },
+    /// N1MM Logger+ / DXLog.net UDP broadcasts (read only). Keys are listed
+    /// in `midi2cat_core::logger`. `listen` is one address or a list; the
+    /// default takes N1MM's broadcasts (12060) and rotor commands (12040).
+    /// `my_locator` (e.g. JN58td) gives `last.bearing` / `entry.bearing`.
+    Logger {
+        #[serde(default = "default_logger_listen")]
+        listen: Surfaces,
+        #[serde(default)]
+        my_locator: Option<String>,
+    },
     /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
     /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,
     /// `rot.move` (CW, CCW, UP, DOWN), `rot.speed`.
@@ -390,6 +400,10 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         }
     }
     true
+}
+
+fn default_logger_listen() -> Surfaces {
+    Surfaces(vec!["0.0.0.0:12060".into(), "0.0.0.0:12040".into()])
 }
 
 fn default_poll_ms() -> u64 {
