@@ -192,6 +192,21 @@ impl Generation {
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
+                Endpoint::Rotctld {
+                    address,
+                    poll_ms,
+                    min_az,
+                    max_az,
+                    min_el,
+                    max_el,
+                } => tokio::spawn(crate::rotctld_client::run(
+                    name,
+                    address,
+                    poll_ms,
+                    [min_az, max_az, min_el, max_el],
+                    rx,
+                    ev,
+                )),
                 Endpoint::Icom {
                     address,
                     serial,

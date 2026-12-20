@@ -178,6 +178,24 @@ pub enum Endpoint {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<CommandSpec>,
     },
+    /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
+    /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,
+    /// `rot.move` (CW, CCW, UP, DOWN), `rot.speed`.
+    Rotctld {
+        address: String,
+        #[serde(default = "default_poll_ms")]
+        poll_ms: u64,
+        /// Limits in degrees; by default the rotator's own (from rotctld),
+        /// else 0..360 and 0..90.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_az: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_az: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_el: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_el: Option<f64>,
+    },
     /// Icom CI-V over a serial port (the radio's USB port) or a TCP bridge
     /// that passes CI-V bytes through (ser2net, a remote CI-V box).
     Icom {

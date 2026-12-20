@@ -43,6 +43,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
     match ep {
         Endpoint::Tci { url, .. } => tci(url).await,
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
+        Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::Kenwood {
             address,
             serial,
@@ -180,6 +181,41 @@ async fn rigctld(address: &str) -> Result<ProbeResult, String> {
     match line.parse::<f64>() {
         Ok(f) => Ok(ok("rigctld answers".into(), Some(f as u64))),
         Err(_) => Err(format!("rigctld answered '{line}' instead of a frequency")),
+    }
+}
+
+/// Ask rotctld for the position.
+async fn rotctld(address: &str) -> Result<ProbeResult, String> {
+    let s = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| explain(address, e))?;
+    let (r, mut w) = s.into_split();
+    w.write_all(b"+p\n").await.map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(r);
+    let mut lines = Vec::new();
+    loop {
+        let mut line = String::new();
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            reader.read_line(&mut line),
+        )
+        .await
+        .map_err(|_| format!("{address} accepted the connection but did not answer"))?
+        .map_err(|e| e.to_string())?;
+        if n == 0 || line.starts_with("RPRT") {
+            break;
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    match midi2cat_core::rotctl::parse_position(&lines) {
+        Some((az, el)) => Ok(ok(
+            format!("rotctld answers: azimuth {az:.0}°, elevation {el:.0}°"),
+            None,
+        )),
+        None => Err(format!(
+            "{address} answered '{}' instead of a position; is it rotctld (default port 4533)?",
+            lines.join(" ")
+        )),
     }
 }
 

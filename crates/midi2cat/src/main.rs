@@ -24,6 +24,7 @@ mod kenwood_client;
 mod mqtt_client;
 mod probe;
 mod rigctld_client;
+mod rotctld_client;
 mod runtime;
 mod service;
 #[cfg(feature = "streamdeck")]
