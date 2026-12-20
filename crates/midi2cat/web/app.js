@@ -574,7 +574,7 @@ function actionLabel(a) {
     case "raw": return `raw → ${v.endpoint}: ${v.command}`;
     case "mqtt_publish": return `MQTT → ${v.endpoint}: ${v.topic}`;
     case "http_request": return `HTTP ${v.method} ${v.endpoint}${v.path}`;
-    case "macro": return `macro (${v.length} actions)`;
+    case "macro": return toggleHttp(v) ? `toggle ${v[0].toggle}, HTTP ${v[1].http_request.method || "POST"} ${v[1].http_request.endpoint}${v[1].http_request.path}` : `macro (${v.length} actions)`;
     case "script": return "script";
     case "layer": return `layer → ${v.set}`;
     case "select": return `${v?.name || "radio"} → ${v?.to || "next"}`;
@@ -810,7 +810,7 @@ function updateForm() {
   $$("[data-act]", form).forEach((el) => el.classList.toggle("hidden", !el.dataset.act.split(" ").includes(act)));
   const g = app.learning?.guess;
   if (act === "select") fillSelectors();
-  const led = kind === "button" && (act === "toggle" || act === "set" || act === "select") && g && (g.input.note !== undefined || g.input.cc !== undefined);
+  const led = kind === "button" && (act === "toggle" || act === "set" || act === "select" || (act === "http_request" && f.http_toggle.value.trim())) && g && (g.input.note !== undefined || g.input.cc !== undefined);
   const fader = kind === "absolute" && act === "set" && g?.input.pitch_bend;
   $("[data-fb=led]", form).classList.toggle("hidden", !led);
   $("[data-fb=fader]", form).classList.toggle("hidden", !fader);
@@ -859,8 +859,13 @@ function buildMapping() {
     case "raw": action = { raw: { endpoint: f.endpoint.value, command: f.command.value } }; break;
     case "mqtt_publish": action = { mqtt_publish: { endpoint: f.endpoint.value, topic: f.topic.value, payload: f.payload.value } };
       if (f.retain.checked) action.mqtt_publish.retain = true; break;
-    case "http_request": action = { http_request: { endpoint: f.endpoint.value, method: f.method.value, path: f.path.value } };
-      if (f.body.value) action.http_request.body = f.body.value; break;
+    case "http_request": {
+      const req = { endpoint: f.endpoint.value, method: f.method.value, path: f.path.value };
+      if (f.body.value) req.body = f.body.value;
+      const sw = f.http_toggle.value.trim();
+      action = sw ? { macro: [{ toggle: sw }, { http_request: req }] } : { http_request: req };
+      break;
+    }
     case "layer": action = { layer: { set: f.layer.value } }; break;
     case "select": action = { select: { name: f.selector.value || "radio", to: f.select_to.value || "next" } }; break;
   }
@@ -882,6 +887,7 @@ function buildMapping() {
     feedback = { key: `var.${name}`, output: { surface: g.input.surface, led } };
     if (input.channel) feedback.output.channel = input.channel;
   } else if (fbLed) {
+    const key = act === "http_request" ? f.http_toggle.value.trim() : f.key.value.trim();
     const led = g.input.note !== undefined ? { note: g.input.note } : { cc: g.input.cc };
     // A button that sets one value (e.g. NR level 2) lights only while the
     // key has that value.
@@ -936,6 +942,11 @@ form.addEventListener("submit", async (e) => {
 const ACCEL_DEFAULT = { slow: 4, fast: 16, curve: 1.5, smoothing_ms: 120, hold_ms: 200 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// [toggle, http_request]: the form's "HTTP request" with "Switch first".
+function toggleHttp(list) {
+  return Array.isArray(list) && list.length === 2 && typeof list[0].toggle === "string" && list[1].http_request ? list : null;
+}
+
 // Can the form show this mapping without losing anything?
 function formable(m) {
   const c = m.control || {}, a = m.action || {};
@@ -947,7 +958,8 @@ function formable(m) {
   }
   if (c.kind === "relative" && typeof c.encoding === "object" && !c.encoding.inc_dec && !c.encoding.absolute_delta) return false;
   const [k, v] = Object.entries(a)[0] || [];
-  if (["macro", "script"].includes(k)) return false;
+  if (k === "macro" && !toggleHttp(v)) return false;
+  if (k === "script") return false;
   if (k === "step") {
     if (typeof v.base !== "number" || v.mode_key || v.snap) return false;
     if (v.acceleration && !same(v.acceleration, ACCEL_DEFAULT) && Object.keys(v.acceleration).length) return false;
@@ -973,7 +985,8 @@ function editMapping(name) {
   setFormMode();
   // Show the feedback that belongs to this control: it moves along when
   // the key changes (the server does that on save).
-  const key = Object.values(m.action)[0]?.key ?? (typeof Object.values(m.action)[0] === "string" ? Object.values(m.action)[0] : null);
+  const th = toggleHttp(m.action.macro);
+  const key = th ? th[0].toggle : Object.values(m.action)[0]?.key ?? (typeof Object.values(m.action)[0] === "string" ? Object.values(m.action)[0] : null);
   const surfaces = [].concat(i.surface);
   const fbs = (app.profile?.feedback || []).filter((fb) =>
     key && fb.key === key && [].concat(fb.output.surface).some((s) => surfaces.includes(s)));
@@ -983,7 +996,9 @@ function editMapping(name) {
     : "");
   form.reset();
   fillEndpoints();
-  const f = form.elements, c = m.control, [k, v] = Object.entries(m.action)[0];
+  const f = form.elements, c = m.control;
+  let [k, v] = Object.entries(m.action)[0];
+  if (th) { k = "http_request"; v = th[1].http_request; f.http_toggle.value = th[0].toggle; }
   f.name.value = m.name;
   f.match_channel.checked = !!i.channel;
   f.kind.value = c.kind;
@@ -1009,7 +1024,7 @@ function editMapping(name) {
     case "cycle": f.key.value = v.key; f.values.value = v.values.join(", "); break;
     case "raw": f.endpoint.value = v.endpoint; f.command.value = v.command; break;
     case "mqtt_publish": f.endpoint.value = v.endpoint; f.topic.value = v.topic; f.payload.value = v.payload; f.retain.checked = !!v.retain; break;
-    case "http_request": f.endpoint.value = v.endpoint; f.method.value = v.method; f.path.value = v.path; f.body.value = v.body ?? ""; break;
+    case "http_request": f.endpoint.value = v.endpoint; f.method.value = v.method || "POST"; f.path.value = v.path; f.body.value = v.body ?? ""; break;
     case "layer": f.layer.value = v.set; break;
     case "select":
       fillSelectors(); f.selector.value = v?.name || "radio";
@@ -1379,6 +1394,11 @@ function openRadioForm(name, cfg) {
         <input name="base_url" value="${esc(c.base_url || "http://127.0.0.1:8080")}"></label>
       <label data-t="http">User name (optional) <input name="husername" value="${esc(c.kind === "http" ? c.username || "" : "")}"></label>
       <label data-t="http">Password (optional) <input name="hpassword" type="password" autocomplete="new-password" value="${esc(c.kind === "http" ? c.password || "" : "")}"></label>
+      <label data-t="http">Headers (optional, one per line)
+        <textarea name="hheaders" rows="2" placeholder="Authorization: Bearer abc123&#10;Content-Type: application/x-www-form-urlencoded">${esc(c.kind === "http" ? Object.entries(c.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n") : "")}</textarea></label>
+      <label data-t="http">Read values (optional, one per line: name path [json pointer] [every ms])
+        <textarea name="hpoll" rows="2" placeholder="temperature /api/status /temp 2000">${esc(c.kind === "http" ? (c.poll || []).map((p) => [p.name, p.path, p.json || "", p.interval_ms && p.interval_ms !== 2000 ? p.interval_ms : ""].filter(Boolean).join(" ")).join("\n") : "")}</textarea></label>
+      <p class="note" data-t="http">A token goes in a header, e.g. <code>Authorization: Bearer …</code>. Read values appear as <code>http.&lt;name&gt;.&lt;value name&gt;</code>. Buttons send requests with the <b>HTTP request</b> action in a mapping.</p>
       <p class="note" data-t="zz">In Thetis: Setup → CAT Control → enable TCP/IP CAT and use its port here.</p>
       <p class="note" data-t="yaesu">Radio menu: CAT RATE must match the baud rate. Over the network: address and port of the CAT server, e.g. the ESP32 bridge on port 4533.</p>
       <p class="note" data-t="icom">Radio menu (Set → Connectors → CI-V): the CI-V address and the baud rate must match; turn <b>CI-V Transceive</b> on so dial changes show at once. Over the network: a TCP bridge that passes CI-V bytes through (e.g. ser2net), not the Icom LAN/RS-BA1 protocol.</p>
@@ -1479,7 +1499,20 @@ function endpointFromForm(f) {
       break;
     }
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
-    case "http": c.base_url = val("base_url"); c.username = val("husername") || null; c.password = f.hpassword.value || null; break;
+    case "http": {
+      c.base_url = val("base_url"); c.username = val("husername") || null; c.password = f.hpassword.value || null;
+      c.headers = {};
+      for (const line of f.hheaders.value.split("\n")) {
+        const i = line.indexOf(":");
+        if (i > 0) c.headers[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+      }
+      c.poll = f.hpoll.value.split("\n").map((l) => l.trim().split(/\s+/)).filter((w) => w.length >= 2 && w[0]).map((w) => {
+        const p = { name: w[0], path: w[1] };
+        for (const x of w.slice(2)) { if (/^\d+$/.test(x)) p.interval_ms = Number(x); else p.json = x; }
+        return p;
+      });
+      break;
+    }
     case "icom":
       c.civ_address = f.civ.value; c.max_power_w = Number(f.max_power.value) || 100;
       if (f.conn.value === "serial") { c.serial = { port: f.sport.value, baud: Number(f.baud.value) }; c.address = null; }

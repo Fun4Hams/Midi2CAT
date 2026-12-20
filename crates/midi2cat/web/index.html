@@ -178,8 +178,11 @@
           <label data-act="mqtt_publish">Topic <input name="topic" placeholder="shack/amp/power"></label>
           <label data-act="mqtt_publish">Payload <input name="payload" placeholder="{value}"></label>
           <label data-act="mqtt_publish" class="check"><input type="checkbox" name="retain"> Retain</label>
-          <label data-act="http_request">Method / path <span class="pair"><select name="method"><option>POST</option><option>GET</option><option>PUT</option></select><input name="path" placeholder="/api/relay/1"></span></label>
-          <label data-act="http_request">Body <input name="body" placeholder='{"on": {value}}'></label>
+          <label data-act="http_request">Method <select name="method"><option>POST</option><option>GET</option><option>PUT</option></select></label>
+          <label data-act="http_request" class="full">Path <input name="path" placeholder="/api/relay/1?value={var.light1:bool}"></label>
+          <label data-act="http_request" class="full">Body <input name="body" placeholder='item=light1&amp;value={var.light1:bool}  (empty for none)'></label>
+          <label data-act="http_request">Switch first (optional) <input name="http_toggle" placeholder="var.light1"></label>
+          <p data-act="http_request" class="hint">With a key here, each press first toggles it, then sends the request. Put the value into the path or body with <code>{var.light1:bool}</code> (true/false) or <code>{var.light1:int}</code> (1/0). The button LED shows the key.</p>
           <label data-act="layer">Layer <input name="layer" placeholder="shift"></label>
           <label data-act="select">Selector <select name="selector"></select></label>
           <label data-act="select">Go to <select name="select_to"></select></label>
