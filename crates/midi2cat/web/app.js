@@ -1377,6 +1377,8 @@ function openRadioForm(name, cfg) {
       <label data-t="mqtt">Password (optional) <input name="password" type="password" value="${esc(c.password || "")}"></label>
       <label data-t="http">Base URL
         <input name="base_url" value="${esc(c.base_url || "http://127.0.0.1:8080")}"></label>
+      <label data-t="http">User name (optional) <input name="husername" value="${esc(c.kind === "http" ? c.username || "" : "")}"></label>
+      <label data-t="http">Password (optional) <input name="hpassword" type="password" autocomplete="new-password" value="${esc(c.kind === "http" ? c.password || "" : "")}"></label>
       <p class="note" data-t="zz">In Thetis: Setup → CAT Control → enable TCP/IP CAT and use its port here.</p>
       <p class="note" data-t="yaesu">Radio menu: CAT RATE must match the baud rate. Over the network: address and port of the CAT server, e.g. the ESP32 bridge on port 4533.</p>
       <p class="note" data-t="icom">Radio menu (Set → Connectors → CI-V): the CI-V address and the baud rate must match; turn <b>CI-V Transceive</b> on so dial changes show at once. Over the network: a TCP bridge that passes CI-V bytes through (e.g. ser2net), not the Icom LAN/RS-BA1 protocol.</p>
@@ -1477,7 +1479,7 @@ function endpointFromForm(f) {
       break;
     }
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
-    case "http": c.base_url = val("base_url"); break;
+    case "http": c.base_url = val("base_url"); c.username = val("husername") || null; c.password = f.hpassword.value || null; break;
     case "icom":
       c.civ_address = f.civ.value; c.max_power_w = Number(f.max_power.value) || 100;
       if (f.conn.value === "serial") { c.serial = { port: f.sport.value, baud: Number(f.baud.value) }; c.address = null; }

@@ -70,14 +70,22 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
             tcp_reach(&addr).await?;
             Ok(ok(format!("MQTT broker reachable at {addr}"), None))
         }
-        Endpoint::Http { base_url, .. } => {
+        Endpoint::Http {
+            base_url,
+            username,
+            password,
+            ..
+        } => {
             crate::endpoint_util::ensure_tls();
             let client = reqwest::Client::builder()
                 .timeout(LIMIT)
                 .build()
                 .map_err(|e| e.to_string())?;
-            let r = client
-                .get(base_url)
+            let mut req = client.get(base_url);
+            if let Some(u) = username {
+                req = req.basic_auth(u, password.as_deref());
+            }
+            let r = req
                 .send()
                 .await
                 .map_err(|e| format!("cannot reach {base_url}: {e}"))?;

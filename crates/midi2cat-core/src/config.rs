@@ -367,6 +367,11 @@ pub enum Endpoint {
         base_url: String,
         #[serde(default)]
         headers: BTreeMap<String, String>,
+        /// Optional HTTP Basic auth.
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
         /// Values polled from the device: `http.<endpoint>.<name>`.
         #[serde(default)]
         poll: Vec<HttpPoll>,

@@ -346,6 +346,8 @@ mappings:
 
 For a POST, use `method: POST`, give the parameters in `body`, and set
 `headers: { Content-Type: application/x-www-form-urlencoded }` on the endpoint.
+A device behind a login takes `username:` and `password:` on the endpoint
+(HTTP Basic auth).
 
 ## Web UI
 

@@ -13,6 +13,7 @@ pub async fn run(
     name: String,
     base_url: String,
     headers: BTreeMap<String, String>,
+    auth: Option<(String, Option<String>)>,
     polls: Vec<HttpPoll>,
     mut cmds: UnboundedReceiver<EndpointCmd>,
     events: UnboundedSender<Event>,
@@ -33,8 +34,13 @@ pub async fn run(
     let url = move |path: &str| format!("{base}/{}", path.trim_start_matches('/'));
 
     for p in polls {
-        let (client, rep, url, headers) =
-            (client.clone(), rep.clone(), url(&p.path), headers.clone());
+        let (client, rep, url, headers, auth) = (
+            client.clone(),
+            rep.clone(),
+            url(&p.path),
+            headers.clone(),
+            auth.clone(),
+        );
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(p.interval_ms.max(100)));
             iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -43,6 +49,9 @@ pub async fn run(
                 let mut req = client.get(&url);
                 for (k, v) in &headers {
                     req = req.header(k, v);
+                }
+                if let Some((u, pw)) = &auth {
+                    req = req.basic_auth(u, pw.as_deref());
                 }
                 match req.send().await {
                     Ok(resp) => {
@@ -83,6 +92,9 @@ pub async fn run(
         let mut req = client.request(m, &u);
         for (k, v) in &headers {
             req = req.header(k, v);
+        }
+        if let Some((u, pw)) = &auth {
+            req = req.basic_auth(u, pw.as_deref());
         }
         if let Some(b) = body {
             req = req.body(b);

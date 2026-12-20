@@ -324,9 +324,17 @@ impl Generation {
                 Endpoint::Http {
                     base_url,
                     headers,
+                    username,
+                    password,
                     poll,
                 } => tokio::spawn(crate::http_client::run(
-                    name, base_url, headers, poll, rx, ev,
+                    name,
+                    base_url,
+                    headers,
+                    username.map(|u| (u, password)),
+                    poll,
+                    rx,
+                    ev,
                 )),
             });
         }
