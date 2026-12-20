@@ -3,7 +3,7 @@
 A standalone bridge between physical MIDI controllers and radios.
 Midi2CAT maps any MIDI input to any radio command (TCI, Hamlib rigctld,
 Kenwood/Thetis/Yaesu CAT and Icom CI-V over TCP or serial, Hamlib rotctld
-for antenna rotators), MQTT message or REST call, and
+for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
@@ -162,6 +162,36 @@ is a complete profile: an X-Touch One controls Thetis, and button 7 keeps
 a Yaesu FTX-1 in step with it. Details:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#39-sync-between-radios).
 
+
+## Band switching and automations
+
+Every radio reports its band as `radio.<name>.rx1.band` (`160m` … `10m`,
+`6m`, `4m`, `2m`, `70cm`, `23cm`), worked out from VFO A, also while you tune
+with the jog wheel; outside the amateur bands it is empty. A sync rule sends
+it to a 4O3A **Antenna Genius**, which then picks the antennas set up for
+that band. An `automations` section runs actions when a value changes, e.g.
+relays of a band-pass filter box over MQTT or HTTP:
+
+```yaml
+endpoints:
+  ag: { kind: antenna_genius, address: "192.168.1.39:9007" }
+
+sync:
+  - { from: radio.ftx1.rx1.band, to: radio.ag.port.a.band }
+
+automations:
+  - name: Filter 40/30 m
+    on: radio.ftx1.rx1.band          # the key to watch
+    is: [40m, 30m]                   # only for these values (optional)
+    when: "!var.manual"              # only while this holds (optional)
+    do:
+      - mqtt_publish: { endpoint: shack, topic: cmnd/bpf/Power2, payload: "ON" }
+```
+
+`do` takes the same actions as a button (set, toggle, cycle, raw, MQTT,
+HTTP, macro), except `step`. An automation can never transmit: keys such as
+`tx.ptt` and `tx.tune` are refused when the profile is checked.
+`examples/band-antenna-switching.yaml` is a complete profile.
 ## Web UI
 
 While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
@@ -174,7 +204,7 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
   Controllers that are plugged in but not set up yet are listed with an
   *Add* button; the X-Touch One and X-Touch Universal are recognised by
   their port name. *Add radio or service* covers TCI, Thetis ZZ CAT, Yaesu
-  CAT, Kenwood CAT, Icom CI-V (network or serial port), Hamlib rigctld and rotctld, MQTT and HTTP;
+  CAT, Kenwood CAT, Icom CI-V (network or serial port), Hamlib rigctld and rotctld, Antenna Genius, MQTT and HTTP;
   *Test connection* connects once and shows the radio's frequency before
   anything is saved. A short notice appears when a device connects or drops.
   After adding a controller that one of the examples covers (X-Touch One,

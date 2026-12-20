@@ -128,6 +128,41 @@ struct BridgeRt {
     pending: HashSet<String>,
 }
 
+/// `radio.x.rx1.band` for `radio.x.rx1.vfo.a.freq` (VFO A sets the band).
+fn band_key(key: &str) -> Option<String> {
+    let base = key.strip_suffix(".vfo.a.freq")?;
+    let rx = base.rsplit('.').next()?;
+    (key.starts_with("radio.") && rx.starts_with("rx")).then(|| format!("{base}.band"))
+}
+
+/// The amateur band of a frequency in Hz, "" outside them. The edges cover
+/// all three IARU regions.
+pub fn band_of(hz: f64) -> &'static str {
+    const BANDS: &[(f64, f64, &str)] = &[
+        (135_700.0, 137_800.0, "2200m"),
+        (472_000.0, 479_000.0, "630m"),
+        (1_800_000.0, 2_000_000.0, "160m"),
+        (3_500_000.0, 4_000_000.0, "80m"),
+        (5_250_000.0, 5_450_000.0, "60m"),
+        (7_000_000.0, 7_300_000.0, "40m"),
+        (10_100_000.0, 10_150_000.0, "30m"),
+        (14_000_000.0, 14_350_000.0, "20m"),
+        (18_068_000.0, 18_168_000.0, "17m"),
+        (21_000_000.0, 21_450_000.0, "15m"),
+        (24_890_000.0, 24_990_000.0, "12m"),
+        (28_000_000.0, 29_700_000.0, "10m"),
+        (50_000_000.0, 54_000_000.0, "6m"),
+        (70_000_000.0, 71_000_000.0, "4m"),
+        (144_000_000.0, 148_000_000.0, "2m"),
+        (420_000_000.0, 450_000_000.0, "70cm"),
+        (1_240_000_000.0, 1_300_000_000.0, "23cm"),
+    ];
+    BANDS
+        .iter()
+        .find(|(lo, hi, _)| (*lo..=*hi).contains(&hz))
+        .map_or("", |b| b.2)
+}
+
 fn is_tx_key(key: &str) -> bool {
     key.starts_with("radio.") && (key.ends_with(".tx.ptt") || key.ends_with(".tx.tune"))
 }
@@ -375,7 +410,62 @@ impl Engine {
             }
         }
         self.run_sync(key, now, fx);
+        self.run_automations(key, now, fx);
         self.feedback_for(key, now, fx);
+        // The band follows the frequency: `radio.<name>.rx1.band`.
+        if let Some(k) = band_key(key) {
+            let hz = self.state.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+            let band = Value::Text(band_of(hz).to_string());
+            if self.state.set(&k, band.clone()) {
+                fx.push(Effect::Local {
+                    key: k.clone(),
+                    value: band,
+                });
+                self.state_changed(&k, now, fx);
+            }
+        }
+    }
+
+    /// Run the automations watching `key` that match its new value.
+    fn run_automations(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
+        if self.profile.automations.is_empty() || self.sync_depth > 3 {
+            return;
+        }
+        let Some(value) = self.state.get(key).cloned() else {
+            return;
+        };
+        self.sync_depth += 1;
+        for i in 0..self.profile.automations.len() {
+            let a = &self.profile.automations[i];
+            if resolve_vars(&a.on, &self.state) != key {
+                continue;
+            }
+            let text = value.to_string();
+            let matches =
+                a.is.as_ref()
+                    .is_none_or(|l| l.iter().any(|v| v.eq_ignore_ascii_case(&text)));
+            let allowed = a
+                .when
+                .as_ref()
+                .is_none_or(|c| eval_condition(c, &self.state));
+            if !(matches && allowed) {
+                continue;
+            }
+            fx.push(Effect::Log(format!("{}: {key} = {text}", a.label(i))));
+            let actions = a.actions.clone();
+            let ctx = Ctx {
+                pressed: value.as_bool(),
+                value: value.as_f64(),
+                ticks: 1,
+                now,
+            };
+            // `step` is refused by the profile check, so no mapping state
+            // (index 0) is used here.
+            for action in &actions {
+                self.run_action(0, action, ctx, fx);
+            }
+        }
+        self.sync_depth -= 1;
     }
 
     /// Copy a changed value to the other radios of its sync rules. A copy
@@ -2027,9 +2117,13 @@ mappings:
     fn bridge_publishes_changes_only() {
         let mut e = bridged();
         let fx = e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(7_074_000.0), 0.0);
+        // The band the frequency is in goes out with it.
         assert_eq!(
             published(&fx),
-            vec![("m2c/radio/sdr/rx1/vfo/a/freq".into(), "7074000".into())]
+            vec![
+                ("m2c/radio/sdr/rx1/vfo/a/freq".into(), "7074000".into()),
+                ("m2c/radio/sdr/rx1/band".into(), "40m".into()),
+            ]
         );
         // Same value again: nothing.
         let fx = e.handle_state(
@@ -2080,6 +2174,7 @@ mappings:
         assert_eq!(
             got,
             vec![
+                ("m2c/radio/sdr/rx1/band".into(), "20m".into()),
                 ("m2c/radio/sdr/rx1/mode".into(), "USB".into()),
                 ("m2c/radio/sdr/rx1/vfo/a/freq".into(), "14000000".into()),
             ]
@@ -2099,8 +2194,8 @@ mappings:
             sets(&fx),
             vec![("radio.sdr.rx1.vfo.a.freq".into(), Value::Number(7e6))]
         );
-        // The new value is also confirmed on the state topic.
-        assert_eq!(published(&fx).len(), 1);
+        // The new value (and its band) is also confirmed on the state topic.
+        assert_eq!(published(&fx).len(), 2);
         let fx = e.remote_set(
             "broker",
             "radio.sdr.rx1.mode",
@@ -2394,5 +2489,78 @@ mappings:
     fn sync_refuses_transmit_keys() {
         let text = "name: t\nsync:\n  - { from: radio.a.tx.ptt, to: radio.b.tx.ptt }\n";
         assert!(Profile::from_yaml(text).is_err());
+    }
+    #[test]
+    fn band_follows_the_frequency_and_runs_automations() {
+        let p = Profile::from_yaml(
+            r#"
+name: t
+endpoints:
+  ftx1: { kind: rigctld, address: "127.0.0.1:4532" }
+  shack: { kind: mqtt, url: "mqtt://127.0.0.1:1883" }
+automations:
+  - name: Beam on 20m
+    on: radio.ftx1.rx1.band
+    is: [20m, 17m]
+    do:
+      - mqtt_publish: { endpoint: shack, topic: ant/select, payload: "beam {radio.ftx1.rx1.band}" }
+  - on: radio.ftx1.rx1.band
+    is: 40m
+    do: [ { set: { key: var.antenna, value: dipole } } ]
+"#,
+        )
+        .unwrap();
+        let mut e = Engine::new(p);
+        let fx = e.handle_state(
+            "radio.ftx1.rx1.vfo.a.freq",
+            Value::Number(14_074_000.0),
+            0.0,
+        );
+        assert_eq!(
+            e.state.get("radio.ftx1.rx1.band"),
+            Some(&Value::Text("20m".into()))
+        );
+        assert!(
+            fx.iter()
+                .any(|f| matches!(f, Effect::MqttPublish { payload, .. } if payload == "beam 20m")),
+            "{fx:?}"
+        );
+        // Same band again: nothing runs.
+        let fx = e.handle_state(
+            "radio.ftx1.rx1.vfo.a.freq",
+            Value::Number(14_200_000.0),
+            100.0,
+        );
+        assert!(!fx.iter().any(|f| matches!(f, Effect::MqttPublish { .. })));
+        // Local tuning (a jog wheel) also moves the band.
+        e.set_external(
+            "radio.ftx1.rx1.vfo.a.freq",
+            Value::Number(7_074_000.0),
+            200.0,
+        );
+        assert_eq!(
+            e.state.get("var.antenna"),
+            Some(&Value::Text("dipole".into()))
+        );
+        // Out of band: empty, no rule matches.
+        e.handle_state(
+            "radio.ftx1.rx1.vfo.a.freq",
+            Value::Number(9_000_000.0),
+            5000.0,
+        );
+        assert_eq!(
+            e.state.get("radio.ftx1.rx1.band"),
+            Some(&Value::Text("".into()))
+        );
+    }
+
+    #[test]
+    fn automations_may_not_transmit() {
+        let err = Profile::from_yaml(
+            "name: t\nendpoints: { r: { kind: rigctld, address: \"x:1\" } }\nautomations:\n  - { on: radio.r.rx1.band, do: [ { set: { key: radio.r.tx.ptt, value: true } } ] }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("transmit"), "{err}");
     }
 }

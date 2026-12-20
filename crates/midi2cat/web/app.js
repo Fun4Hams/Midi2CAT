@@ -159,12 +159,23 @@ function renderRadio() {
   radioTimer = setTimeout(() => {
     radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
-      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld"].includes(e.kind))
+      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius"].includes(e.kind))
       .map(([n]) => n);
     const el = $("#radio-summary");
     if (!radios.length) { el.innerHTML = '<p class="muted">No radio endpoints.</p>'; return; }
     el.innerHTML = radios.map((r) => {
       const g = (k) => app.state.get(`radio.${r}.${k}`);
+      if (app.profile.endpoints[r].kind === "antenna_genius") {
+        const ant = (n) => n ? (g(`antenna.${n}`) || `#${n}`) : "–";
+        const rows = ["a", "b"].filter((p) => g(`port.${p}.band`) !== undefined).map((p) => {
+          const tags = [`<span class="tag">RX ${esc(ant(g(`port.${p}.rx`)))}</span>`, `<span class="tag">TX ${esc(ant(g(`port.${p}.tx`)))}</span>`];
+          if (isOn(g(`port.${p}.tx_on`))) tags.push('<span class="tag tx">TX</span>');
+          if (isOn(g(`port.${p}.inhibit`))) tags.push('<span class="tag tx">INHIBIT</span>');
+          return `<div class="rname">${esc(r)} · port ${p.toUpperCase()}</div>
+            <div class="freq">${esc(g(`port.${p}.band`) || "no band")}</div><div class="tags">${tags.join("")}</div>`;
+        });
+        return `<div class="radio">${rows.join("") || `<div class="rname">${esc(r)}</div><div class="muted">waiting for values…</div>`}</div>`;
+      }
       if (app.profile.endpoints[r].kind === "rotctld") {
         const az = g("rot.az"), el = g("rot.el"), taz = g("rot.target.az");
         const deg = (v) => v === undefined ? "–" : `${Math.round(v)}°`;
@@ -1052,6 +1063,7 @@ const RADIO_TYPES = {
   icom: { label: "Icom CI-V (IC-7300, IC-705, IC-9700, IC-7610, …)", kind: "icom", port: 4533, baud: 115200, serial: true },
   rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
   rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld" },
+  antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius" },
   mqtt: { label: "MQTT broker", kind: "mqtt" },
   http: { label: "HTTP service", kind: "http" },
 };
@@ -1103,6 +1115,7 @@ function endpointSummary(c) {
     case "tci": return [label, c.url];
     case "rigctld": return [label, c.address];
     case "rotctld": return [label, c.address];
+    case "antenna_genius": return [label, c.address];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
@@ -1255,7 +1268,7 @@ function openRadioForm(name, cfg) {
         <select name="conn">${opts([["net", "Network (TCP)"], ["serial", "Serial / USB port"]], conn)}</select></label>
       <label data-t="tci">TCI address
         <input name="url" value="${esc(c.url || "ws://127.0.0.1:50001")}" placeholder="ws://127.0.0.1:50001"></label>
-      <label data-t="rigctld rotctld zz yaesu ts2000 icom" data-c="net">Address (host:port)
+      <label data-t="rigctld rotctld antenna_genius zz yaesu ts2000 icom" data-c="net">Address (host:port)
         <input name="address" value="${esc(c.address || "")}"></label>
       <label data-t="zz yaesu ts2000 icom" data-c="serial">Serial port
         <select name="sport">${serialOpts.length ? opts(serialOpts, c.serial?.port) : '<option value="">no serial port found</option>'}</select></label>
@@ -1276,6 +1289,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="icom">Radio menu (Set → Connectors → CI-V): the CI-V address and the baud rate must match; turn <b>CI-V Transceive</b> on so dial changes show at once. Over the network: a TCP bridge that passes CI-V bytes through (e.g. ser2net), not the Icom LAN/RS-BA1 protocol.</p>
       <p class="note" data-t="rigctld">Start Hamlib first, e.g. <code>rigctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4532.</p>
       <p class="note" data-t="rotctld">Start Hamlib first, e.g. <code>rotctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4533. Map a knob or the jog wheel to <code>rot.target.az</code>, buttons to <code>rot.stop</code> or <code>rot.park</code>, and show <code>rot.az</code> on a display.</p>
+      <p class="note" data-t="antenna_genius">The Antenna Genius listens on port 9007. To switch antennas with the band, add a sync rule from the radio's <code>rx1.band</code> to this switch's <code>port.a.band</code> in the profile (see Commands → keys); the Antenna Genius then picks the antennas you set up for that band.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
     <div class="test hidden"></div>
@@ -1297,6 +1311,7 @@ function openRadioForm(name, cfg) {
     if (changedType && !editing) {
       if (t === "rigctld") f.address.value = "127.0.0.1:4532";
       else if (t === "rotctld") f.address.value = "127.0.0.1:4533";
+      else if (t === "antenna_genius") f.address.value = "192.168.1.39:9007";
       else if (rt.port) f.address.value = `127.0.0.1:${rt.port}`;
       if (rt.baud) f.baud.value = rt.baud;
     }
@@ -1320,6 +1335,7 @@ function endpointFromForm(f) {
     case "tci": c.url = val("url"); break;
     case "rigctld": c.address = val("address"); break;
     case "rotctld": c.address = val("address"); break;
+    case "antenna_genius": c.address = val("address"); break;
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
     case "http": c.base_url = val("base_url"); break;
     case "icom":

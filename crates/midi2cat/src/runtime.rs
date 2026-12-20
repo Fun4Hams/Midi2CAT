@@ -192,6 +192,9 @@ impl Generation {
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
+                Endpoint::AntennaGenius { address, poll_ms } => tokio::spawn(
+                    crate::antenna_genius_client::run(name, address, poll_ms, rx, ev),
+                ),
                 Endpoint::Rotctld {
                     address,
                     poll_ms,

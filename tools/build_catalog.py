@@ -409,12 +409,25 @@ ROTCTLD = [
 ]
 
 
+AG_KEYS = [
+    ('rx1.band', 'The band of VFO A, from its frequency (read only): 160m … 10m, 6m, 4m, 2m, 70cm, 23cm; empty outside the bands. Use it in automations and sync rules', 'text', ['tci', 'kenwood', 'rigctld', 'icom']),
+    ('port.a.band', 'Antenna Genius port A (radio 1): band by name or id; setting it selects that band by hand. port.b.* = port B', 'e.g. 20m', ['antenna_genius']),
+    ('port.a.rx', 'Antenna Genius port A: receive antenna number (0 = none)', 'number', ['antenna_genius']),
+    ('port.a.tx', 'Antenna Genius port A: transmit antenna number (0 = none)', 'number', ['antenna_genius']),
+    ('port.a.ant', 'Antenna Genius port A: set receive and transmit antenna together', 'number', ['antenna_genius']),
+    ('port.a.auto', "Antenna Genius port A: take the band from the radio's band data", 'true/false', ['antenna_genius']),
+    ('port.a.tx_on', 'Antenna Genius port A is transmitting (read only)', 'true/false', ['antenna_genius']),
+    ('port.a.inhibit', 'Antenna Genius port A is blocked from transmitting (read only)', 'true/false', ['antenna_genius']),
+    ('antenna.<n>', 'Name of Antenna Genius antenna n (read only)', 'text', ['antenna_genius']),
+]
+
+
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     data = {
         "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds + (["icom"] if k in ICOM_KEYS else [])} for k, d, v, kinds in KEYS]
-        + [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in ROT_KEYS],
+        + [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in ROT_KEYS + AG_KEYS],
         "tci": [{"cmd": c, "args": a, "desc": d, "usage": f"{c}:{a};" if a else f"{c};"} for c, a, d in TCI_CMDS],
         "cat": zz_commands(sys.argv[1]) + (yaesu_commands(sys.argv[2]) if len(sys.argv) > 2 else []),
         "rigctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in RIGCTLD],

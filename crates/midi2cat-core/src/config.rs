@@ -34,6 +34,10 @@ pub struct Profile {
     /// Values copied between radios, e.g. frequency and mode.
     #[serde(default)]
     pub sync: Vec<SyncRule>,
+    /// Actions run when a value changes, e.g. switch the antenna when the
+    /// band changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<Automation>,
     #[serde(default)]
     pub server: Option<ServerConfig>,
     /// Limits that hold for every source of commands: controls, the REST
@@ -76,6 +80,49 @@ pub struct SyncRule {
     /// Rename values on the way, e.g. a mode one radio lacks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub map: BTreeMap<String, String>,
+}
+
+/// Run actions when a key changes, e.g.
+/// `{ on: radio.ftx1.rx1.band, is: 40m, do: [ { set: { key: ..., value: 2 } } ] }`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Automation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The key to watch.
+    pub on: String,
+    /// Only for these values (one or a list, compared as text, case
+    /// ignored); without it, every change runs the actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is: Option<Surfaces>,
+    /// Only while this condition holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// What to do: the same actions as a button (no `step`).
+    #[serde(rename = "do")]
+    pub actions: Vec<Action>,
+}
+
+impl Automation {
+    pub fn label(&self, i: usize) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("automation #{}", i + 1))
+    }
+}
+
+/// Actions that may not run without a hand on a control: anything that
+/// transmits, and `step` (it needs a turning control).
+fn automation_action_error(a: &Action) -> Option<String> {
+    let tx = |k: &str| k.ends_with(".tx.ptt") || k.ends_with(".tx.tune");
+    match a {
+        Action::Set { key, .. } | Action::Toggle(key) | Action::Cycle { key, .. } if tx(key) => {
+            Some(format!("{key} cannot be set by an automation (transmit)"))
+        }
+        Action::Step { .. } => Some("step needs a control; use set".into()),
+        Action::Macro(list) => list.iter().find_map(automation_action_error),
+        _ => None,
+    }
 }
 
 impl SyncRule {
@@ -177,6 +224,15 @@ pub enum Endpoint {
         /// Own commands; `query` is polled.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<CommandSpec>,
+    },
+    /// 4O3A Antenna Genius antenna switch (TCP API, port 9007):
+    /// `port.a.band` (band name, sets the band by hand), `port.a.rx`,
+    /// `port.a.tx`, `port.a.ant` (antenna numbers), `port.a.auto`;
+    /// `port.b.*` for the second radio port; `antenna.<n>` names.
+    AntennaGenius {
+        address: String,
+        #[serde(default = "default_poll_ms")]
+        poll_ms: u64,
     },
     /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
     /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,
@@ -954,6 +1010,19 @@ impl Profile {
                 if targets.contains(&src) {
                     errors.push(format!("{label}: {src} is copied to itself"));
                 }
+            }
+        }
+        for (i, a) in self.automations.iter().enumerate() {
+            let label = a.label(i);
+            if a.actions.is_empty() {
+                errors.push(format!("{label}: `do` has no actions"));
+            }
+            for e in a.actions.iter().filter_map(automation_action_error) {
+                errors.push(format!("{label}: {e}"));
+            }
+            self.check_vars("automation", &a.on, &mut errors);
+            if let Some(w) = &a.when {
+                self.check_vars("automation", w, &mut errors);
             }
         }
         if let Some(t) = self.safety.ptt_timeout_s {
