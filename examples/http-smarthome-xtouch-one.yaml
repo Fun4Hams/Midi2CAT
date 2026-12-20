@@ -1,0 +1,122 @@
+# HTTP examples: switching lights, relays and amplifiers from an X-Touch One
+# (same buttons as the other X-Touch One examples). Each block stands on its own: keep the endpoints and
+# mappings you need, and change addresses, paths and button numbers.
+#
+# Values go into the path or body with {key} placeholders:
+#   {var.x:bool}  true / false      {var.x:int}  1 / 0 or a whole number
+#   {var.x}       ON / OFF or the value as it is
+# A mapping's "macro" first toggles or sets a variable, then sends the request
+# with the new value. The bridge does not know a device's real state unless it
+# reads it back (see "Read values" below); after a restart a toggle starts at off.
+name: HTTP examples (X-Touch One)
+
+surfaces:
+  xtouch_one: { kind: midi, port: "X-Touch One" }
+
+endpoints:
+  # 1. A plain web page that switches by URL, e.g. a home automation server.
+  home:
+    kind: http
+    base_url: "http://192.168.1.10:8383"
+    username: admin                       # optional, HTTP Basic auth
+    password: "change-me"
+
+  # 2. Tasmota (sonoff-type plugs and relays).
+  tasmota:
+    kind: http
+    base_url: "http://192.168.1.21"
+
+  # 3. Shelly Plus / Pro (Gen2 RPC). The switch state is read back every second.
+  shelly:
+    kind: http
+    base_url: "http://192.168.1.22"
+    poll:
+      - { name: relay, path: "/rpc/Switch.GetStatus?id=0", json: "/output", interval_ms: 1000 }
+      - { name: power_w, path: "/rpc/Switch.GetStatus?id=0", json: "/apower", interval_ms: 1000 }
+
+  # 4. Home Assistant REST API with a long-lived access token.
+  homeassistant:
+    kind: http
+    base_url: "http://homeassistant.local:8123"
+    headers:
+      Authorization: "Bearer YOUR_LONG_LIVED_TOKEN"
+      Content-Type: application/json
+
+  # 5. A device that takes form posts.
+  amp:
+    kind: http
+    base_url: "http://192.168.1.30"
+    headers: { Content-Type: application/x-www-form-urlencoded }
+
+mappings:
+  # 1. Toggle by URL (GET). The button LED shows var.light1 (see feedback).
+  - name: Light office
+    input: { surface: xtouch_one, cc: 29 }
+    control: { kind: button }
+    action:
+      macro:
+        - toggle: var.light1
+        - http_request:
+            endpoint: home
+            method: GET
+            path: "/admin/item_change_value.html?item_path=HW.OG.Office.Light1&value={var.light1:bool}"
+
+  # 2. Tasmota: the device toggles itself, nothing to remember here.
+  - name: Antenna rotator power
+    input: { surface: xtouch_one, cc: 30 }
+    control: { kind: button }
+    action: { http_request: { endpoint: tasmota, method: GET, path: "/cm?cmnd=Power%20Toggle" } }
+
+  # 3. Shelly: toggle on the device; the LED follows the state read back.
+  - name: Shack power strip
+    input: { surface: xtouch_one, cc: 31 }
+    control: { kind: button }
+    action: { http_request: { endpoint: shelly, method: GET, path: "/rpc/Switch.Toggle?id=0" } }
+
+  # 4. Home Assistant: JSON body, token in the endpoint's headers.
+  - name: Desk lamp
+    input: { surface: xtouch_one, cc: 32 }
+    control: { kind: button }
+    action:
+      http_request:
+        endpoint: homeassistant
+        path: "/api/services/light/toggle"            # POST is the default
+        body: '{"entity_id": "light.desk_lamp"}'
+
+  # 5. Form post with every parameter in the body.
+  - name: Amplifier standby
+    input: { surface: xtouch_one, cc: 33 }
+    control: { kind: button }
+    action:
+      macro:
+        - toggle: var.amp_on
+        - http_request:
+            endpoint: amp
+            path: "/control"
+            body: "item=standby&value={var.amp_on:int}"
+
+  # 6. A fader as a dimmer: 0..100 %, sent as a whole number. Each fader move
+  #    sends a request, so use it with devices that cope with that.
+  - name: Shack light dimmer
+    input: { surface: xtouch_one, cc: 70 }
+    control: { kind: absolute, range: [0, 100] }
+    action:
+      macro:
+        - set: { key: var.dimmer }
+        - http_request:
+            endpoint: homeassistant
+            path: "/api/services/light/turn_on"
+            body: '{"entity_id": "light.shack", "brightness_pct": {var.dimmer:int}}'
+
+feedback:
+  - key: var.light1
+    output: { surface: xtouch_one, led: { cc: 29 } }
+  - key: http.shelly.relay
+    output: { surface: xtouch_one, led: { cc: 31 } }
+  - key: var.amp_on
+    output: { surface: xtouch_one, led: { cc: 33 } }
+  - key: var.dimmer
+    output: { surface: xtouch_one, fader: { cc: 70, touch_note: 110, range: [0, 100] } }
+  # The power the Shelly measures, on the LCD.
+  - text: "SHACK|{http.shelly.power_w:int} W"
+    output: { surface: xtouch_one, display: lcd, color: green }
