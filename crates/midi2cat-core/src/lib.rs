@@ -16,6 +16,7 @@ pub mod kenwood;
 pub mod midi;
 pub mod profile_edit;
 pub mod rigctl;
+pub mod rotctl;
 pub mod starter;
 pub mod state;
 pub mod streamdeck;

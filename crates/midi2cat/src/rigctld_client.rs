@@ -13,14 +13,15 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
-struct Conn {
-    reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
-    writer: tokio::net::tcp::OwnedWriteHalf,
+/// A Hamlib server connection (rigctld, rotctld) with extended answers.
+pub(crate) struct Conn {
+    pub(crate) reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    pub(crate) writer: tokio::net::tcp::OwnedWriteHalf,
 }
 
 impl Conn {
     /// Send one command, return the answer lines up to and including `RPRT`.
-    async fn ask(&mut self, cmd: &str, rep: &Reporter) -> std::io::Result<Vec<String>> {
+    pub(crate) async fn ask(&mut self, cmd: &str, rep: &Reporter) -> std::io::Result<Vec<String>> {
         rep.traffic(format!("-> {cmd}"));
         self.writer.write_all(format!("{cmd}\n").as_bytes()).await?;
         let mut lines = Vec::new();
@@ -29,12 +30,12 @@ impl Conn {
             let n = tokio::time::timeout(ANSWER_TIMEOUT, self.reader.read_line(&mut line))
                 .await
                 .map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer from rigctld")
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer from the server")
                 })??;
             if n == 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
-                    "rigctld closed the connection",
+                    "the server closed the connection",
                 ));
             }
             let line = line.trim_end().to_string();

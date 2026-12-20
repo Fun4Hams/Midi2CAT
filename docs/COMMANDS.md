@@ -186,6 +186,34 @@ works with TCI, CAT and rigctld alike. Queries a server answers with
 asked once per connection and then skipped; so is a query that fails three
 times in a row (e.g. `RPRT -1` for a function the Hamlib driver lacks).
 
+## Hamlib rotctld (antenna rotators)
+
+`kind: rotctld` talks to Hamlib's rotator daemon, so every rotator Hamlib
+supports works (Yaesu GS-232, SPID, Green Heron, EasyComm, …). Start it first,
+e.g. `rotctld -m 603 -r /dev/ttyUSB0` (it listens on port 4533).
+
+```yaml
+endpoints:
+  rotor: { kind: rotctld, address: "127.0.0.1:4533" }
+```
+
+| Key | Command | Notes |
+|---|---|---|
+| `rot.az`, `rot.el` | `p` | the position the rotator reports, degrees; setting one turns like the target |
+| `rot.target.az`, `rot.target.el` | `P az el` | where to turn; map the jog wheel or a knob here |
+| `rot.stop`, `rot.park` | `S`, `K` | true = stop / park |
+| `rot.move` | `M dir speed` | `CW`, `CCW`, `UP`, `DOWN` until `rot.stop` |
+| `rot.speed` | | speed for `rot.move`, 1..100 (default 50) |
+| `rot.moving` | | true while the position changes (read only) |
+| `rot.min_az`, `rot.max_az`, `rot.min_el`, `rot.max_el` | `\dump_caps` | the limits (read only); targets are kept inside them |
+
+The limits come from rotctld; `min_az`, `max_az`, `min_el` and `max_el` in the
+endpoint override them (e.g. `max_az: 450` for an overlap rotator). The
+position is polled every `poll_ms` (500 ms), five times as often while the
+rotator turns. Keys go under the endpoint's name like a radio's, e.g.
+`radio.rotor.rot.target.az`. `examples/rotctld-xtouch-one.yaml` is a complete
+profile.
+
 ## Your own commands
 
 Each `tci`, `kenwood` and `rigctld` endpoint takes a list of `commands`. They

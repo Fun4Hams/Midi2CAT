@@ -700,6 +700,86 @@
 "kinds": [
 "kenwood"
 ]
+},
+{
+"key": "rot.az",
+"desc": "Rotator azimuth: the position it reports (read); setting it turns the rotator like rot.target.az",
+"values": "degrees",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.el",
+"desc": "Rotator elevation: the position it reports (read); setting it turns like rot.target.el",
+"values": "degrees",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.target.az",
+"desc": "Where the rotator turns to (azimuth); map a knob or the jog wheel here",
+"values": "degrees, within rot.min_az..rot.max_az",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.target.el",
+"desc": "Where the rotator turns to (elevation)",
+"values": "degrees, within rot.min_el..rot.max_el",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.stop",
+"desc": "Stop the rotator; true = stop",
+"values": "true/false",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.park",
+"desc": "Park the rotator; true = park",
+"values": "true/false",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.move",
+"desc": "Turn until rot.stop",
+"values": "CW, CCW, UP, DOWN",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.speed",
+"desc": "Speed for rot.move",
+"values": "1..100 (default 50)",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.moving",
+"desc": "The rotator is turning (read only)",
+"values": "true/false",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.min_az",
+"desc": "Rotator limits from rotctld or the profile (read only); also rot.max_az, rot.min_el, rot.max_el",
+"values": "degrees",
+"kinds": [
+"rotctld"
+]
 }
 ],
 "tci": [
@@ -4953,6 +5033,48 @@
 "desc": "RIT off/on",
 "read": "21 01",
 "values": ""
+}
+],
+"rotctld": [
+{
+"cmd": "P <az> <el>",
+"desc": "Turn to azimuth and elevation (degrees)",
+"read": "p"
+},
+{
+"cmd": "S",
+"desc": "Stop",
+"read": ""
+},
+{
+"cmd": "K",
+"desc": "Park",
+"read": ""
+},
+{
+"cmd": "M <dir> <speed>",
+"desc": "Move: dir 2 = up, 4 = down, 8 = CCW, 16 = CW; speed 1..100",
+"read": ""
+},
+{
+"cmd": "R <what>",
+"desc": "Reset: 1 = all",
+"read": ""
+},
+{
+"cmd": "_",
+"desc": "Rotator model and info",
+"read": ""
+},
+{
+"cmd": "\\dump_caps",
+"desc": "Capabilities, including the azimuth and elevation limits",
+"read": ""
+},
+{
+"cmd": "w <text>",
+"desc": "Send a command to the rotator controller (e.g. GS-232: w C2)",
+"read": ""
 }
 ]
 }

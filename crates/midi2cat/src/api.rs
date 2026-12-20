@@ -530,6 +530,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/rigctld-mackie-platform-m.yaml"),
     ),
     (
+        "rotctld-xtouch-one",
+        include_str!("../../../examples/rotctld-xtouch-one.yaml"),
+    ),
+    (
         "rigctld-station",
         include_str!("../../../examples/rigctld-station.yaml"),
     ),
@@ -608,6 +612,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::Rigctld { .. } => "rigctld",
                         Endpoint::Mqtt { .. } => "mqtt",
                         Endpoint::Icom { .. } => "icom",
+                        Endpoint::Rotctld { .. } => "rotctld",
                         _ => "http",
                     },
                     serde_json::Value::Null,

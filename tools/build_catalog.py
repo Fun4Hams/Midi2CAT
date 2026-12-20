@@ -383,15 +383,43 @@ def zz_commands(thetis):
     return out
 
 
+# --- Hamlib rotctld (rotators) ----------------------------------------------
+ROT_KEYS = [
+    ('rot.az', 'Rotator azimuth: the position it reports (read); setting it turns the rotator like rot.target.az', 'degrees', ['rotctld']),
+    ('rot.el', 'Rotator elevation: the position it reports (read); setting it turns like rot.target.el', 'degrees', ['rotctld']),
+    ('rot.target.az', 'Where the rotator turns to (azimuth); map a knob or the jog wheel here', 'degrees, within rot.min_az..rot.max_az', ['rotctld']),
+    ('rot.target.el', 'Where the rotator turns to (elevation)', 'degrees, within rot.min_el..rot.max_el', ['rotctld']),
+    ('rot.stop', 'Stop the rotator; true = stop', 'true/false', ['rotctld']),
+    ('rot.park', 'Park the rotator; true = park', 'true/false', ['rotctld']),
+    ('rot.move', 'Turn until rot.stop', 'CW, CCW, UP, DOWN', ['rotctld']),
+    ('rot.speed', 'Speed for rot.move', '1..100 (default 50)', ['rotctld']),
+    ('rot.moving', 'The rotator is turning (read only)', 'true/false', ['rotctld']),
+    ('rot.min_az', 'Rotator limits from rotctld or the profile (read only); also rot.max_az, rot.min_el, rot.max_el', 'degrees', ['rotctld']),
+]
+
+ROTCTLD = [
+    ('P <az> <el>', 'Turn to azimuth and elevation (degrees)', 'p'),
+    ('S', 'Stop', ''),
+    ('K', 'Park', ''),
+    ('M <dir> <speed>', 'Move: dir 2 = up, 4 = down, 8 = CCW, 16 = CW; speed 1..100', ''),
+    ('R <what>', 'Reset: 1 = all', ''),
+    ('_', 'Rotator model and info', ''),
+    ('\\dump_caps', 'Capabilities, including the azimuth and elevation limits', ''),
+    ('w <text>', 'Send a command to the rotator controller (e.g. GS-232: w C2)', ''),
+]
+
+
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     data = {
-        "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds + (["icom"] if k in ICOM_KEYS else [])} for k, d, v, kinds in KEYS],
+        "keys": [{"key": k, "desc": d, "values": v, "kinds": kinds + (["icom"] if k in ICOM_KEYS else [])} for k, d, v, kinds in KEYS]
+        + [{"key": k, "desc": d, "values": v, "kinds": kinds} for k, d, v, kinds in ROT_KEYS],
         "tci": [{"cmd": c, "args": a, "desc": d, "usage": f"{c}:{a};" if a else f"{c};"} for c, a, d in TCI_CMDS],
         "cat": zz_commands(sys.argv[1]) + (yaesu_commands(sys.argv[2]) if len(sys.argv) > 2 else []),
         "rigctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in RIGCTLD],
         "icom": [{"cmd": c, "desc": d, "read": r, "values": v} for c, d, r, v in ICOM],
+        "rotctld": [{"cmd": c, "desc": d, "read": r} for c, d, r in ROTCTLD],
     }
     with open(OUT, "w") as f:
         json.dump(data, f, indent=0, ensure_ascii=False)

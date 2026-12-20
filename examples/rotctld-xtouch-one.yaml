@@ -1,0 +1,79 @@
+# Example profile: X-Touch One as an antenna rotator control (Hamlib rotctld).
+#
+# 1. Put the X-Touch One into "CChgRel" mode (display shows "Cr"):
+#    hold STOP, press the encoder knob, turn the knob to "CChgRel", then press
+#    the knob three times to confirm.
+# 2. Start Hamlib's rotator daemon, e.g. for a Yaesu GS-232 controller:
+#    rotctld -m 603 -r /dev/ttyUSB0 -s 9600      (listens on port 4533)
+#    `rotctld -l` lists the models; -m 1 is a dummy rotator for a first test.
+# 3. cargo run -- run examples/rotctld-xtouch-one.yaml --verbose
+#
+# The jog wheel sets where the rotator turns to; the LCD shows where it is
+# and where it is going. Add these mappings to a radio profile to control
+# radio and rotator from one controller.
+
+name: Rotator + X-Touch One
+
+surfaces:
+  xtouch1:
+    kind: midi
+    port: "X-Touch One"
+    profile: xtouch-one
+
+endpoints:
+  rotor:
+    kind: rotctld
+    address: "127.0.0.1:4533"
+    # Limits come from rotctld; set them here to override, e.g. for 450°:
+    # max_az: 450
+
+mappings:
+  - name: Turn to (jog wheel)
+    input: { surface: xtouch1, cc: 88 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action:
+      step:
+        key: "radio.rotor.rot.target.az"
+        # 1° when turning slowly, up to 15° when turning fast.
+        base: { min: 1, max: 15 }
+        snap: true
+        min: 0
+        max: 450      # the rotator's own limit (rot.max_az) applies as well
+        acceleration: { slow: 4, fast: 16, curve: 1.5 }
+
+  - name: Elevation (encoder)
+    input: { surface: xtouch1, cc: 80 }
+    control: { kind: relative, encoding: { inc_dec: { up: 65, down: 1 } } }
+    action: { step: { key: "radio.rotor.rot.target.el", base: 1, min: 0, max: 90 } }
+
+  - name: Stop
+    input: { surface: xtouch1, cc: 0 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.stop", value: true } }
+
+  - name: Park
+    input: { surface: xtouch1, cc: 1 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.park", value: true } }
+
+  - name: North
+    input: { surface: xtouch1, cc: 2 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.target.az", value: 0 } }
+  - name: East
+    input: { surface: xtouch1, cc: 3 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.target.az", value: 90 } }
+  - name: South
+    input: { surface: xtouch1, cc: 4 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.target.az", value: 180 } }
+  - name: West
+    input: { surface: xtouch1, cc: 5 }
+    control: { kind: button }
+    action: { set: { key: "radio.rotor.rot.target.az", value: 270 } }
+
+feedback:
+  - { key: "radio.rotor.rot.moving", output: { surface: xtouch1, led: { cc: 0 } } }
+  - text: "AZ {radio.rotor.rot.az:int}|> {radio.rotor.rot.target.az:int}"
+    output: { surface: xtouch1, display: lcd, color: cyan }
