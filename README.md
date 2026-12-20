@@ -323,6 +323,30 @@ computer; serve the QSY port through your reverse proxy with HTTPS (see
 below) in that case. A QSY never transmits: it only sets the frequency and
 the mode.
 
+### Switching something over HTTP
+
+A button can toggle a device with a plain URL (GET) or a POST. `{key:bool}`
+puts in `true` or `false`, `{key:int}` 1 or 0:
+
+```yaml
+endpoints:
+  home: { kind: http, base_url: "http://web.example.org:8383" }
+mappings:
+  - name: Light
+    input: { surface: xtouch_one, cc: 34 }
+    control: { kind: button }
+    action:
+      macro:
+        - toggle: var.light
+        - http_request:
+            endpoint: home
+            method: GET                      # the default is POST
+            path: "/admin/item_change_value.html?item_path=HW.OG.Light1&value={var.light:bool}"
+```
+
+For a POST, use `method: POST`, give the parameters in `body`, and set
+`headers: { Content-Type: application/x-www-form-urlencoded }` on the endpoint.
+
 ## Web UI
 
 While `midi2cat run` is running, open <http://127.0.0.1:8737/>.

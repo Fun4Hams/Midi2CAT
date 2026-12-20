@@ -148,7 +148,7 @@ program change, sysex prefix), channel, number. MIDI-learn fills this in.
 - `step` a numeric key by a (possibly accelerated) amount, with snapping.
 - `toggle` a bool key, `cycle` through a list (modes, filters, antennas).
 - `raw`: send a raw templated command to a radio endpoint.
-- `mqtt_publish`, `http_request` (method, URL, body templates).
+- `mqtt_publish`, `http_request` (method, URL path and body templates; e.g. `path: "/set?value={var.light:bool}"`, where `:bool` writes `true`/`false`).
 - `macro`: a list of actions, optionally with delays.
 - `script`: call a Rhai function (sandboxed, time-limited).
 - `layer`: set, toggle or hold (shift) a layer variable.
