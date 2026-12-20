@@ -540,11 +540,31 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
         ApiRequest::Trigger {
             name,
             pressed,
+            allow_tx,
             reply,
         } => {
             let fx = engine.trigger(&name, pressed, now);
-            let _ = reply.send(fx.is_some());
-            fx.unwrap_or_default()
+            let keys_tx = |f: &Effect| {
+                matches!(f, Effect::Set { key, value, .. }
+                    if midi2cat_core::engine::is_tx_key(key) && value.as_bool())
+            };
+            match fx {
+                None => {
+                    let _ = reply.send(None);
+                    Vec::new()
+                }
+                Some(fx) if !allow_tx && fx.iter().any(keys_tx) => {
+                    ctx.hub.log(&format!(
+                        "web UI: '{name}' would key the radio; this account has no TX right"
+                    ));
+                    let _ = reply.send(Some(false));
+                    Vec::new()
+                }
+                Some(fx) => {
+                    let _ = reply.send(Some(true));
+                    fx
+                }
+            }
         }
         ApiRequest::GetProfile(reply) => {
             let _ = reply.send(serde_json::to_value(engine.profile()).unwrap_or_default());

@@ -276,9 +276,51 @@ The UI listens on this computer only (`127.0.0.1:8737`). To reach it from
 another device, pick *Whole network* under **Devices → Web UI access**: the
 page shows the address to open elsewhere and moves to the new address at once.
 The choice is saved in the profile as `server: { listen: "0.0.0.0:8737" }`.
-There is no login, so only open it in a trusted network. On the command line,
-`--listen 0.0.0.0:8737` does the same and wins over the profile; `--listen off`
-disables the UI.
+On the command line, `--listen 0.0.0.0:8737` does the same and wins over the
+profile; `--listen off` disables the UI.
+
+### Accounts
+
+Without accounts, anyone who can reach the web UI can operate the radio,
+including PTT. Add accounts under **Devices → Accounts** (the first one must
+be an admin; you stay logged in) or on the command line:
+
+```sh
+midi2cat user set deti --role admin --tx     # asks for the password
+midi2cat user set guest --role viewer
+midi2cat user list
+midi2cat user remove guest
+```
+
+From then on everyone logs in. A **viewer** sees the state, meters and the
+monitor; an **operator** can also change radio values and press mapped
+buttons; an **admin** can do everything, including devices, mappings, the
+profile and accounts. Keying the radio (PTT, tune) from the web UI or the
+REST API also needs the account's **TX right**; letting go of PTT is always
+allowed. The accounts are stored in the profile with Argon2 password hashes
+(`users:`); controllers connected to the computer are not affected. A login
+lasts 12 hours after the last use; a password change or removal ends the
+account's other sessions.
+
+### HTTPS with a reverse proxy
+
+Midi2CAT itself speaks plain HTTP. For HTTPS, put a reverse proxy in front;
+the page uses relative addresses only, so it also works on a subpath. nginx:
+
+```nginx
+location /midi2cat/ {
+    proxy_pass http://127.0.0.1:8737/;        # the trailing slash strips /midi2cat
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;   # the live updates use a WebSocket
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 1h;
+}
+```
+
+Caddy: `handle_path /midi2cat/* { reverse_proxy 127.0.0.1:8737 }`. Keep
+Midi2CAT on `127.0.0.1` then, so only the proxy reaches it, and add accounts:
+the proxy makes the UI reachable from wherever the proxy is.
 
 ## Start automatically
 

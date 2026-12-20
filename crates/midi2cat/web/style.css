@@ -193,3 +193,11 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .toast .small { display: block; color: var(--muted); }
 button.link { background: none; border: none; padding: 0 0 0 .5em; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 .srv-choices { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+
+/* Accounts and login */
+body:not([data-role="admin"]) .admin-only { display: none !important; }
+.who { display: flex; align-items: center; gap: .3em; font-size: .9em; color: var(--muted, #8a93a3); }
+.login { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  background: rgba(10, 12, 16, .82); }
+.login form { min-width: 300px; display: flex; flex-direction: column; gap: 10px; }
+.login label { display: flex; flex-direction: column; gap: 4px; }

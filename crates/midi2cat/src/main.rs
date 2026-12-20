@@ -14,6 +14,7 @@ use std::time::Instant;
 
 mod antenna_genius_client;
 mod api;
+mod auth;
 mod console;
 mod default_profile;
 mod demo;
@@ -71,6 +72,12 @@ enum Command {
         #[arg(long, hide = true)]
         background: bool,
     },
+    /// Web UI accounts. With at least one account the web UI asks for a
+    /// login; without any it is open to everyone who can reach it.
+    User {
+        #[command(subcommand)]
+        action: UserAction,
+    },
     /// Start Midi2CAT automatically when you log in.
     Service {
         #[command(subcommand)]
@@ -83,6 +90,37 @@ enum Command {
         /// SysEx device id for the LCD and 7-segment display.
         #[arg(long, default_value_t = 0x41, value_parser = parse_u8)]
         device_id: u8,
+    },
+}
+
+#[derive(Subcommand)]
+enum UserAction {
+    /// Add an account or change one; asks for the password.
+    Set {
+        name: String,
+        /// viewer (watch), operator (operate the radios) or admin (everything).
+        #[arg(short, long, default_value = "operator")]
+        role: String,
+        /// May key the radio (PTT, tune) from the web UI.
+        #[arg(long)]
+        tx: bool,
+        /// Keep the current password (to change only the role or TX right).
+        #[arg(long)]
+        keep_password: bool,
+        /// Profile file (default: your default profile).
+        #[arg(short, long)]
+        profile: Option<PathBuf>,
+    },
+    /// Remove an account.
+    Remove {
+        name: String,
+        #[arg(short, long)]
+        profile: Option<PathBuf>,
+    },
+    /// List the accounts.
+    List {
+        #[arg(short, long)]
+        profile: Option<PathBuf>,
     },
 }
 
@@ -103,6 +141,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
+        Command::User { action } => user(action),
         Command::Check { profile } => check(match profile {
             Some(p) => p,
             None => default_profile::path()?,
@@ -248,4 +287,101 @@ fn check(path: PathBuf) -> Result<()> {
         p.feedback.len()
     );
     Ok(())
+}
+
+fn user(action: UserAction) -> Result<()> {
+    use midi2cat_core::config::{Role, User};
+    use midi2cat_core::profile_edit;
+    let path_of = |p: Option<PathBuf>| match p {
+        Some(p) => Ok(p),
+        None => default_profile::path(),
+    };
+    let load = |path: &PathBuf| -> Result<(String, Profile)> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let p = Profile::from_yaml(&text).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok((text, p))
+    };
+    let save = |path: &PathBuf, text: &str| -> Result<()> {
+        Profile::from_yaml(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let _ = std::fs::copy(path, path.with_extension("yaml.bak"));
+        std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
+    };
+    match action {
+        UserAction::List { profile } => {
+            let path = path_of(profile)?;
+            let (_, p) = load(&path)?;
+            if p.users.is_empty() {
+                println!("no accounts: the web UI is open to everyone who can reach it");
+            }
+            for (n, u) in p.users {
+                let role = serde_json::to_value(u.role)?;
+                println!(
+                    "{n}: {}{}",
+                    role.as_str().unwrap_or(""),
+                    if u.tx { ", TX" } else { "" }
+                );
+            }
+            Ok(())
+        }
+        UserAction::Remove { name, profile } => {
+            let path = path_of(profile)?;
+            let (text, mut p) = load(&path)?;
+            if p.users.remove(&name).is_none() {
+                anyhow::bail!("no account named '{name}'");
+            }
+            auth::check_accounts(&p.users).map_err(|e| anyhow::anyhow!(e))?;
+            let new = profile_edit::remove_map_entry(&text, "users", &name)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            save(&path, &new)?;
+            println!("removed '{name}' from {}", path.display());
+            Ok(())
+        }
+        UserAction::Set {
+            name,
+            role,
+            tx,
+            keep_password,
+            profile,
+        } => {
+            let role: Role = serde_json::from_value(serde_json::Value::String(role.to_lowercase()))
+                .map_err(|_| anyhow::anyhow!("role must be viewer, operator or admin"))?;
+            let path = path_of(profile)?;
+            let (text, mut p) = load(&path)?;
+            let password = if keep_password {
+                p.users
+                    .get(&name)
+                    .map(|u| u.password.clone())
+                    .ok_or_else(|| anyhow::anyhow!("'{name}' has no password yet"))?
+            } else {
+                let pw = rpassword::prompt_password(format!("Password for {name}: "))?;
+                if pw.chars().count() < auth::MIN_PASSWORD {
+                    anyhow::bail!(
+                        "the password needs at least {} characters",
+                        auth::MIN_PASSWORD
+                    );
+                }
+                if rpassword::prompt_password("Again: ")? != pw {
+                    anyhow::bail!("the passwords differ");
+                }
+                auth::hash(&pw).map_err(|e| anyhow::anyhow!(e))?
+            };
+            let user = User { password, role, tx };
+            p.users.insert(name.clone(), user.clone());
+            auth::check_accounts(&p.users).map_err(|e| anyhow::anyhow!(e))?;
+            let new = profile_edit::upsert_map_entry(
+                &text,
+                "users",
+                &name,
+                &serde_json::to_value(&user)?,
+            )
+            .map_err(|e| anyhow::anyhow!(e))?;
+            save(&path, &new)?;
+            println!(
+                "saved '{name}' in {}; a running Midi2CAT uses it at once",
+                path.display()
+            );
+            Ok(())
+        }
+    }
 }
