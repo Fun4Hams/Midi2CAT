@@ -1,0 +1,52 @@
+# Example profile: switch antennas with the band.
+#
+# The radio's band (radio.<name>.rx1.band, worked out from VFO A) is sent to
+# a 4O3A Antenna Genius, which then selects the antennas you set up for that
+# band in its own configuration. Relay boards, Shelly / Tasmota switches or
+# other band decoders are switched by automations over MQTT or HTTP.
+#
+# cargo run -- run examples/band-antenna-switching.yaml --verbose
+
+name: Band → antenna switching
+
+endpoints:
+  ftx1:
+    kind: kenwood
+    dialect: yaesu
+    address: "192.168.1.50:4533"
+  ag:
+    kind: antenna_genius
+    address: "192.168.1.39:9007"
+  shack:
+    kind: mqtt
+    url: "mqtt://192.168.1.10:1883"
+
+sync:
+  # The Antenna Genius port A follows the FTX-1's band. Outside the amateur
+  # bands the last band stays selected.
+  - { from: radio.ftx1.rx1.band, to: radio.ag.port.a.band }
+
+automations:
+  # A band-pass filter box on relay 1..3 of a Tasmota board.
+  - name: Filter 160/80 m
+    on: radio.ftx1.rx1.band
+    is: [160m, 80m]
+    do:
+      - mqtt_publish: { endpoint: shack, topic: cmnd/bpf/Backlog, payload: "Power1 ON; Power2 OFF; Power3 OFF" }
+  - name: Filter 40/30 m
+    on: radio.ftx1.rx1.band
+    is: [40m, 30m]
+    do:
+      - mqtt_publish: { endpoint: shack, topic: cmnd/bpf/Backlog, payload: "Power1 OFF; Power2 ON; Power3 OFF" }
+  - name: Filter 20-10 m
+    on: radio.ftx1.rx1.band
+    is: [20m, 17m, 15m, 12m, 10m]
+    do:
+      - mqtt_publish: { endpoint: shack, topic: cmnd/bpf/Backlog, payload: "Power1 OFF; Power2 OFF; Power3 ON" }
+  # Every band change, e.g. for a logger or a display.
+  - name: Announce the band
+    on: radio.ftx1.rx1.band
+    do:
+      - mqtt_publish: { endpoint: shack, topic: shack/band, payload: "{radio.ftx1.rx1.band}", retain: true }
+
+mappings: []

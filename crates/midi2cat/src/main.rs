@@ -12,6 +12,7 @@ use midir::{MidiInput, MidiOutput};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod antenna_genius_client;
 mod api;
 mod console;
 mod default_profile;

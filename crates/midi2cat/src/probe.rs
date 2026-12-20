@@ -44,6 +44,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Tci { url, .. } => tci(url).await,
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
+        Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
         Endpoint::Kenwood {
             address,
             serial,
@@ -181,6 +182,31 @@ async fn rigctld(address: &str) -> Result<ProbeResult, String> {
     match line.parse::<f64>() {
         Ok(f) => Ok(ok("rigctld answers".into(), Some(f as u64))),
         Err(_) => Err(format!("rigctld answered '{line}' instead of a frequency")),
+    }
+}
+
+/// Read the Antenna Genius greeting (`V4.0.22 AG`).
+async fn antenna_genius(address: &str) -> Result<ProbeResult, String> {
+    let s = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| explain(address, e))?;
+    let mut line = String::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        BufReader::new(s).read_line(&mut line),
+    )
+    .await
+    .map_err(|_| format!("{address} accepted the connection but sent no greeting"))?
+    .map_err(|e| e.to_string())?;
+    let line = line.trim();
+    match line.strip_prefix('V').and_then(|v| v.split_once(' ')) {
+        Some((version, kind)) if kind.starts_with("AG") => Ok(ok(
+            format!("Antenna Genius answers (firmware {version})"),
+            None,
+        )),
+        _ => Err(format!(
+            "{address} answered '{line}', not like an Antenna Genius (port 9007)"
+        )),
     }
 }
 

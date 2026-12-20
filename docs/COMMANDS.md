@@ -214,6 +214,32 @@ rotator turns. Keys go under the endpoint's name like a radio's, e.g.
 `radio.rotor.rot.target.az`. `examples/rotctld-xtouch-one.yaml` is a complete
 profile.
 
+## 4O3A Antenna Genius (`kind: antenna_genius`)
+
+The antenna switch's TCP API on port 9007. Port `a` is radio port 1 (A),
+`b` is port 2 (B).
+
+| Key | Command | Notes |
+|---|---|---|
+| `port.a.band` | `port set 1 auto=0 source=MANUAL band=<id>` | band name as the Antenna Genius calls it (`20m`), or its id 1..15; the switch then selects that band's antennas. Empty is ignored, so the last band stays |
+| `port.a.rx`, `port.a.tx` | `port set 1 rxant=<n>` / `txant=<n>` | antenna number, 0 = none |
+| `port.a.ant` | `port set 1 rxant=<n> txant=<n>` | both at once |
+| `port.a.auto` | `port set 1 auto=1` | the band comes from the radio's band data again |
+| `port.a.tx_on`, `port.a.inhibit` | `port get 1` | read only |
+| `antenna.<n>` | `antenna list` | the antenna's name, read only |
+
+Band names come from `band list`. The ports are read every `poll_ms` (500 ms)
+and after each change. Raw commands are sent without the `C<n>|` prefix, e.g.
+`raw: { endpoint: ag, command: "output set 1 state=1" }`.
+
+## The band and automations
+
+`rx1.band` (and `rx2.band`) of every radio is worked out from its VFO A
+frequency: `2200m`, `630m`, `160m`, `80m`, `60m`, `40m`, `30m`, `20m`, `17m`,
+`15m`, `12m`, `10m`, `6m`, `4m`, `2m`, `70cm`, `23cm`, empty outside them. The
+edges cover all three IARU regions. It is a state value like any other: use
+it in feedback, conditions, sync rules and automations (see the README).
+
 ## Your own commands
 
 Each `tci`, `kenwood` and `rigctld` endpoint takes a list of `commands`. They

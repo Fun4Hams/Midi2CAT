@@ -780,6 +780,81 @@
 "kinds": [
 "rotctld"
 ]
+},
+{
+"key": "rx1.band",
+"desc": "The band of VFO A, from its frequency (read only): 160m … 10m, 6m, 4m, 2m, 70cm, 23cm; empty outside the bands. Use it in automations and sync rules",
+"values": "text",
+"kinds": [
+"tci",
+"kenwood",
+"rigctld",
+"icom"
+]
+},
+{
+"key": "port.a.band",
+"desc": "Antenna Genius port A (radio 1): band by name or id; setting it selects that band by hand. port.b.* = port B",
+"values": "e.g. 20m",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.rx",
+"desc": "Antenna Genius port A: receive antenna number (0 = none)",
+"values": "number",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.tx",
+"desc": "Antenna Genius port A: transmit antenna number (0 = none)",
+"values": "number",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.ant",
+"desc": "Antenna Genius port A: set receive and transmit antenna together",
+"values": "number",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.auto",
+"desc": "Antenna Genius port A: take the band from the radio's band data",
+"values": "true/false",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.tx_on",
+"desc": "Antenna Genius port A is transmitting (read only)",
+"values": "true/false",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "port.a.inhibit",
+"desc": "Antenna Genius port A is blocked from transmitting (read only)",
+"values": "true/false",
+"kinds": [
+"antenna_genius"
+]
+},
+{
+"key": "antenna.<n>",
+"desc": "Name of Antenna Genius antenna n (read only)",
+"values": "text",
+"kinds": [
+"antenna_genius"
+]
 }
 ],
 "tci": [
