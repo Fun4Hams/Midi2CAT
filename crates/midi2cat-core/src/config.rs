@@ -297,6 +297,35 @@ pub enum Endpoint {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_el: Option<f64>,
     },
+    /// Wavelog: sends the frequency and mode of radios to one or more
+    /// Wavelog accounts (API tokens, v1 or v2) and tunes a radio when
+    /// Wavelog asks for it (QSY). Which radio goes to which account can be
+    /// changed at runtime through `assign.<radio>` (a comma list).
+    Wavelog {
+        /// The Wavelog address, e.g. `https://log.example.org`
+        /// (`/index.php` is added when missing).
+        url: String,
+        /// Accounts by name: `{ token: wl2_... }` (v2) or a v1 API key.
+        accounts: BTreeMap<String, WavelogAccount>,
+        /// Radios (endpoint names) and the accounts they report to.
+        radios: BTreeMap<String, WavelogRadio>,
+        /// Where Wavelog's page sends QSY requests (`<cat_url>/<Hz>/<mode>`).
+        /// `off` turns it off.
+        #[serde(default = "default_qsy_listen")]
+        qsy_listen: String,
+        /// The address Wavelog's page uses for QSY. Default:
+        /// `http://<qsy_listen>`. With v1 tokens it is registered per radio
+        /// as `<cat_url>/<radio>`; with v2 tokens enter it in Wavelog.
+        #[serde(default)]
+        cat_url: Option<String>,
+        /// A secret the QSY path must start with (needed when `qsy_listen`
+        /// is reachable from the network).
+        #[serde(default)]
+        qsy_secret: Option<String>,
+        /// Accept a self-signed certificate on the Wavelog server.
+        #[serde(default)]
+        insecure: bool,
+    },
     /// Icom CI-V over a serial port (the radio's USB port) or a TCP bridge
     /// that passes CI-V bytes through (ser2net, a remote CI-V box).
     Icom {
@@ -435,6 +464,32 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         }
     }
     true
+}
+
+fn default_qsy_listen() -> String {
+    "127.0.0.1:54321".into()
+}
+
+/// A Wavelog account: its API token (`wl2_...` for API v2, else v1).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WavelogAccount {
+    pub token: String,
+}
+
+/// A radio reported to Wavelog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct WavelogRadio {
+    /// Accounts this radio reports to at start.
+    #[serde(default)]
+    pub accounts: Vec<String>,
+    /// The radio's name in Wavelog (default: the endpoint name).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Output power in W, as a formula, e.g. `= {radio.ftx1.tx.power}`.
+    #[serde(default)]
+    pub power: Option<String>,
 }
 
 fn default_logger_listen() -> Surfaces {
@@ -1115,6 +1170,44 @@ impl Profile {
             }
         }
         for (name, e) in &self.endpoints {
+            if let Endpoint::Wavelog {
+                url,
+                accounts,
+                radios,
+                ..
+            } = e
+            {
+                let label = format!("endpoint {name}");
+                if !url.starts_with("http://") && !url.starts_with("https://") {
+                    errors.push(format!("{label}: url must start with http:// or https://"));
+                }
+                if accounts.is_empty() {
+                    errors.push(format!("{label}: needs at least one account"));
+                }
+                for (a, acc) in accounts {
+                    if acc.token.trim().is_empty() {
+                        errors.push(format!("{label}: account {a} has no token"));
+                    }
+                    if a.contains([',', ' ']) {
+                        errors.push(format!(
+                            "{label}: account name '{a}' may not contain , or spaces"
+                        ));
+                    }
+                }
+                for (r, cfg) in radios {
+                    if r == name || !self.endpoints.contains_key(r) {
+                        errors.push(format!("{label}: radios: unknown endpoint '{r}'"));
+                    }
+                    for a in &cfg.accounts {
+                        if !accounts.contains_key(a) {
+                            errors.push(format!("{label}: radio {r}: unknown account '{a}'"));
+                        }
+                    }
+                    if let Some(p) = &cfg.power {
+                        check_formula(&format!("{label}: radio {r}: power"), p, &mut errors);
+                    }
+                }
+            }
             if let Endpoint::Mqtt {
                 bridge: Some(b), ..
             } = e

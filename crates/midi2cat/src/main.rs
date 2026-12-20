@@ -33,6 +33,7 @@ mod service;
 #[cfg(feature = "streamdeck")]
 mod streamdeck_surface;
 mod tci_client;
+mod wavelog_client;
 mod xctl_surface;
 
 #[derive(Parser)]
@@ -138,6 +139,7 @@ enum ServiceAction {
 }
 
 fn main() -> Result<()> {
+    endpoint_util::ensure_tls();
     match Cli::parse().command {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),

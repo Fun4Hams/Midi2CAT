@@ -1,0 +1,28 @@
+# Two radios reported to two Wavelog accounts, with QSY from Wavelog.
+# Replace the addresses and API keys with yours. A button on the X-Touch One
+# moves the FTX-1 between the two accounts; its LED is lit while the FTX-1
+# reports to the club log.
+name: Wavelog with two radios
+surfaces:
+  xtouch: { kind: midi, port: "X-Touch One", profile: xtouch-one }
+endpoints:
+  ftx1: { kind: kenwood, dialect: yaesu, address: "192.168.1.20:4533" }
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  wavelog:
+    kind: wavelog
+    url: https://log.example.org
+    accounts:
+      dl1abc: { token: wl2_replace_me }
+      club: { token: replace_me_v1_key }
+    radios:
+      ftx1: { accounts: [dl1abc], name: "FTX-1", power: "= {radio.ftx1.tx.power}" }
+      thetis: { accounts: [dl1abc, club], name: "ANAN" }
+    qsy_listen: 127.0.0.1:54321
+mappings:
+  - name: FTX-1 to the club log
+    input: { surface: xtouch, cc: 1 }
+    control: { kind: button }
+    action: { cycle: { key: radio.wavelog.assign.ftx1, values: [dl1abc, club] } }
+feedback:
+  - key: radio.wavelog.assign.ftx1
+    output: { surface: xtouch, led: { cc: 1, on_when: "radio.wavelog.assign.ftx1 == club" } }

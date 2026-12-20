@@ -201,7 +201,7 @@ function renderRadio() {
   radioTimer = setTimeout(() => {
     radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
-      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "logger"].includes(e.kind))
+      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "logger", "wavelog"].includes(e.kind))
       .map(([n]) => n);
     const el = $("#radio-summary");
     if (!radios.length) { el.innerHTML = '<p class="muted">No radio endpoints.</p>'; return; }
@@ -217,6 +217,26 @@ function renderRadio() {
             <div class="freq">${esc(g(`port.${p}.band`) || "no band")}</div><div class="tags">${tags.join("")}</div>`;
         });
         return `<div class="radio">${rows.join("") || `<div class="rname">${esc(r)}</div><div class="muted">waiting for values…</div>`}</div>`;
+      }
+      if (app.profile.endpoints[r].kind === "wavelog") {
+        const ep = app.profile.endpoints[r];
+        const accts = Object.keys(ep.accounts || {});
+        const canSwitch = app.me.role !== "viewer";
+        const rows = Object.keys(ep.radios || {}).map((rad) => {
+          const on = String(g(`assign.${rad}`) ?? (ep.radios[rad].accounts || []).join(",")).split(",").filter(Boolean);
+          const tags = accts.map((a) => {
+            const ok = g(`account.${a}.ok`);
+            const cls = on.includes(a) ? (ok === false ? " tx" : " on") : "";
+            const title = on.includes(a) ? (ok === false ? "assigned, but Wavelog refused the last update" : "reports to this account") : "not assigned";
+            return canSwitch
+              ? `<button type="button" class="tag${cls}" title="${title}" data-wl="${esc(r)}" data-wl-radio="${esc(rad)}" data-wl-acct="${esc(a)}">${esc(a)}</button>`
+              : `<span class="tag${cls}" title="${title}">${esc(a)}</span>`;
+          });
+          return `<div class="rname">${esc(rad)} → Wavelog</div><div class="tags">${tags.join("")}</div>`;
+        });
+        const q = g("qsy");
+        return `<div class="radio"><div class="rname">${esc(r)} · Wavelog</div>${rows.join("")}
+          ${q ? `<div class="muted" style="margin-top:4px">last QSY: ${esc(q)}</div>` : ""}</div>`;
       }
       if (app.profile.endpoints[r].kind === "logger") {
         const tags = [`<span class="tag">${Number(g("qsos") || 0)} QSOs</span>`];
@@ -1117,6 +1137,7 @@ const RADIO_TYPES = {
   rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld" },
   antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius" },
   logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger" },
+  wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog" },
   mqtt: { label: "MQTT broker", kind: "mqtt" },
   http: { label: "HTTP service", kind: "http" },
 };
@@ -1169,6 +1190,7 @@ function endpointSummary(c) {
     case "rigctld": return [label, c.address];
     case "rotctld": return [label, c.address];
     case "antenna_genius": return [label, c.address];
+    case "wavelog": return [label, `${c.url} · ${Object.keys(c.accounts || {}).length} account(s), ${Object.keys(c.radios || {}).length} radio(s)`];
     case "logger": return [label, "UDP " + [].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", ") + (c.my_locator ? `, ${c.my_locator}` : "")];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
@@ -1336,6 +1358,18 @@ function openRadioForm(name, cfg) {
         <input name="listen" value="${esc([].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", "))}"></label>
       <label data-t="logger">My locator (for bearings, optional)
         <input name="my_locator" value="${esc(c.my_locator || "")}" placeholder="JN58td" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?"></label>
+      <label data-t="wavelog">Wavelog address
+        <input name="wl_url" value="${esc(c.kind === "wavelog" ? c.url : "https://")}" placeholder="https://log.example.org"></label>
+      <label data-t="wavelog">Accounts, one per line: <code>name = API key</code> (wl2_… for API v2)
+        <textarea name="wl_accounts" rows="3" spellcheck="false" placeholder="dl1abc = wl2_…">${esc(Object.entries(c.accounts || {}).map(([n, a]) => `${n} = ${a.token}`).join("\n"))}</textarea></label>
+      <div data-t="wavelog" class="wl-radios">${wavelogRadioRows(name, c)}</div>
+      <label data-t="wavelog">QSY: listen on (host:port, or off)
+        <input name="qsy_listen" value="${esc(c.qsy_listen || "127.0.0.1:54321")}"></label>
+      <label data-t="wavelog">QSY address Wavelog's page calls (optional)
+        <input name="cat_url" value="${esc(c.cat_url || "")}" placeholder="http://127.0.0.1:54321"></label>
+      <label data-t="wavelog">QSY secret (when reachable from the network)
+        <input name="qsy_secret" value="${esc(c.qsy_secret || "")}" pattern="[A-Za-z0-9_\-]*"></label>
+      <label data-t="wavelog" class="check"><input type="checkbox" name="insecure" ${c.insecure ? "checked" : ""}> Accept a self-signed certificate</label>
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
       <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
@@ -1349,6 +1383,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="rotctld">Start Hamlib first, e.g. <code>rotctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4533. Map a knob or the jog wheel to <code>rot.target.az</code>, buttons to <code>rot.stop</code> or <code>rot.park</code>, and show <code>rot.az</code> on a display.</p>
       <p class="note" data-t="antenna_genius">The Antenna Genius listens on port 9007. To switch antennas with the band, add a sync rule from the radio's <code>rx1.band</code> to this switch's <code>port.a.band</code> in the profile (see Commands → keys); the Antenna Genius then picks the antennas you set up for that band.</p>
       <p class="note" data-t="logger">In N1MM+: Config → Configure Ports… → Broadcast Data: tick Radio, Contacts and Lookup and add this computer's address with port 12060; for the rotor, run N1MM Rotor with this computer on port 12040. The logger is read only. To turn the antenna to the station being logged, add a sync rule from this endpoint's <code>rotor.az</code> (or <code>entry.bearing</code>) to the rotator's <code>rot.target.az</code>.</p>
+      <p class="note" data-t="wavelog">Create the API key in Wavelog under your account → API keys: a v1 key needs <b>read+write</b>, a v2 key (wl2_…) needs the <b>radio:write</b> scope. Each radio shows up in Wavelog under its name. For QSY (clicking a spot tunes the radio), Wavelog's page in your browser calls <code>&lt;QSY address&gt;/&lt;radio&gt;</code>: with a v1 key Midi2CAT registers it itself; with a v2 key enter it in Wavelog's radio settings (shown as <code>cat_url</code> in the Commands state view). Which radio reports to which account can be switched on the Overview.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
     <div class="test hidden"></div>
@@ -1384,6 +1419,25 @@ function openRadioForm(name, cfg) {
   f.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+/// One row per radio endpoint: the accounts it reports to, its name in
+/// Wavelog and an optional power formula.
+function wavelogRadioRows(self, c) {
+  const radios = Object.entries(app.profile?.endpoints || {})
+    .filter(([n, e]) => n !== self && ["tci", "rigctld", "kenwood", "icom"].includes(e.kind))
+    .map(([n]) => n);
+  if (!radios.length) return '<p class="muted">Add a radio first; it can then report to Wavelog.</p>';
+  return `<div class="muted" style="margin-bottom:4px">Radios: the accounts each one reports to (comma separated, empty = not reported)</div>` +
+    radios.map((r) => {
+      const rc = (c.radios || {})[r] || {};
+      return `<div class="form-grid" data-wl-row="${esc(r)}" style="grid-template-columns: 8em 1fr 1fr 1fr; align-items:end">
+        <b>${esc(r)}</b>
+        <label>Accounts <input name="wl_acc" value="${esc((rc.accounts || []).join(", "))}"></label>
+        <label>Name in Wavelog <input name="wl_name" value="${esc(rc.name || "")}" placeholder="${esc(r)}"></label>
+        <label>Power (W, formula) <input name="wl_power" value="${esc(rc.power || "")}" placeholder="= {radio.${esc(r)}.tx.power}"></label>
+      </div>`;
+    }).join("");
+}
+
 function endpointFromForm(f) {
   const t = f.type.value, rt = RADIO_TYPES[t];
   const base = { ...(dev.editing?.base || {}) };
@@ -1398,6 +1452,28 @@ function endpointFromForm(f) {
     case "logger": {
       const l = val("listen").split(/[\s,]+/).filter(Boolean);
       c.listen = l.length === 1 ? l[0] : l; c.my_locator = val("my_locator") || null; break;
+    }
+    case "wavelog": {
+      c.url = val("wl_url");
+      c.accounts = {};
+      for (const line of f.wl_accounts.value.split("\n")) {
+        const m = line.match(/^\s*([^=\s,]+)\s*=\s*(\S+)\s*$/);
+        if (m) c.accounts[m[1]] = { token: m[2] };
+      }
+      c.radios = {};
+      $$("[data-wl-row]", f).forEach((row) => {
+        const accts = $("input[name=wl_acc]", row).value.split(/[\s,]+/).filter(Boolean);
+        const nm = $("input[name=wl_name]", row).value.trim();
+        const pw = $("input[name=wl_power]", row).value.trim();
+        if (!accts.length && !nm && !pw) return;
+        const base = (dev.editing?.base?.radios || {})[row.dataset.wlRow] || {};
+        c.radios[row.dataset.wlRow] = { ...base, accounts: accts, name: nm || null, power: pw || null };
+      });
+      c.qsy_listen = val("qsy_listen") || "127.0.0.1:54321";
+      c.cat_url = val("cat_url") || null;
+      c.qsy_secret = val("qsy_secret") || null;
+      c.insecure = f.insecure.checked;
+      break;
     }
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
     case "http": c.base_url = val("base_url"); break;
@@ -1627,6 +1703,17 @@ function followSelection(text, list) {
     return section === "mappings" || section === "feedback" ? l.replace(re, "radio.$$radio.") : l;
   }).join("\n");
 }
+
+$("#radio-summary").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-wl]");
+  if (!b) return;
+  const { wl, wlRadio, wlAcct } = b.dataset;
+  const ep = app.profile?.endpoints?.[wl] || {};
+  const cur = String(app.state.get(`radio.${wl}.assign.${wlRadio}`) ?? (ep.radios?.[wlRadio]?.accounts || []).join(","))
+    .split(",").filter(Boolean);
+  const next = cur.includes(wlAcct) ? cur.filter((a) => a !== wlAcct) : [...cur, wlAcct];
+  await api("PUT", "/api/state/" + encodeURIComponent(`radio.${wl}.assign.${wlRadio}`), next.join(","));
+});
 
 $("#sel-card").addEventListener("click", async (e) => {
   const b = e.target.closest("button");

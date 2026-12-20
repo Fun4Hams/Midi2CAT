@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! HTTP endpoint: requests as actions, polled values as feedback.
-//! Plain HTTP only for now (devices in the shack rarely use TLS).
+//! HTTP and HTTPS.
 
 use crate::endpoint_util::{json_to_value, parse_payload, Reporter};
 use crate::runtime::{EndpointCmd, Event};
@@ -18,6 +18,7 @@ pub async fn run(
     events: UnboundedSender<Event>,
 ) {
     let rep = Reporter::new(&name, "http", events);
+    crate::endpoint_util::ensure_tls();
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()

@@ -37,6 +37,11 @@ pub enum Event {
     /// Protocol traffic, shown with `--verbose`.
     Traffic(String),
     Api(crate::api::ApiRequest),
+    /// Set a key as if from outside (Wavelog QSY). Never transmit keys.
+    Command {
+        key: String,
+        value: Value,
+    },
 }
 
 #[derive(Debug)]
@@ -55,6 +60,12 @@ pub enum EndpointCmd {
         method: String,
         path: String,
         body: Option<String>,
+    },
+    /// A state change elsewhere, for endpoints that watch other radios
+    /// (Wavelog).
+    Observe {
+        key: String,
+        value: Value,
     },
 }
 
@@ -109,6 +120,8 @@ struct Generation {
     key: String,
     outputs: Outputs,
     endpoints: HashMap<String, UnboundedSender<EndpointCmd>>,
+    /// Endpoints that get every radio state change (Wavelog).
+    observers: Vec<String>,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -119,6 +132,37 @@ fn generation_key(p: &Profile) -> String {
 }
 
 impl Generation {
+    /// Pass a radio state change to the endpoints that watch radios.
+    fn observe(&self, key: &str, value: &Value) {
+        if !key.starts_with("radio.") {
+            return;
+        }
+        for o in &self.observers {
+            if key.len() > o.len() + 7
+                && key[6..].starts_with(o.as_str())
+                && key.as_bytes()[6 + o.len()] == b'.'
+            {
+                continue; // its own keys
+            }
+            if let Some(tx) = self.endpoints.get(o) {
+                let _ = tx.send(EndpointCmd::Observe {
+                    key: key.to_string(),
+                    value: value.clone(),
+                });
+            }
+        }
+    }
+
+    /// Give watching endpoints the state known so far.
+    fn replay(&self, state: &midi2cat_core::state::StateStore) {
+        if self.observers.is_empty() {
+            return;
+        }
+        for (k, v) in state.iter() {
+            self.observe(k, v);
+        }
+    }
+
     fn start(profile: &Profile, ev_tx: &UnboundedSender<Event>, hub: &Hub) -> Self {
         hub.reset_status(
             profile
@@ -167,6 +211,7 @@ impl Generation {
         }
 
         let mut endpoints = HashMap::new();
+        let mut observers = Vec::new();
         let mut tasks = Vec::new();
         for (name, e) in &profile.endpoints {
             let (tx, rx) = unbounded_channel();
@@ -195,6 +240,31 @@ impl Generation {
                 Endpoint::Logger { listen, my_locator } => tokio::spawn(crate::logger_client::run(
                     name, listen.0, my_locator, rx, ev,
                 )),
+                Endpoint::Wavelog {
+                    url,
+                    accounts,
+                    radios,
+                    qsy_listen,
+                    cat_url,
+                    qsy_secret,
+                    insecure,
+                } => {
+                    observers.push(name.clone());
+                    tokio::spawn(crate::wavelog_client::run(
+                        name,
+                        crate::wavelog_client::Config {
+                            url,
+                            accounts,
+                            radios,
+                            qsy_listen,
+                            cat_url,
+                            qsy_secret,
+                            insecure,
+                        },
+                        rx,
+                        ev,
+                    ))
+                }
                 Endpoint::AntennaGenius { address, poll_ms } => tokio::spawn(
                     crate::antenna_genius_client::run(name, address, poll_ms, rx, ev),
                 ),
@@ -264,6 +334,7 @@ impl Generation {
             key: generation_key(profile),
             outputs,
             endpoints,
+            observers,
             stop,
             threads,
             tasks,
@@ -304,6 +375,11 @@ impl Ctx {
     fn dispatch_all(&self, fx: Vec<Effect>) {
         let gen = self.gen.as_ref().expect("running");
         for e in fx {
+            // Values set from a control (or a QSY) are stored before the
+            // radio echoes them; watchers must see them now.
+            if let Effect::Set { key, value, .. } = &e {
+                gen.observe(key, value);
+            }
             dispatch(e, &gen.outputs, &gen.endpoints, self.verbose, &self.hub);
         }
     }
@@ -338,6 +414,11 @@ impl Ctx {
         self.engine = Engine::new(profile);
         for (k, v) in old_state {
             self.engine.seed_state(&k, v);
+        }
+        if restart {
+            if let Some(g) = &self.gen {
+                g.replay(self.engine.state());
+            }
         }
         let now = self.now();
         let mut fx = self.engine.refresh_all(None, now);
@@ -460,6 +541,9 @@ async fn serve(
                                 crate::console::line(format!("STATE {key} = {value}"));
                             }
                             ctx.hub.state(&key, &value);
+                            if let Some(g) = &ctx.gen {
+                                g.observe(&key, &value);
+                            }
                         }
                         ctx.engine.handle_state(&key, value, now)
                     }
@@ -476,6 +560,14 @@ async fn serve(
                         Vec::new()
                     }
                     Event::Api(req) => handle_api(&mut ctx, req, now),
+                    Event::Command { key, value } => {
+                        if midi2cat_core::engine::is_tx_key(&key) {
+                            ctx.log(&format!("refused {key}: it would transmit"));
+                            Vec::new()
+                        } else {
+                            ctx.engine.set_external(&key, value, now)
+                        }
+                    }
                     Event::Traffic(s) => {
                         if verbose { crate::console::line(s.clone()); }
                         ctx.hub.traffic(&s);

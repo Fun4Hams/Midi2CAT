@@ -74,6 +74,10 @@ h3 { grid-column: 1 / -1; margin: 12px 0 0; font-size: 13px; color: var(--accent
 .tag { background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 7px; font-size: 12px; }
 .tag.on { border-color: var(--accent); color: var(--accent); }
 .tag.tx { background: var(--bad); border-color: var(--bad); color: #fff; }
+button.tag { cursor: pointer; font: inherit; font-size: 12px; color: var(--text); }
+button.tag.on { color: var(--accent); }
+button.tag.tx { color: #fff; }
+.wl-radios { grid-column: 1 / -1; }
 
 .log-mini { font: 12px/1.6 var(--mono); max-height: 220px; overflow: auto; color: var(--muted); }
 

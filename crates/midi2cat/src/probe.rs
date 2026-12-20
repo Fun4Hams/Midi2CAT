@@ -46,6 +46,12 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
         Endpoint::Logger { listen, .. } => logger_udp(&listen.0),
+        Endpoint::Wavelog {
+            url,
+            accounts,
+            insecure,
+            ..
+        } => wavelog(url, accounts, *insecure).await,
         Endpoint::Kenwood {
             address,
             serial,
@@ -65,6 +71,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
             Ok(ok(format!("MQTT broker reachable at {addr}"), None))
         }
         Endpoint::Http { base_url, .. } => {
+            crate::endpoint_util::ensure_tls();
             let client = reqwest::Client::builder()
                 .timeout(LIMIT)
                 .build()
@@ -209,6 +216,82 @@ async fn antenna_genius(address: &str) -> Result<ProbeResult, String> {
             "{address} answered '{line}', not like an Antenna Genius (port 9007)"
         )),
     }
+}
+
+/// Check every Wavelog account's token: v2 asks `api/v2/token` for its
+/// scopes (radio:write is needed), v1 asks `api/auth/<key>` for rw rights.
+async fn wavelog(
+    url: &str,
+    accounts: &std::collections::BTreeMap<String, midi2cat_core::config::WavelogAccount>,
+    insecure: bool,
+) -> Result<ProbeResult, String> {
+    use midi2cat_core::wavelog as wl;
+    crate::endpoint_util::ensure_tls();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .danger_accept_invalid_certs(insecure)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let base = wl::api_base(url);
+    let mut good = Vec::new();
+    for (name, acc) in accounts {
+        let t = acc.token.trim();
+        let res = if wl::is_v2(t) {
+            let r = client
+                .get(format!("{base}/api/v2/token"))
+                .bearer_auth(t)
+                .send()
+                .await
+                .map_err(|e| format!("{base}: {e}"))?;
+            let code = r.status();
+            let body: serde_json::Value =
+                serde_json::from_str(&r.text().await.unwrap_or_default()).unwrap_or_default();
+            if !code.is_success() {
+                Err(format!(
+                    "account {name}: Wavelog answered {code} (token wrong, expired or v2 API off?)"
+                ))
+            } else {
+                let scopes: Vec<String> = body["data"]["scopes"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if scopes.iter().any(|s| s == "radio:write") {
+                    Ok(format!("{name} (v2)"))
+                } else {
+                    Err(format!(
+                        "account {name}: the token lacks the radio:write scope"
+                    ))
+                }
+            }
+        } else {
+            let r = client
+                .get(format!("{base}/api/auth/{t}"))
+                .send()
+                .await
+                .map_err(|e| format!("{base}: {e}"))?;
+            let body = r.text().await.unwrap_or_default();
+            if !body.contains("<status>Valid</status>") {
+                Err(format!(
+                    "account {name}: Wavelog does not know this API key"
+                ))
+            } else if !body.contains("<rights>rw</rights>") {
+                Err(format!(
+                    "account {name}: the API key is read only; it needs read+write"
+                ))
+            } else {
+                Ok(format!("{name} (v1)"))
+            }
+        };
+        match res {
+            Ok(g) => good.push(g),
+            Err(e) => return Ok(fail(e)),
+        }
+    }
+    Ok(ok(format!("Wavelog accepts {}", good.join(", ")), None))
 }
 
 /// A logger only sends: check that its UDP ports can be opened.
