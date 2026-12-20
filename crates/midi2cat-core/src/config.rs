@@ -50,6 +50,36 @@ pub struct Profile {
     /// templates stands for it, and the `select` action switches it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub selectors: BTreeMap<String, Vec<String>>,
+    /// Web UI accounts. None: the web UI is open to everyone who can reach
+    /// it. Never serialized, so password hashes do not reach the page.
+    #[serde(default, skip_serializing)]
+    pub users: BTreeMap<String, User>,
+}
+
+/// A web UI account: `deti: { password: "$argon2id$…", role: admin, tx: true }`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct User {
+    /// Argon2 hash (PHC string), made by `midi2cat user set` or the web UI.
+    pub password: String,
+    #[serde(default)]
+    pub role: Role,
+    /// May key the radio (PTT, tune) from the web UI and the REST API.
+    #[serde(default)]
+    pub tx: bool,
+}
+
+/// What a web UI account may do.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Watch only: state, meters, the live monitor.
+    Viewer,
+    /// Operate: change radio values and press mapped buttons.
+    #[default]
+    Operator,
+    /// Everything, including devices, mappings, the profile and accounts.
+    Admin,
 }
 
 /// Copy a value from one radio to others:

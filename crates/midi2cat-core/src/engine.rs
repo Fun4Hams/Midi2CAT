@@ -163,7 +163,8 @@ pub fn band_of(hz: f64) -> &'static str {
         .map_or("", |b| b.2)
 }
 
-fn is_tx_key(key: &str) -> bool {
+/// A key that keys the transmitter (PTT or tune).
+pub fn is_tx_key(key: &str) -> bool {
     key.starts_with("radio.") && (key.ends_with(".tx.ptt") || key.ends_with(".tx.tune"))
 }
 

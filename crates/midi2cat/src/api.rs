@@ -30,16 +30,20 @@
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
+use crate::auth::{self, Auth, Who};
 use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
 use crate::runtime::Event;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
+use axum::Extension;
 use axum::{Json, Router};
-use midi2cat_core::config::{Endpoint, Feedback, Mapping, Profile, Surface};
+use midi2cat_core::config::{Endpoint, Feedback, Mapping, Profile, Role, Surface, User};
 use midi2cat_core::profile_edit;
 use midi2cat_core::state::Value;
 use std::collections::BTreeMap;
@@ -59,7 +63,11 @@ pub enum ApiRequest {
     Trigger {
         name: String,
         pressed: bool,
-        reply: oneshot::Sender<bool>,
+        /// False: the mapping may not key the radio (the account has no
+        /// TX right); it is then not run at all.
+        allow_tx: bool,
+        /// None: no mapping of that name; Some(false): refused (TX).
+        reply: oneshot::Sender<Option<bool>>,
     },
     GetProfile(oneshot::Sender<serde_json::Value>),
     Reload(oneshot::Sender<Result<String, String>>),
@@ -75,6 +83,7 @@ struct Api {
     /// The `--listen` given on the command line, which wins over the profile
     /// at the next start.
     flag: Option<String>,
+    auth: Auth,
 }
 
 impl Api {
@@ -148,13 +157,25 @@ pub async fn serve(
         .route("/api/starters", get(starters))
         .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
-        .with_state(Api {
-            events: events.clone(),
-            hub,
-            path,
-            listen: std::sync::Arc::new(listen_tx),
-            flag,
-        });
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/me", get(me))
+        .route("/api/users", get(list_users))
+        .route(
+            "/api/users/{name}",
+            axum::routing::put(put_user).delete(delete_user),
+        );
+    let api = Api {
+        events: events.clone(),
+        hub,
+        auth: Auth::new(path.clone()),
+        path,
+        listen: std::sync::Arc::new(listen_tx),
+        flag,
+    };
+    let app = app
+        .layer(axum::middleware::from_fn_with_state(api.clone(), guard))
+        .with_state(api);
     let mut current: Option<String> = None;
     loop {
         let wanted = listen_rx.borrow_and_update().clone();
@@ -734,10 +755,15 @@ async fn one_state(
 
 async fn set_state(
     State(api): State<Api>,
+    Extension(who): Extension<Who>,
     Path(key): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<StatusCode, StatusCode> {
     let value = json_to_value(&body).ok_or(StatusCode::BAD_REQUEST)?;
+    // Letting go of PTT is always allowed; keying needs the TX right.
+    if midi2cat_core::engine::is_tx_key(&key) && value.as_bool() && !who.tx {
+        return Err(StatusCode::FORBIDDEN);
+    }
     api.ask(|reply| ApiRequest::SetState { key, value, reply })
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -750,6 +776,7 @@ struct TriggerQuery {
 
 async fn trigger(
     State(api): State<Api>,
+    Extension(who): Extension<Who>,
     Path(name): Path<String>,
     Query(q): Query<TriggerQuery>,
 ) -> Result<StatusCode, StatusCode> {
@@ -758,14 +785,242 @@ async fn trigger(
         .ask(|reply| ApiRequest::Trigger {
             name,
             pressed,
+            allow_tx: who.tx,
             reply,
         })
         .await?;
-    Ok(if found {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::NOT_FOUND
+    Ok(match found {
+        Some(true) => StatusCode::NO_CONTENT,
+        Some(false) => StatusCode::FORBIDDEN,
+        None => StatusCode::NOT_FOUND,
     })
+}
+
+/// Every request passes here: without accounts in the profile everything is
+/// open; with accounts, `/api/` needs a session with a role high enough.
+async fn guard(State(api): State<Api>, mut req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let token = auth::token_of(req.headers());
+    let who = api.auth.who(token.as_deref());
+    if auth::is_public(&path) {
+        if let Some(w) = who {
+            req.extensions_mut().insert(w);
+        }
+        return next.run(req).await;
+    }
+    let Some(who) = who else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(Outcome {
+                ok: false,
+                message: "please log in".into(),
+            }),
+        )
+            .into_response();
+    };
+    let needed = auth::needed_role(req.method(), &path);
+    if who.role < needed {
+        let what = match needed {
+            Role::Admin => "an admin",
+            _ => "an operator or admin",
+        };
+        return (
+            StatusCode::FORBIDDEN,
+            Json(Outcome {
+                ok: false,
+                message: format!("only {what} may do this"),
+            }),
+        )
+            .into_response();
+    }
+    req.extensions_mut().insert(who);
+    next.run(req).await
+}
+
+#[derive(serde::Deserialize)]
+struct LoginBody {
+    user: String,
+    password: String,
+}
+
+async fn login(State(api): State<Api>, Json(b): Json<LoginBody>) -> Response {
+    let auth = api.auth.clone();
+    let user = b.user.trim().to_string();
+    let token = tokio::task::spawn_blocking(move || auth.login(&user, &b.password))
+        .await
+        .ok()
+        .flatten();
+    match token {
+        Some(t) => (
+            [(header::SET_COOKIE, auth::session_cookie(&t))],
+            Json(Outcome {
+                ok: true,
+                message: "logged in".into(),
+            }),
+        )
+            .into_response(),
+        None => {
+            // Slow down guessing.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(Outcome {
+                    ok: false,
+                    message: "wrong name or password".into(),
+                }),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn logout(State(api): State<Api>, headers: axum::http::HeaderMap) -> Response {
+    if let Some(t) = auth::token_of(&headers) {
+        api.auth.logout(&t);
+    }
+    (
+        [(header::SET_COOKIE, auth::clear_cookie())],
+        StatusCode::NO_CONTENT,
+    )
+        .into_response()
+}
+
+/// Who is logged in: `{auth, user, role, tx}`; `auth` false means the web UI
+/// has no accounts and is open.
+async fn me(State(api): State<Api>, who: Option<Extension<Who>>) -> Json<serde_json::Value> {
+    let enabled = api.auth.enabled();
+    Json(match who {
+        Some(Extension(w)) => serde_json::json!({
+            "auth": enabled,
+            "user": w.name,
+            "role": w.role,
+            "tx": w.tx,
+        }),
+        None => serde_json::json!({ "auth": enabled, "user": null }),
+    })
+}
+
+fn accounts(api: &Api) -> Result<(String, BTreeMap<String, User>), String> {
+    let text = api.read_profile()?;
+    let p = Profile::from_yaml(&text).map_err(|e| e.to_string())?;
+    Ok((text, p.users))
+}
+
+async fn list_users(
+    State(api): State<Api>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (_, users) = accounts(&api).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::Value::Array(
+        users
+            .into_iter()
+            .map(|(n, u)| serde_json::json!({ "name": n, "role": u.role, "tx": u.tx }))
+            .collect(),
+    )))
+}
+
+#[derive(serde::Deserialize)]
+struct UserBody {
+    #[serde(default)]
+    password: Option<String>,
+    role: Role,
+    #[serde(default)]
+    tx: bool,
+}
+
+/// Add an account or change one; a password left out keeps the old one.
+async fn put_user(
+    State(api): State<Api>,
+    Extension(who): Extension<Who>,
+    headers: axum::http::HeaderMap,
+    Path(name): Path<String>,
+    Json(b): Json<UserBody>,
+) -> Response {
+    let r: Result<(String, Option<String>), String> = async {
+        let (text, mut users) = accounts(&api)?;
+        let first = users.is_empty();
+        let password = match b.password.as_deref().filter(|p| !p.is_empty()) {
+            Some(p) if p.chars().count() < auth::MIN_PASSWORD => {
+                return Err(format!(
+                    "the password needs at least {} characters",
+                    auth::MIN_PASSWORD
+                ))
+            }
+            Some(p) => {
+                let p = p.to_string();
+                Some(
+                    tokio::task::spawn_blocking(move || auth::hash(&p))
+                        .await
+                        .map_err(|e| e.to_string())??,
+                )
+            }
+            None => None,
+        };
+        let changed_password = password.is_some();
+        let hash = match (password, users.get(&name)) {
+            (Some(h), _) => h,
+            (None, Some(u)) => u.password.clone(),
+            (None, None) => return Err("a new account needs a password".into()),
+        };
+        let user = User {
+            password: hash,
+            role: b.role,
+            tx: b.tx,
+        };
+        users.insert(name.clone(), user.clone());
+        auth::check_accounts(&users)?;
+        let new = profile_edit::upsert_map_entry(
+            &text,
+            "users",
+            &name,
+            &serde_json::to_value(&user).map_err(|e| e.to_string())?,
+        )?;
+        api.save_and_reload(&new).await?;
+        let mine = auth::token_of(&headers);
+        if changed_password {
+            api.auth.end_sessions_of(&name, mine.as_deref());
+        }
+        // The first account: log its maker in, or the page would lock them out.
+        let session = (first && who.name.is_none()).then(|| api.auth.start_session(&name));
+        Ok((
+            if first {
+                format!("account '{name}' added: the web UI now asks for a login")
+            } else {
+                format!("account '{name}' saved")
+            },
+            session,
+        ))
+    }
+    .await;
+    match r {
+        Ok((message, Some(t))) => (
+            [(header::SET_COOKIE, auth::session_cookie(&t))],
+            Json(Outcome { ok: true, message }),
+        )
+            .into_response(),
+        Ok((message, None)) => outcome(Ok(message)).into_response(),
+        Err(e) => outcome(Err(e)).into_response(),
+    }
+}
+
+async fn delete_user(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    outcome(
+        async {
+            let (text, mut users) = accounts(&api)?;
+            if users.remove(&name).is_none() {
+                return Err(format!("no account named '{name}'"));
+            }
+            auth::check_accounts(&users)?;
+            let new = profile_edit::remove_map_entry(&text, "users", &name)?;
+            api.save_and_reload(&new).await?;
+            api.auth.end_sessions_of(&name, None);
+            Ok(if users.is_empty() {
+                format!("account '{name}' removed: the web UI is open again")
+            } else {
+                format!("account '{name}' removed")
+            })
+        }
+        .await,
+    )
 }
 
 async fn profile(State(api): State<Api>) -> Result<Json<serde_json::Value>, StatusCode> {

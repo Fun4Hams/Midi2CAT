@@ -27,7 +27,7 @@ function showTab(name) {
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
-  if (name === "devices") { loadDevicePorts(); loadServer(); }
+  if (name === "devices") { loadDevicePorts(); loadServer(); loadUsers(); }
 }
 
 // ---------------------------------------------------------------- api
@@ -37,11 +37,47 @@ async function api(method, path, body, text = false) {
     opt.body = text ? body : JSON.stringify(body);
     opt.headers["Content-Type"] = text ? "text/plain" : "application/json";
   }
-  const r = await fetch(path, opt);
+  // Relative to the page, so it also works behind a reverse proxy on a
+  // subpath (https://example.org/midi2cat/).
+  const r = await fetch(path.replace(/^\//, ""), opt);
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
+  if (r.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/me")) showLogin();
   return { ok: r.ok, status: r.status, data };
 }
+
+// ---------------------------------------------------------------- login
+app.me = { auth: false, user: null, role: "admin", tx: true };
+async function checkLogin() {
+  const r = await api("GET", "/api/me");
+  if (!r.ok) return false;
+  app.me = r.data;
+  document.body.dataset.role = r.data.role || "";
+  const who = $("#who");
+  if (r.data.auth && r.data.user) {
+    who.classList.remove("hidden");
+    $("#who-name").textContent = `${r.data.user} · ${r.data.role}${r.data.tx ? " · TX" : ""}`;
+  } else who.classList.add("hidden");
+  if (r.data.auth && !r.data.user) { showLogin(); return false; }
+  $("#login").classList.add("hidden");
+  return true;
+}
+function showLogin() {
+  document.body.dataset.role = "";
+  $("#login").classList.remove("hidden");
+  $("#login-user").focus();
+}
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const r = await api("POST", "/api/login", { user: $("#login-user").value, password: $("#login-pass").value });
+  if (!r.ok) { setMsg($("#login-msg"), false, r.data.message || "login failed"); return; }
+  $("#login-pass").value = "";
+  if (await checkLogin()) { if (!app.ws || app.ws.readyState > 1) connect(); else location.reload(); }
+});
+$("#logout").addEventListener("click", async () => {
+  await api("POST", "/api/logout");
+  location.reload();
+});
 
 function setMsg(el, ok, text) {
   el.className = "msg " + (ok ? "ok" : "bad");
@@ -51,10 +87,16 @@ function setMsg(el, ok, text) {
 
 // ---------------------------------------------------------------- websocket
 function connect() {
-  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/ws");
+  const url = new URL("api/ws", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(url);
   app.ws = ws;
   ws.onopen = () => setConn(true);
-  ws.onclose = () => { setConn(false); setTimeout(connect, 1500); };
+  ws.onclose = () => {
+    setConn(false);
+    // A login that ended (logout elsewhere, password changed) closes it too.
+    setTimeout(async () => { if (await checkLogin()) connect(); }, 1500);
+  };
   ws.onmessage = (e) => {
     let ev;
     try { ev = JSON.parse(e.data); } catch { return; }
@@ -334,7 +376,7 @@ function updateKeyList() {
 
 // ---------------------------------------------------------------- command reference
 app.catalog = null;
-fetch("/commands.json").then((r) => r.json()).then((c) => {
+fetch("commands.json").then((r) => r.json()).then((c) => {
   app.catalog = c;
   updateKeyList();
   if ($("#tab-commands").classList.contains("active")) renderCommands();
@@ -1647,7 +1689,7 @@ window.addEventListener("hashchange", () => {
   const t = location.hash.slice(1);
   if (t && $("#tab-" + t) && !$("#tab-" + t).classList.contains("active")) showTab(t);
 });
-connect();
+checkLogin().then((ok) => { if (ok) connect(); });
 
 // --- Web UI address ------------------------------------------------------
 const SRV_CHOICES = [
@@ -1676,7 +1718,7 @@ async function loadServer() {
     </div>
     <label>Address <input id="srv-addr" value="${esc(inUse)}" placeholder="0.0.0.0:8737" size="22"></label>
     <button id="srv-save" class="primary">Save and switch</button>
-    <p class="muted small">There is no login: anyone who can reach this address can operate the radio, including PTT. Open it to the network only at home or over a VPN. The setting is saved in the profile (<code>server: { listen: … }</code>) and used from now on.${d.flag ? ` The bridge was started with <code>--listen ${esc(d.flag)}</code>, which wins at the next start.` : ""}</p>`;
+    <p class="muted small">${app.me.auth ? "Accounts are set up: everyone has to log in (see Accounts below)." : "There is no login yet: anyone who can reach this address can operate the radio, including PTT. Add an account below before you open it to the network."} For HTTPS put a reverse proxy in front (also on a subpath, see the README). The setting is saved in the profile (<code>server: { listen: … }</code>) and used from now on.${d.flag ? ` The bridge was started with <code>--listen ${esc(d.flag)}</code>, which wins at the next start.` : ""}</p>`;
   document.querySelectorAll("input[name=srv-kind]").forEach((el) => el.addEventListener("change", () => {
     const c = SRV_CHOICES.find(([k]) => k === el.value);
     const p = splitAddr($("#srv-addr").value).port.replace(/\D/g, "") || "8737";
@@ -1697,10 +1739,57 @@ async function saveServer() {
   const anyHost = host === "0.0.0.0" || host === "[::]";
   const here = location.hostname;
   const loopback = here === "localhost" || here === "127.0.0.1" || here === "[::1]";
-  const stillHere = port === (location.port || "80")
+  // Behind a reverse proxy the page stays where it is: the proxy has to be
+  // pointed at the new address.
+  const proxied = location.protocol === "https:" || location.pathname !== "/";
+  const stillHere = proxied || port === (location.port || "80")
     && (anyHost || host === here || (loopback && (host === "127.0.0.1" || host === "[::1]")));
   setTimeout(() => {
     if (stillHere) loadServer();
     else location.href = `${location.protocol}//${anyHost ? here : host}:${port}/`;
   }, 1500);
+}
+
+// ---------------------------------------------------------------- accounts
+async function loadUsers() {
+  const body = $("#users-body");
+  if (app.me.role !== "admin") { $("#users-card").classList.add("hidden"); return; }
+  $("#users-card").classList.remove("hidden");
+  const r = await api("GET", "/api/users");
+  if (!r.ok) { body.textContent = r.data.message || r.data; return; }
+  const users = r.data;
+  const rows = users.map((u) => `<div class="dev"><span class="dot ${u.role === "admin" ? "up" : ""}"></span>
+      <div><b>${esc(u.name)}</b> <span class="muted">${esc(u.role)}${u.tx ? " · may transmit" : ""}${app.me.user === u.name ? " · you" : ""}</span></div>
+      <div class="dev-actions"><button data-user-edit="${esc(u.name)}">Edit</button><button data-user-del="${esc(u.name)}">Remove</button></div></div>`).join("");
+  body.innerHTML = `${users.length ? `<div class="dev-list">${rows}</div>` : `<p class="note">No accounts: the web UI is open to everyone who can reach it. The first account you add must be an admin; after that everyone logs in.</p>`}
+    <form id="user-form" class="form-grid" autocomplete="off">
+      <label>Name <input name="name" required pattern="[A-Za-z0-9._\\-]+" placeholder="e.g. dl1abc"></label>
+      <label>Role <select name="role">
+        <option value="viewer">Viewer: watch only</option>
+        <option value="operator" ${users.length ? "selected" : ""}>Operator: operate the radios</option>
+        <option value="admin" ${users.length ? "" : "selected"}>Admin: everything, incl. setup</option></select></label>
+      <label><input type="checkbox" name="tx" ${users.length ? "" : "checked"}> May transmit (PTT, tune)</label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="at least 8 characters"></label>
+      <div class="actions"><button type="submit" class="primary">Save account</button></div>
+    </form>`;
+  const f = $("#user-form");
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = f.name.value.trim();
+    const r = await api("PUT", "/api/users/" + encodeURIComponent(name),
+      { role: f.role.value, tx: f.tx.checked, password: f.password.value || null });
+    setMsg($("#users-msg"), r.ok && r.data.ok, r.data.message || r.data);
+    if (r.ok && r.data.ok) { f.password.value = ""; await checkLogin(); loadUsers(); loadServer(); }
+  });
+  body.querySelectorAll("[data-user-edit]").forEach((b) => b.addEventListener("click", () => {
+    const u = users.find((x) => x.name === b.dataset.userEdit);
+    f.name.value = u.name; f.role.value = u.role; f.tx.checked = u.tx;
+    f.password.placeholder = "leave empty to keep the password";
+    f.password.focus();
+  }));
+  body.querySelectorAll("[data-user-del]").forEach((b) => b.addEventListener("click", async () => {
+    const r = await api("DELETE", "/api/users/" + encodeURIComponent(b.dataset.userDel));
+    setMsg($("#users-msg"), r.ok && r.data.ok, r.data.message || r.data);
+    if (r.ok && r.data.ok) { await checkLogin(); loadUsers(); loadServer(); }
+  }));
 }

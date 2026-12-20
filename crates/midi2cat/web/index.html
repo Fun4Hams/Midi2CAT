@@ -4,22 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Midi2CAT</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Behind a reverse proxy on a subpath (/midi2cat), relative links need the
+  // trailing slash.
+  if (!location.pathname.endsWith("/") && !location.pathname.split("/").pop().includes("."))
+    location.replace(location.pathname + "/" + location.search + location.hash);
+</script>
 </head>
 <body>
 <header class="top">
   <div class="brand"><span class="logo">⌁</span> Midi2CAT <span id="version" class="muted"></span></div>
   <nav id="tabs">
     <button data-tab="overview" class="active">Overview</button>
-    <button data-tab="devices">Devices</button>
+    <button data-tab="devices" class="admin-only">Devices</button>
     <button data-tab="mappings">Mappings</button>
     <button data-tab="monitor">Monitor</button>
     <button data-tab="state">State</button>
-    <button data-tab="profile">Profile</button>
+    <button data-tab="profile" class="admin-only">Profile</button>
     <button data-tab="commands">Commands</button>
   </nav>
+  <div id="who" class="who hidden"><span id="who-name"></span> <button id="logout" class="link">Log out</button></div>
   <div id="conn" class="pill down">offline</div>
 </header>
+
+<div id="login" class="login hidden">
+  <form id="login-form" class="card" autocomplete="on">
+    <h2>Midi2CAT login</h2>
+    <label>Name <input id="login-user" name="username" autocomplete="username" required></label>
+    <label>Password <input id="login-pass" name="password" type="password" autocomplete="current-password" required></label>
+    <div class="actions"><button type="submit" class="primary">Log in</button><span id="login-msg" class="msg"></span></div>
+  </form>
+</div>
 
 <main>
   <!-- Overview -->
@@ -65,6 +81,11 @@
         <div id="sel-body"></div>
         <span id="sel-msg" class="msg"></span>
       </div>
+      <div class="card wide hidden" id="users-card">
+        <h2>Accounts</h2>
+        <div id="users-body"></div>
+        <span id="users-msg" class="msg"></span>
+      </div>
       <div class="card wide" id="srv-card">
         <h2>Web UI access</h2>
         <div id="srv-body"></div>
@@ -80,7 +101,7 @@
   <!-- Mappings -->
   <section id="tab-mappings" class="tab">
     <div class="toolbar">
-      <button id="learn-start" class="primary">＋ Learn new mapping</button>
+      <button id="learn-start" class="primary admin-only">＋ Learn new mapping</button>
       <input id="map-filter" type="search" placeholder="Filter mappings…">
     </div>
     <div id="learn" class="card learn hidden">
@@ -252,6 +273,6 @@
 <datalist id="midi-out-list"></datalist>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <datalist id="cmd-list"></datalist>
-<script src="/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
