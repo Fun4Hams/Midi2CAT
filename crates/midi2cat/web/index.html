@@ -22,6 +22,7 @@
     <button data-tab="monitor">Monitor</button>
     <button data-tab="state">State</button>
     <button data-tab="profile" class="admin-only">Profile</button>
+    <button data-tab="settings" class="admin-only">Settings</button>
     <button data-tab="commands">Commands</button>
   </nav>
   <div id="who" class="who hidden"><span id="who-name"></span> <button id="logout" class="link">Log out</button></div>
@@ -81,19 +82,25 @@
         <div id="sel-body"></div>
         <span id="sel-msg" class="msg"></span>
       </div>
-      <div class="card wide hidden" id="users-card">
-        <h2>Accounts</h2>
-        <div id="users-body"></div>
-        <span id="users-msg" class="msg"></span>
+      <div class="card wide">
+        <h2>Found on this computer, not set up yet</h2>
+        <div id="dev-detected" class="dev-list"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- Settings: web UI access and accounts -->
+  <section id="tab-settings" class="tab">
+    <div class="grid">
       <div class="card wide" id="srv-card">
         <h2>Web UI access</h2>
         <div id="srv-body"></div>
         <span id="srv-msg" class="msg"></span>
       </div>
-      <div class="card wide">
-        <h2>Found on this computer, not set up yet</h2>
-        <div id="dev-detected" class="dev-list"></div>
+      <div class="card wide hidden" id="users-card">
+        <h2>Accounts</h2>
+        <div id="users-body"></div>
+        <span id="users-msg" class="msg"></span>
       </div>
     </div>
   </section>

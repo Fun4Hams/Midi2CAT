@@ -470,7 +470,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   with the current state; surfaces and endpoints restart only when their
   settings changed.
 - Binds to localhost by default. `server: { listen: ... }` in the profile or
-  `--listen` (which wins) change it; Devices → Web UI access saves the profile
+  `--listen` (which wins) change it; Settings → Web UI access saves the profile
   setting and moves the running server (`GET`/`PUT /api/server`). A busy port
   is refused before saving; if the new address cannot be bound, the server
   goes back to the old one. A password is still open.
