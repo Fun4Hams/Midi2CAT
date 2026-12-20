@@ -430,6 +430,8 @@ pub fn action_key(a: &Action) -> Option<&str> {
     match a {
         Action::Set { key, .. } | Action::Step { key, .. } | Action::Cycle { key, .. } => Some(key),
         Action::Toggle(key) => Some(key),
+        // e.g. toggle a variable, then send it over HTTP
+        Action::Macro(list) => list.iter().find_map(action_key),
         _ => None,
     }
 }
