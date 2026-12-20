@@ -317,7 +317,7 @@ file is saved. Surfaces and endpoints only reconnect when their settings
 changed.
 
 The UI listens on this computer only (`127.0.0.1:8737`). To reach it from
-another device, pick *Whole network* under **Devices → Web UI access**: the
+another device, pick *Whole network* under **Settings → Web UI access**: the
 page shows the address to open elsewhere and moves to the new address at once.
 The choice is saved in the profile as `server: { listen: "0.0.0.0:8737" }`.
 On the command line, `--listen 0.0.0.0:8737` does the same and wins over the
@@ -326,7 +326,7 @@ profile; `--listen off` disables the UI.
 ### Accounts
 
 Without accounts, anyone who can reach the web UI can operate the radio,
-including PTT. Add accounts under **Devices → Accounts** (the first one must
+including PTT. Add accounts under **Settings → Accounts** (the first one must
 be an admin; you stay logged in) or on the command line:
 
 ```sh

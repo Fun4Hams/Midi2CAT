@@ -27,7 +27,8 @@ function showTab(name) {
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
-  if (name === "devices") { loadDevicePorts(); loadServer(); loadUsers(); }
+  if (name === "devices") loadDevicePorts();
+  if (name === "settings") { loadServer(); loadUsers(); }
 }
 
 // ---------------------------------------------------------------- api
