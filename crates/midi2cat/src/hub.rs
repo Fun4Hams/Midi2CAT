@@ -18,6 +18,15 @@ pub struct Status {
     pub kind: &'static str,
     pub up: bool,
     pub detail: String,
+    /// When this status was reported (Unix time, ms).
+    pub since: u64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Clone)]
@@ -118,6 +127,7 @@ impl Hub {
             kind,
             up,
             detail: detail.to_string(),
+            since: now_ms(),
         };
         self.status
             .lock()
@@ -137,6 +147,7 @@ impl Hub {
                     kind,
                     up: false,
                     detail: "starting".into(),
+                    since: now_ms(),
                 },
             );
         }
@@ -159,7 +170,10 @@ impl Hub {
             return;
         }
         let lower = msg.to_lowercase();
-        let up = if lower.starts_with("connected") || lower.starts_with("listening") {
+        let up = if lower.starts_with("connected")
+            || lower.starts_with("listening")
+            || lower.starts_with("ready")
+        {
             true
         } else if lower.starts_with("disconnected")
             || lower.starts_with("waiting")

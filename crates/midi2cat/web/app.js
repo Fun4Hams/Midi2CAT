@@ -1226,7 +1226,7 @@ function devRow(name, kind, summary, extra = "") {
     <div><div class="title">${esc(name)}<span class="kind">${esc(what || "")}</span></div>
       <div class="what">${esc(where || "")}</div></div>
     <div class="btns">${extra}<button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
-    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^connected/i.test(st.detail || "") ? "C" + st.detail.slice(1) : "Connected") : esc(why)}</div>
+    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^(connected|ready)/i.test(st.detail || "") ? st.detail[0].toUpperCase() + st.detail.slice(1) : "Connected") : esc(why)}${!up && st?.since && st.detail !== "starting" ? ` <span class="muted">· ${new Date(st.since).toLocaleTimeString()}</span>` : ""}</div>
   </div>`;
 }
 
