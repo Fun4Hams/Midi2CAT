@@ -1150,12 +1150,12 @@ const RADIO_TYPES = {
   ts2000: { label: "Kenwood CAT (TS-2000 and compatible)", kind: "kenwood", dialect: "ts2000", port: 4533, baud: 9600 },
   icom: { label: "Icom CI-V (IC-7300, IC-705, IC-9700, IC-7610, …)", kind: "icom", port: 4533, baud: 115200, serial: true },
   rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
-  rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld" },
-  antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius" },
-  logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger" },
-  wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog" },
-  mqtt: { label: "MQTT broker", kind: "mqtt" },
-  http: { label: "HTTP service", kind: "http" },
+  rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld", name: "rotator" },
+  antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius", name: "antennas" },
+  logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger", name: "logger" },
+  wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog", name: "wavelog" },
+  mqtt: { label: "MQTT broker", kind: "mqtt", name: "mqtt" },
+  http: { label: "HTTP service", kind: "http", name: "http" },
 };
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 
@@ -1428,6 +1428,10 @@ function openRadioForm(name, cfg) {
       el.classList.toggle("hidden", !show);
     });
     const rt = RADIO_TYPES[t];
+    // A suggested name follows the type, unless the user typed one.
+    if (changedType && !editing && f.name.dataset.auto !== "no") {
+      f.name.value = freeName(rt.name || "radio");
+    }
     if (changedType && !editing) {
       if (t === "rigctld") f.address.value = "127.0.0.1:4532";
       else if (t === "rotctld") f.address.value = "127.0.0.1:4533";
@@ -1439,6 +1443,7 @@ function openRadioForm(name, cfg) {
   };
   f.type.onchange = () => sync(true);
   f.conn.onchange = () => sync(false);
+  f.name.oninput = () => { f.name.dataset.auto = "no"; };
   if (!editing) { sync(true); } else sync(false);
   if (!f.baud.value) f.baud.value = RADIO_TYPES[type]?.baud || 38400;
   f.classList.remove("hidden");
