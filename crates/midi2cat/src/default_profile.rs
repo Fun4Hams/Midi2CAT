@@ -12,6 +12,7 @@ const STARTER: &str = "\
 # Add your controllers and radios in the web UI (Devices tab), then assign
 # controls with MIDI-learn (Mappings tab). Changes made there keep the
 # comments in this file. See examples/ in the source for complete setups.
+version: 1
 name: My station
 
 surfaces: {}

@@ -17,6 +17,7 @@
 # default green), `display: keyN` writes text on key N (`|` = 2nd line),
 # `display: dialN` writes on the Stream Deck + touch strip above dial N.
 
+version: 1
 name: SDR + Stream Deck
 
 surfaces:

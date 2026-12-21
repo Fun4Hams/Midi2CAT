@@ -404,6 +404,9 @@ feedback:
   REST API and writes it back; changes are applied without restart
   (hot reload).
 - Profiles can be exported/imported to share them with other hams.
+- `version:` names the profile format (now 1; a profile without it is 1).
+  A newer Midi2CAT updates older profiles on load, step by step; an older
+  one refuses a profile made by a newer release instead of misreading it.
 
 Sketch (a complete, validated example is in `examples/thetis-xtouch-one.yaml`):
 

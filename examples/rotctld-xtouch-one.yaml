@@ -12,6 +12,7 @@
 # and where it is going. Add these mappings to a radio profile to control
 # radio and rotator from one controller.
 
+version: 1
 name: Rotator + X-Touch One
 
 surfaces:

@@ -5,6 +5,7 @@
 # Select factory template 1 (hold Factory, press track focus button 1);
 # it sends on MIDI channel 9.
 
+version: 1
 name: SDR + Launch Control XL
 
 surfaces:

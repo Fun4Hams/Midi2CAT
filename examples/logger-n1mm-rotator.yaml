@@ -13,6 +13,7 @@
 # Button 1 switches "follow the logger" on and off (its LED shows the state).
 # The LCD shows the call being worked, the QSO count and the heading.
 
+version: 1
 name: N1MM+ logger + rotator + X-Touch One
 
 surfaces:

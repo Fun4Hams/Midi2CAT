@@ -9,6 +9,7 @@
 # tunes in fine steps. Press "Vinyl" on the controller if the top does not
 # react.
 
+version: 1
 name: SDR + Hercules DJControl
 
 surfaces:

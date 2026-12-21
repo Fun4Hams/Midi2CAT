@@ -7,6 +7,7 @@
 # Platform M+: select its Mackie Control mode as described in the Icon
 # manual. Start rigctld first, e.g. rigctld -m 2036 -r /dev/ttyUSB0
 
+version: 1
 name: rigctld + Mackie Control surface
 
 surfaces:

@@ -10,6 +10,7 @@
 # LED colour = velocity (palette): 5 red, 9 orange, 13 yellow, 21 green,
 # 45 blue, 1 dim white. Channel 2 flashes.
 
+version: 1
 name: SDR + Launchpad Mini MK3
 
 surfaces:

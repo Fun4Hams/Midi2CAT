@@ -12,6 +12,7 @@
 # Button numbers (CC 0..34) are listed by `cargo run -- monitor`; change
 # them to the buttons you like.
 
+version: 1
 name: Icom IC-7300 + X-Touch One
 
 surfaces:
