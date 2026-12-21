@@ -19,6 +19,7 @@ pub mod logger;
 pub mod midi;
 pub mod profile_edit;
 pub mod rigctl;
+pub mod rigctld_server;
 pub mod rotctl;
 pub mod starter;
 pub mod state;

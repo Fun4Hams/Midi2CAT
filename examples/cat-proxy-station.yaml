@@ -1,0 +1,36 @@
+# Example profile: ShackHub as the CAT hub of a two-radio station.
+#
+# Thetis (TCI) and a Yaesu FTX-1 (CAT) are connected once, by ShackHub.
+# WSJT-X, Log4OM and fldigi connect to ShackHub instead of to the radios:
+#
+#   - port 4532: WSJT-X, on whichever radio the selector picks, may transmit
+#   - port 4533: the logger, on the same radio, read and tune only
+#   - port 4534: fldigi, always on the FTX-1, may transmit
+#
+# In each program choose "Hamlib NET rigctl" and enter 127.0.0.1:<port>.
+# The interlock lets only one radio transmit at a time, whichever program,
+# control or topic asks; a program that keyed a radio releases it when it
+# disconnects, and the PTT timeout still applies.
+#
+# shackhub run examples/cat-proxy-station.yaml --verbose
+
+version: 1
+name: CAT hub for two radios
+
+surfaces: {}
+
+endpoints:
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  ftx1: { kind: kenwood, dialect: yaesu, address: "192.168.1.60:4533" }
+  wsjtx: { kind: rigctld_server, listen: "127.0.0.1:4532", radio: $radio, allow_ptt: true }
+  logger: { kind: rigctld_server, listen: "127.0.0.1:4533", radio: $radio }
+  fldigi: { kind: rigctld_server, listen: "127.0.0.1:4534", radio: ftx1, allow_ptt: true }
+
+selectors:
+  radio: [thetis, ftx1]
+
+safety:
+  interlock: true
+  ptt_timeout_s: 180
+
+mappings: []

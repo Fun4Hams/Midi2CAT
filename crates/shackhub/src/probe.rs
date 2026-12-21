@@ -46,6 +46,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
         Endpoint::Logger { listen, .. } => logger_udp(&listen.0),
+        Endpoint::RigctldServer { listen, .. } => rigctld_server(listen).await,
         Endpoint::Wavelog {
             url,
             accounts,
@@ -325,6 +326,35 @@ fn logger_udp(listen: &[String]) -> Result<ProbeResult, String> {
         ),
         None,
     ))
+}
+
+/// The CAT proxy's port: free, or answering (the running bridge).
+async fn rigctld_server(listen: &str) -> Result<ProbeResult, String> {
+    let sa: std::net::SocketAddr = listen
+        .parse()
+        .map_err(|_| format!("'{listen}' is not an address like 127.0.0.1:4532"))?;
+    match std::net::TcpListener::bind(sa) {
+        Ok(_) => Ok(ok(
+            format!(
+                "port free: after saving, point WSJT-X or Log4OM to Hamlib NET rigctl at {listen}"
+            ),
+            None,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            let ask = if sa.ip().is_unspecified() {
+                format!("127.0.0.1:{}", sa.port())
+            } else {
+                listen.to_string()
+            };
+            match rigctld(&ask).await {
+                Ok(r) => Ok(ok(format!("{listen} answers like rigctld"), r.freq)),
+                Err(_) => Err(format!(
+                    "{listen} is already used by another program (or the radio is not connected yet)"
+                )),
+            }
+        }
+        Err(e) => Err(format!("cannot listen on {listen}: {e}")),
+    }
 }
 
 /// Ask rotctld for the position.

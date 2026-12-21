@@ -641,6 +641,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::AntennaGenius { .. } => "antenna_genius",
                         Endpoint::Logger { .. } => "logger",
                         Endpoint::Wavelog { .. } => "wavelog",
+                        Endpoint::RigctldServer { .. } => "rigctld_server",
                         _ => "http",
                     },
                     serde_json::Value::Null,

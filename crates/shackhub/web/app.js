@@ -1156,7 +1156,28 @@ const RADIO_TYPES = {
   wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog", name: "wavelog" },
   mqtt: { label: "MQTT broker", kind: "mqtt", name: "mqtt" },
   http: { label: "HTTP service", kind: "http", name: "http" },
+  rigctld_server: { label: "CAT proxy: serve rigctld to WSJT-X, Log4OM, fldigi, …", kind: "rigctld_server", name: "cat_proxy" },
 };
+const RADIO_KINDS = ["tci", "rigctld", "kenwood", "icom"];
+
+// The first port from 4532 no other CAT proxy or local rigctld uses.
+function proxyPort(name) {
+  const used = new Set(Object.entries(app.profile?.endpoints || {})
+    .filter(([n]) => n !== name)
+    .map(([, e]) => (/:(\d+)$/.exec(e.kind === "rigctld_server" ? e.listen || ":4532" : e.kind === "rigctld" ? e.address || "" : "") || [])[1])
+    .filter(Boolean));
+  let p = 4532;
+  while (used.has(String(p))) p++;
+  return String(p);
+}
+function proxyRadioOptions(self, current) {
+  const eps = app.profile?.endpoints || {};
+  const radios = Object.entries(eps).filter(([n, e]) => n !== self && RADIO_KINDS.includes(e.kind)).map(([n]) => [n, n]);
+  const sels = Object.keys(app.profile?.selectors || {}).map((s) => ["$" + s, `the radio selector “${s}” picks`]);
+  const all = radios.concat(sels);
+  if (current && !all.some(([v]) => v === current)) all.unshift([current, current]);
+  return all.length ? opts(all, current) : '<option value="">add a radio first</option>';
+}
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 
 function slug(s) {
@@ -1212,6 +1233,7 @@ function endpointSummary(c) {
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
     case "http": return [label, c.base_url];
+    case "rigctld_server": return [label, `${c.listen || "127.0.0.1:4532"} → ${c.radio}${c.allow_ptt ? ", PTT allowed" : ""}${(c.allow || []).length ? ", only " + c.allow.join(", ") : ""}`];
   }
   return [label, ""];
 }
@@ -1226,7 +1248,7 @@ function devRow(name, kind, summary, extra = "") {
     <div><div class="title">${esc(name)}<span class="kind">${esc(what || "")}</span></div>
       <div class="what">${esc(where || "")}</div></div>
     <div class="btns">${extra}<button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
-    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^(connected|ready)/i.test(st.detail || "") ? st.detail[0].toUpperCase() + st.detail.slice(1) : "Connected") : esc(why)}${!up && st?.since && st.detail !== "starting" ? ` <span class="muted">· ${new Date(st.since).toLocaleTimeString()}</span>` : ""}</div>
+    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^(connected|ready|listening)/i.test(st.detail || "") ? st.detail[0].toUpperCase() + st.detail.slice(1) : "Connected") : esc(why)}${!up && st?.since && st.detail !== "starting" ? ` <span class="muted">· ${new Date(st.since).toLocaleTimeString()}</span>` : ""}</div>
   </div>`;
 }
 
@@ -1389,6 +1411,14 @@ function openRadioForm(name, cfg) {
         </div>
       </details>
       <label data-t="wavelog" class="check"><input type="checkbox" name="insecure" ${c.insecure ? "checked" : ""}> Accept a self-signed certificate</label>
+      <label data-t="rigctld_server">Radio
+        <select name="pradio">${proxyRadioOptions(name, c.radio)}</select></label>
+      <label data-t="rigctld_server">Listen on (host:port)
+        <input name="plisten" value="${esc(c.listen || "127.0.0.1:" + proxyPort(name))}"></label>
+      <label data-t="rigctld_server">Allowed clients (optional, comma separated)
+        <input name="pallow" value="${esc((c.allow || []).join(", "))}" placeholder="192.168.1.0/24, 10.0.0.5"></label>
+      <label data-t="rigctld_server" class="check"><input type="checkbox" name="pptt" ${c.allow_ptt ? "checked" : ""}> Clients may transmit (PTT), within the safety rules</label>
+      <p class="note" data-t="rigctld_server">In WSJT-X, Log4OM, fldigi and others pick <b>Hamlib NET rigctl</b> and enter this address (127.0.0.1:4532 is their default). They then share the radio with your controllers: ShackHub answers from what it already knows and sends their changes through the same safety rules. With <code>$selector</code> they follow the radio that selector picks. PTT stays off unless you tick it; a client that keyed the radio releases it when it disconnects. With <code>safety: { interlock: true }</code> in the profile, only one radio transmits at a time. To reach it from other computers, listen on <code>0.0.0.0:port</code> and list the allowed clients.</p>
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
       <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
@@ -1436,6 +1466,7 @@ function openRadioForm(name, cfg) {
       if (t === "rigctld") f.address.value = "127.0.0.1:4532";
       else if (t === "rotctld") f.address.value = "127.0.0.1:4533";
       else if (t === "antenna_genius") f.address.value = "192.168.1.39:9007";
+      else if (t === "rigctld_server") f.plisten.value = "127.0.0.1:" + proxyPort(name);
       else if (rt.port) f.address.value = `127.0.0.1:${rt.port}`;
       if (rt.baud) f.baud.value = rt.baud;
     }
@@ -1467,7 +1498,7 @@ function qsyPort(name, c) {
 
 function wavelogRadioRows(self, c) {
   const radios = Object.entries(app.profile?.endpoints || {})
-    .filter(([n, e]) => n !== self && ["tci", "rigctld", "kenwood", "icom"].includes(e.kind))
+    .filter(([n, e]) => n !== self && RADIO_KINDS.includes(e.kind))
     .map(([n]) => n);
   if (!radios.length) return '<p class="muted">Add a radio first; it can then report to Wavelog.</p>';
   return `<div class="muted" style="margin-bottom:4px">Radios: the accounts each one reports to (comma separated, empty = not reported)</div>` +
@@ -1519,6 +1550,11 @@ function endpointFromForm(f) {
       c.insecure = f.insecure.checked;
       break;
     }
+    case "rigctld_server":
+      c.radio = f.pradio.value; c.listen = val("plisten"); c.allow_ptt = f.pptt.checked;
+      c.allow = val("pallow").split(/[\s,]+/).filter(Boolean);
+      if (!c.allow.length) delete c.allow;
+      break;
     case "mqtt": c.url = val("murl"); c.username = val("username") || null; c.password = f.password.value || null; break;
     case "http": {
       c.base_url = val("base_url"); c.username = val("husername") || null; c.password = f.hpassword.value || null;
@@ -1710,7 +1746,6 @@ function statusChanged(name, before, after) {
 }
 
 // ---------------------------------------------------------------- radio selector
-const RADIO_KINDS = ["tci", "rigctld", "kenwood"];
 
 function renderSelector() {
   const body = $("#sel-body");

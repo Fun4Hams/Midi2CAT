@@ -200,6 +200,10 @@ pub struct Safety {
     /// are lowered to this, whichever control or topic asks for them.
     #[serde(default)]
     pub max_drive: Option<f64>,
+    /// TX interlock: a radio can only be keyed while no other radio
+    /// transmits, whichever control, topic or program asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interlock: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,6 +312,21 @@ pub enum Endpoint {
         min_el: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_el: Option<f64>,
+    },
+    /// CAT proxy: serves the Hamlib rigctld network protocol, so WSJT-X,
+    /// Log4OM, fldigi and other programs share a radio through ShackHub.
+    /// `radio` names the endpoint served, or `$var` to follow a selector.
+    RigctldServer {
+        #[serde(default = "default_rigctld_listen")]
+        listen: String,
+        radio: String,
+        /// Clients may key the radio (`T 1`). Off unless set.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_ptt: bool,
+        /// Client addresses allowed to connect (IPs or IPv4 networks such as
+        /// `192.168.1.0/24`). Empty: any client that reaches `listen`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        allow: Vec<String>,
     },
     /// Wavelog: sends the frequency and mode of radios to one or more
     /// Wavelog accounts (API tokens, v1 or v2) and tunes a radio when
@@ -515,6 +534,44 @@ fn default_logger_listen() -> Surfaces {
 
 fn default_poll_ms() -> u64 {
     500
+}
+
+fn default_rigctld_listen() -> String {
+    "127.0.0.1:4532".into()
+}
+
+/// Whether `ip` matches an `allow` entry: an address or an IPv4 network.
+pub fn ip_allowed(allow: &[String], ip: std::net::IpAddr) -> bool {
+    allow.is_empty() || allow.iter().any(|a| allow_entry(a).is_some_and(|f| f(ip)))
+}
+
+fn allow_entry(a: &str) -> Option<impl Fn(std::net::IpAddr) -> bool> {
+    use std::net::{IpAddr, Ipv4Addr};
+    let (addr, bits) = match a.trim().split_once('/') {
+        Some((x, b)) => (x, b.parse::<u32>().ok().filter(|b| *b <= 32)?),
+        None => (a.trim(), 32),
+    };
+    let ip: IpAddr = addr.parse().ok()?;
+    if ip.is_ipv6() && bits != 32 {
+        return None;
+    }
+    Some(move |c: IpAddr| match (ip, c) {
+        (IpAddr::V4(n), IpAddr::V4(c)) => {
+            let mask = if bits == 0 {
+                0
+            } else {
+                u32::MAX << (32 - bits)
+            };
+            u32::from(n) & mask == u32::from(c) & mask
+        }
+        (IpAddr::V4(n), IpAddr::V6(c)) => c.to_ipv4_mapped() == Some(n) && bits == 32,
+        (IpAddr::V6(n), c) => {
+            n == match c {
+                IpAddr::V6(c) => c,
+                IpAddr::V4(c) => Ipv4Addr::to_ipv6_mapped(&c),
+            }
+        }
+    })
 }
 
 fn default_civ_address() -> String {
@@ -1196,6 +1253,49 @@ impl Profile {
                 errors.push("safety: max_drive must be 0..100".into());
             }
         }
+        let mut proxy_ports: BTreeMap<String, &str> = BTreeMap::new();
+        for (name, e) in &self.endpoints {
+            if let Endpoint::RigctldServer {
+                listen,
+                radio,
+                allow,
+                ..
+            } = e
+            {
+                let label = format!("endpoint {name}");
+                if listen.parse::<std::net::SocketAddr>().is_err() {
+                    errors.push(format!(
+                        "{label}: listen must be an address and port, e.g. 127.0.0.1:4532"
+                    ));
+                }
+                let port = listen.rsplit(':').next().unwrap_or("").to_string();
+                if let Some(other) = proxy_ports.get(&port) {
+                    errors.push(format!(
+                        "{label}: port {port} is already used by endpoint {other}"
+                    ));
+                } else {
+                    proxy_ports.insert(port, name);
+                }
+                if radio.trim().is_empty() {
+                    errors.push(format!("{label}: radio is missing"));
+                } else if !radio.starts_with('$') {
+                    match self.endpoints.get(radio) {
+                        None => errors.push(format!("{label}: unknown radio '{radio}'")),
+                        Some(Endpoint::RigctldServer { .. }) => {
+                            errors.push(format!("{label}: radio '{radio}' is itself a server"))
+                        }
+                        _ => {}
+                    }
+                }
+                for a in allow {
+                    if allow_entry(a).is_none() {
+                        errors.push(format!(
+                            "{label}: allow entry '{a}' is not an address or IPv4 network"
+                        ));
+                    }
+                }
+            }
+        }
         // Each Wavelog entry needs its own QSY port.
         let mut qsy_ports: BTreeMap<String, &str> = BTreeMap::new();
         for (name, e) in &self.endpoints {
@@ -1514,6 +1614,38 @@ endpoints:
         let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str("name: shack").unwrap();
         migrate(&mut v, 2, &[rename, shout]).unwrap();
         assert_eq!(v.get("name").unwrap().as_str(), Some("SHACK"));
+    }
+
+    #[test]
+    fn rigctld_server_checks() {
+        let base = r#"
+name: t
+surfaces: {}
+endpoints:
+  rig: { kind: rigctld, address: "127.0.0.1:4532" }
+  proxy: { kind: rigctld_server, listen: "127.0.0.1:4540", radio: rig, allow: ["192.168.1.0/24", "::1"] }
+mappings: []
+"#;
+        assert!(Profile::from_yaml(base).is_ok());
+        let bad = base
+            .replace("radio: rig", "radio: nope")
+            .replace("192.168.1.0/24", "192.168.1.0/40");
+        let err = Profile::from_yaml(&bad).unwrap_err().to_string();
+        assert!(err.contains("unknown radio 'nope'"), "{err}");
+        assert!(err.contains("allow entry"), "{err}");
+        // A selector variable is fine.
+        assert!(Profile::from_yaml(&base.replace("radio: rig", "radio: $radio")).is_ok());
+    }
+
+    #[test]
+    fn allow_lists() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let allow = vec!["192.168.1.0/24".to_string(), "10.0.0.5".into()];
+        assert!(ip_allowed(&allow, ip("192.168.1.77")));
+        assert!(ip_allowed(&allow, ip("10.0.0.5")));
+        assert!(ip_allowed(&allow, ip("::ffff:10.0.0.5")));
+        assert!(!ip_allowed(&allow, ip("192.168.2.1")));
+        assert!(ip_allowed(&[], ip("8.8.8.8")));
     }
 
     #[test]
