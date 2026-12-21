@@ -1,8 +1,8 @@
 # Example: Hercules DJControl Starlight or Inpulse 200 + an SDR via TCI.
 # Two big jog wheels: deck A tunes VFO A, deck B tunes VFO B.
-# UNTESTED with Midi2CAT: numbers come from the Mixxx mappings for these
+# UNTESTED with ShackHub: numbers come from the Mixxx mappings for these
 # controllers (see profiles/hercules-djcontrol.yaml). Check them with
-# `midi2cat monitor --port DJControl`.
+# `shackhub monitor --port DJControl`.
 #
 # Each jog wheel sends CC 9 when turned at the edge and CC 10 when turned
 # with a hand on top. Here the edge tunes with acceleration and the top

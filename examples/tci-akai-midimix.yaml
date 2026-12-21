@@ -1,6 +1,6 @@
 # Example: Akai MIDImix + an SDR via TCI: two receivers on mixer strips.
 # UNTESTED on hardware: numbers from profiles/akai-midimix.yaml. Check them
-# with `midi2cat monitor --port "MIDI Mix"`.
+# with `shackhub monitor --port "MIDI Mix"`.
 #
 # The MIDImix has pots and faders with end stops: `takeover: pickup` stops a
 # value from jumping when the SDR changed it in the meantime. Press "Send

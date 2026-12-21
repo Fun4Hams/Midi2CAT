@@ -1,6 +1,6 @@
 # Supported controllers
 
-Midi2CAT works with any MIDI controller: MIDI-learn in the web UI finds the
+ShackHub works with any MIDI controller: MIDI-learn in the web UI finds the
 note or CC number and the encoding of each control. For the controllers
 below there is a surface profile (`profiles/`, reference data: note and CC
 numbers, LED values) and a ready-to-edit example (`examples/`).
@@ -23,7 +23,7 @@ numbers, LED values) and a ready-to-edit example (`examples/`).
 "No" means the profile was written from the manufacturer's MIDI
 documentation or from open-source mappings (Mixxx, Ardour, npm packages),
 named at the top of each profile file, without the hardware at hand. Please
-check the numbers with `midi2cat monitor --port "<name>"` and report
+check the numbers with `shackhub monitor --port "<name>"` and report
 differences.
 
 ## Colour pads and LEDs with other values
@@ -78,4 +78,4 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
 ```
 
-`midi2cat ports` lists connected Stream Decks with their serial numbers.
+`shackhub ports` lists connected Stream Decks with their serial numbers.

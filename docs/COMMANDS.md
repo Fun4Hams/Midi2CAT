@@ -7,7 +7,7 @@ The **State** tab of the web UI lists all keys a radio has sent, and the
 Thetis/Kenwood CAT and rigctld commands. The learn form shows the same hints
 while you type a key or a command.
 
-The reference is `crates/midi2cat/web/commands.json`, built by
+The reference is `crates/shackhub/web/commands.json`, built by
 `tools/build_catalog.py <OpenHPSDR-Thetis checkout>`: the CAT list comes
 from the Thetis source, the rest is written in that script.
 
@@ -85,7 +85,7 @@ not support simply does nothing.
 
 ### Anything else
 
-A TCI command that Midi2CAT does not know is kept as `tci.<command>`, or
+A TCI command that ShackHub does not know is kept as `tci.<command>`, or
 `tci.<command>.<n>` when its first argument is a receiver number, with the
 remaining arguments as value. Setting such a key sends the command back:
 
@@ -246,7 +246,7 @@ address or a list (default `0.0.0.0:12060` for the broadcasts and
 | `active_radio`, `focus_radio` | `<RadioInfo>` | 1 or 2 |
 | `entry.call`, `entry.grid`, `entry.prefix`, `entry.bearing` | `<lookupinfo>` | the call being entered |
 | `last.call`, `last.band`, `last.mode`, `last.grid`, `last.prefix`, `last.continent`, `last.run`, `last.bearing` | `<contactinfo>`, `<contactreplace>` | last logged QSO; an edit leaves out what it does not send |
-| `qsos` | `<contactinfo>` | QSOs logged since Midi2CAT started |
+| `qsos` | `<contactinfo>` | QSOs logged since ShackHub started |
 | `rotor.az`, `rotor.name`, `rotor.stop` | `<N1MMRotor>` | the heading N1MM Rotor asks for |
 
 Bearings are great-circle bearings from `my_locator` to the station's
@@ -334,4 +334,4 @@ format says how to read the value; without one, `true`/`false` become
 switches, numbers numbers and anything else text.
 
 Commands are compared without the trailing `;` and ignoring case.
-`midi2cat check` and the web UI report mistakes in a template.
+`shackhub check` and the web UI report mistakes in a template.

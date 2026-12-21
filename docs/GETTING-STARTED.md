@@ -8,17 +8,17 @@ Everything here is done in the web UI; no file editing needed.
 Download the archive for your system from the
 [releases](https://github.com/Fun4Hams/midi2cat/releases) and unpack it.
 
-- **Windows:** `midi2cat.exe`.
-- **macOS:** `midi2cat`. The builds are not signed yet: the first start
-  needs a right-click → Open, or `xattr -d com.apple.quarantine midi2cat`.
-- **Linux / Raspberry Pi (64-bit):** `midi2cat`.
+- **Windows:** `shackhub.exe`.
+- **macOS:** `shackhub`. The builds are not signed yet: the first start
+  needs a right-click → Open, or `xattr -d com.apple.quarantine shackhub`.
+- **Linux / Raspberry Pi (64-bit):** `shackhub`.
 
 ## 2. Prepare the radio software
 
-Midi2CAT talks to the radio over the network or a serial port. Switch on
+ShackHub talks to the radio over the network or a serial port. Switch on
 the interface your radio or SDR program offers:
 
-| Radio / program | What to switch on | Type in Midi2CAT |
+| Radio / program | What to switch on | Type in ShackHub |
 |---|---|---|
 | Thetis, ExpertSDR, AetherSDR, Zeus | the TCI server in its settings | TCI |
 | Thetis (alternative) | Setup → CAT Control: TCP/IP CAT, command set **PowerSDR** | Thetis / PowerSDR CAT |
@@ -27,19 +27,19 @@ the interface your radio or SDR program offers:
 | Icom (IC-7300, IC-705, …) | CI-V on USB, **CI-V Transceive** on | Icom CI-V |
 | Anything Hamlib supports | `rigctld -m <model> -r <port>` | Hamlib rigctld |
 
-## 3. Start Midi2CAT
+## 3. Start ShackHub
 
 Open a terminal in the unpacked folder and run:
 
 ```sh
-midi2cat run
+shackhub run
 ```
 
 Then open <http://127.0.0.1:8737/> in a browser. On the first start an
 empty profile is created in your settings folder
-(`%APPDATA%\Midi2CAT\profile.yaml` on Windows,
-`~/Library/Application Support/Midi2CAT/profile.yaml` on macOS,
-`~/.config/midi2cat/profile.yaml` on Linux). Every change in the web UI is
+(`%APPDATA%\ShackHub\profile.yaml` on Windows,
+`~/Library/Application Support/ShackHub/profile.yaml` on macOS,
+`~/.config/shackhub/profile.yaml` on Linux). Every change in the web UI is
 saved there; the previous version is kept as `profile.yaml.bak`.
 
 ## 4. Add the radio
@@ -57,7 +57,7 @@ and its frequency and mode appear on the Overview.
 Plug in the controller, then open **Devices**. Controllers that are
 plugged in but not set up yet are listed with an **Add** button.
 
-For a controller Midi2CAT knows (X-Touch One and Universal, X-Touch Mini,
+For a controller ShackHub knows (X-Touch One and Universal, X-Touch Mini,
 FaderPort, APC mini, MIDImix, BeatStep, DJControl, Launch Control XL,
 Launchpad Mini, Platform M+, Stream Deck), ready-made mappings for your
 radio are offered right after adding it, with notes on how to set the
@@ -74,7 +74,7 @@ examples:
 ## 6. Map a control yourself
 
 **Mappings → Learn new mapping**, then move the control: turn knobs and
-wheels clockwise, press buttons once. Midi2CAT guesses what kind of control
+wheels clockwise, press buttons once. ShackHub guesses what kind of control
 it is. Pick what it should do:
 
 - **Set a value**, for example `radio.<name>.volume` for a fader;
@@ -89,11 +89,11 @@ faders with a motor follow it too. **Save mapping**, and try it.
 ## 7. Start automatically
 
 ```sh
-midi2cat service install
+shackhub service install
 ```
 
-Midi2CAT now starts at every login (launchd on macOS, systemd user service
-on Linux, a scheduled task on Windows). `midi2cat service uninstall` undoes
+ShackHub now starts at every login (launchd on macOS, systemd user service
+on Linux, a scheduled task on Windows). `shackhub service uninstall` undoes
 it.
 
 ## When something does not work
@@ -103,7 +103,7 @@ it.
 - **A control does nothing:** open **Monitor**. If MIDI arrives but nothing
   goes to the radio, the mapping's key is wrong; if no MIDI arrives, the
   controller is in another mode or another program holds the port.
-- **More detail:** run `midi2cat run --verbose` and look at the lines in
+- **More detail:** run `shackhub run --verbose` and look at the lines in
   the terminal; send them along when you ask for help.
 
 ## Next steps

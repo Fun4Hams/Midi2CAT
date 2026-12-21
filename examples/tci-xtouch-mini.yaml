@@ -1,7 +1,7 @@
 # Example: Behringer X-Touch Mini + an SDR via TCI (Thetis, ExpertSDR,
 # AetherSDR, …). UNTESTED on hardware: numbers come from the X-Touch Mini
 # documentation (see profiles/xtouch-mini.yaml). Check them with
-# `midi2cat monitor --port "X-TOUCH MINI"` or use MIDI-learn in the web UI.
+# `shackhub monitor --port "X-TOUCH MINI"` or use MIDI-learn in the web UI.
 #
 # Preparation in the free X-TOUCH Editor (Standard mode, Layer A):
 #  - set encoder 1 to a relative mode (needed for endless tuning); the

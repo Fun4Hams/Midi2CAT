@@ -1101,45 +1101,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "midi2cat"
-version = "0.8.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "argon2",
- "axum",
- "clap",
- "elgato-streamdeck",
- "epaint_default_fonts",
- "futures-util",
- "getrandom 0.3.4",
- "image",
- "midi2cat-core",
- "midir",
- "reqwest",
- "rpassword",
- "rumqttc",
- "rustls",
- "serde",
- "serde_json",
- "socket2",
- "tokio",
- "tokio-serial",
- "tokio-tungstenite 0.30.0",
-]
-
-[[package]]
-name = "midi2cat-core"
-version = "0.8.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "thiserror",
-]
-
-[[package]]
 name = "midir"
 version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1830,6 +1791,45 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "shackhub"
+version = "0.8.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "argon2",
+ "axum",
+ "clap",
+ "elgato-streamdeck",
+ "epaint_default_fonts",
+ "futures-util",
+ "getrandom 0.3.4",
+ "image",
+ "midir",
+ "reqwest",
+ "rpassword",
+ "rumqttc",
+ "rustls",
+ "serde",
+ "serde_json",
+ "shackhub-core",
+ "socket2",
+ "tokio",
+ "tokio-serial",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "shackhub-core"
+version = "0.8.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
 ]
 
 [[package]]

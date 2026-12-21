@@ -8,7 +8,7 @@
 #    (or use the bearing from the call being entered, see below).
 # 2. Start Hamlib's rotator daemon, e.g. rotctld -m 603 -r COM5 -s 9600
 # 3. Put the X-Touch One into "CChgRel" mode (display shows "Cr").
-# 4. midi2cat run examples/logger-n1mm-rotator.yaml --verbose
+# 4. shackhub run examples/logger-n1mm-rotator.yaml --verbose
 #
 # Button 1 switches "follow the logger" on and off (its LED shows the state).
 # The LCD shows the call being worked, the QSO count and the heading.

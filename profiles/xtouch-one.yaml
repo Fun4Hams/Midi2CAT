@@ -1,6 +1,6 @@
 # Surface profile: Behringer X-Touch One in "CChg" / "CChgRel" mode.
 # Source: X-Touch One Quick Start Guide, "X-Touch One Modes" table,
-# verified with `midi2cat monitor` on real hardware (firmware 1.x).
+# verified with `shackhub monitor` on real hardware (firmware 1.x).
 #
 # This file is reference data for now; the engine will load it in step 2.
 

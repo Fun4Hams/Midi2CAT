@@ -1,6 +1,6 @@
 # Surface profile: Behringer X-Touch Mini in Standard mode (Layer A/B).
 # Sources: X-Touch Mini Quick Start Guide (MIDI map and "MIDI RX" table).
-# UNTESTED on hardware: check the numbers with `midi2cat monitor`.
+# UNTESTED on hardware: check the numbers with `shackhub monitor`.
 #
 # The X-Touch Mini sends on channel 11 by default (both layers) and takes
 # LED commands on its "global" channel (default 1). Use the free X-TOUCH
