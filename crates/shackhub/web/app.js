@@ -1309,6 +1309,13 @@ function opts(list, sel) {
   return list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(l)}</option>`).join("");
 }
 
+// The "Active" switch of a device form; off = `enabled: false`.
+function activeField(name) {
+  const off = !!name && (app.profile?.disabled || []).includes(name);
+  return `<label class="check active-switch"><input type="checkbox" name="enabled" ${off ? "" : "checked"}>
+    Active: ShackHub connects to it and its mappings work</label>`;
+}
+
 function openSurfaceForm(name, cfg) {
   const editing = !!name && !!app.profile?.surfaces?.[name];
   dev.editing = { section: "surfaces", name: editing ? name : null, base: cfg || {} };
@@ -1336,6 +1343,7 @@ function openSurfaceForm(name, cfg) {
       <label data-k="streamdeck">Brightness %
         <input name="brightness" type="number" min="0" max="100" value="${esc(c.brightness ?? 70)}"></label>
     </div>
+    ${activeField(editing ? name : null)}
     <div class="actions" style="margin-top:14px">
       <button type="submit" class="primary">Save</button>
       <button type="button" data-act="cancel">Cancel</button>
@@ -1457,6 +1465,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
     <div class="test hidden"></div>
+    ${activeField(editing ? name : null)}
     <div class="actions" style="margin-top:14px">
       <button type="button" data-act="test">Test connection</button>
       <button type="submit" class="primary">Save</button>
@@ -1613,6 +1622,7 @@ $("#dev-form").addEventListener("submit", async (e) => {
   const section = dev.editing.section;
   const name = f.elements.name.value.trim();
   const body = section === "surfaces" ? surfaceFromForm(f) : endpointFromForm(f);
+  body.enabled = f.elements.enabled.checked;
   msg.className = "msg"; msg.textContent = "Saving…";
   const r = await api("PUT", `/api/${section}/${encodeURIComponent(name)}`, body);
   if (r.ok && r.data.ok) {

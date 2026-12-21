@@ -213,3 +213,4 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
   background: rgba(10, 12, 16, .82); }
 .login form { min-width: 300px; display: flex; flex-direction: column; gap: 10px; }
 .login label { display: flex; flex-direction: column; gap: 4px; }
+.active-switch { margin-top: 12px; }
