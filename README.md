@@ -64,7 +64,7 @@ those are not tested on hardware yet. Reports welcome.
 - [x] CAT proxy: ShackHub serves Hamlib rigctld (NET rigctl) to WSJT-X,
       Log4OM, fldigi and others, so all station software shares the radios
       through ShackHub, with its TX safety rules and a TX interlock.
-- [ ] Tray icon and installers (Windows, signed macOS app, Raspberry Pi).
+- [x] Tray icon and installers (Windows setup, macOS app, Debian / Raspberry Pi package). Signing the macOS and Windows installers needs developer certificates and stays open.
 - [ ] Hardware tests of the untested controller profiles and endpoints,
       and a long-running robustness test.
 
@@ -76,12 +76,24 @@ radio ShackHub has no codec for, run Hamlib's rigctld and add it as a
 
 ## Download
 
-Ready-made builds for macOS (Apple silicon and Intel), Windows, Linux and
-Raspberry Pi (64-bit) are attached to each
-[release](https://github.com/Fun4Hams/ShackHub/releases). Unpack the archive
-and run `shackhub` from a terminal. On macOS, the first start of a
-downloaded program needs a right-click → Open (the builds are not signed),
-or `xattr -d com.apple.quarantine shackhub`.
+Each [release](https://github.com/Fun4Hams/ShackHub/releases) has
+installers and plain archives:
+
+- **Windows:** `ShackHub-<version>-setup.exe`. Installs for your user, no
+  admin rights needed, with a Start menu entry and, if you tick it, a start
+  at login. ShackHub then lives in the tray. Uninstall in Windows Settings.
+- **macOS (Apple silicon and Intel):** `ShackHub-<version>.dmg`. Drag
+  ShackHub to Applications. It runs in the menu bar, not in the Dock. The
+  app is not signed by Apple: the first start needs a right-click → Open.
+- **Debian, Ubuntu, Raspberry Pi OS (64-bit):** `shackhub_<version>_amd64.deb`
+  or `_arm64.deb`, installed with `sudo apt install ./shackhub_….deb`.
+  Start it from the applications menu or with `shackhub`.
+- **Archives** (`.zip`, `.tar.gz`): unpack and run `shackhub`. On macOS
+  a downloaded program needs a right-click → Open the first time, or
+  `xattr -d com.apple.quarantine shackhub`.
+
+Start at login can also be set up later with `shackhub service install`
+(see [Start automatically](#start-automatically)).
 
 ## Building
 
