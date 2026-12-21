@@ -6,7 +6,7 @@ members = ["crates/shackhub-core", "crates/shackhub"]
 version = "0.8.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/Fun4Hams/midi2cat"
+repository = "https://github.com/Fun4Hams/ShackHub"
 authors = ["Fun4Hams"]
 
 [workspace.dependencies]

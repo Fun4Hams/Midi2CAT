@@ -6,7 +6,7 @@ Everything here is done in the web UI; no file editing needed.
 ## 1. Install
 
 Download the archive for your system from the
-[releases](https://github.com/Fun4Hams/midi2cat/releases) and unpack it.
+[releases](https://github.com/Fun4Hams/ShackHub/releases) and unpack it.
 
 - **Windows:** `shackhub.exe`.
 - **macOS:** `shackhub`. The builds are not signed yet: the first start
