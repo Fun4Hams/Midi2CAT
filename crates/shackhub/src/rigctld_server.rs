@@ -143,7 +143,9 @@ async fn client(
     clients: Clients,
     rep: Reporter,
 ) {
-    rep.log(format!("client {peer} joined"));
+    // Some programs (WaveLogGate) open a connection for every command, so
+    // joins and leaves go to the monitor, not the log.
+    rep.traffic(format!("client {peer} joined"));
     clients.lock().unwrap().push(peer);
     report_clients(&rep, &clients);
     let _ = sock.set_nodelay(true);
@@ -177,6 +179,12 @@ async fn client(
                 value,
             });
         }
+        if !out.reply.is_empty() {
+            rep.traffic(format!(
+                "{peer} -> {}",
+                out.reply.trim_end().replace('\n', " | ")
+            ));
+        }
         if !out.reply.is_empty() && wr.write_all(out.reply.as_bytes()).await.is_err() {
             break;
         }
@@ -194,5 +202,5 @@ async fn client(
     }
     clients.lock().unwrap().retain(|c| *c != peer);
     report_clients(&rep, &clients);
-    rep.log(format!("client {peer} left"));
+    rep.traffic(format!("client {peer} left"));
 }
