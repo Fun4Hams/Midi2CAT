@@ -107,17 +107,22 @@ fn create(p: &Path) -> Result<()> {
 pub fn open_browser(url: String) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1200));
-        let r = if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(&url).spawn()
-        } else if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &url])
-                .spawn()
-        } else {
-            std::process::Command::new("xdg-open").arg(&url).spawn()
-        };
-        let _ = r;
+        open_browser_now(&url);
     });
+}
+
+/// Open `url` in the default browser now.
+pub fn open_browser_now(url: &str) {
+    let r = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(windows) {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    let _ = r;
 }
 
 #[cfg(test)]

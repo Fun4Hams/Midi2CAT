@@ -104,6 +104,11 @@ shackhub            # or: cargo run
 
 Plain `shackhub` is the same as `shackhub run`, so a double-click on the
 program starts it too.
+While it runs, a tray icon (a menu bar icon on macOS) offers *Open
+ShackHub* (the web UI) and *Quit ShackHub*, which stops it cleanly like
+Ctrl+C. On Linux the icon needs a desktop with tray support; without one
+(e.g. a Raspberry Pi without a screen) ShackHub runs as before. `--no-tray`
+leaves it out.
 
 On first start this creates an empty profile in your settings folder and
 opens the web UI, where you add your controller and radio (Devices tab) and
