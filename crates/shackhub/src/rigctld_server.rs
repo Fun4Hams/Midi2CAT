@@ -27,6 +27,16 @@ pub struct Config {
 
 /// Radio and selector keys, as the bridge reported them.
 type Shared = Arc<Mutex<HashMap<String, Value>>>;
+/// Addresses of the connected clients.
+type Clients = Arc<Mutex<Vec<SocketAddr>>>;
+
+/// Publish the client list as `clients` (count) and `client_list`.
+fn report_clients(rep: &Reporter, clients: &Clients) {
+    let list = clients.lock().unwrap().clone();
+    rep.state("clients", Value::Number(list.len() as f64));
+    let text: Vec<String> = list.iter().map(|a| a.ip().to_string()).collect();
+    rep.state("client_list", Value::Text(text.join(", ")));
+}
 
 pub async fn run(
     name: String,
@@ -36,10 +46,13 @@ pub async fn run(
 ) {
     let rep = Reporter::new(&name, "radio", events);
     let state: Shared = Arc::default();
+    let clients: Clients = Arc::default();
+    report_clients(&rep, &clients);
     let cfg = Arc::new(cfg);
     let _listener = crate::endpoint_util::AbortOnDrop(tokio::spawn(listen(
         cfg.clone(),
         state.clone(),
+        clients,
         rep.clone(),
     )));
     while let Some(c) = cmds.recv().await {
@@ -55,7 +68,7 @@ pub async fn run(
     }
 }
 
-async fn listen(cfg: Arc<Config>, state: Shared, rep: Reporter) {
+async fn listen(cfg: Arc<Config>, state: Shared, clients: Clients, rep: Reporter) {
     let mut backoff = Duration::from_secs(1);
     let listener = loop {
         match TcpListener::bind(&cfg.listen).await {
@@ -81,7 +94,14 @@ async fn listen(cfg: Arc<Config>, state: Shared, rep: Reporter) {
             rep.log(format!("refused client {peer}: not in allow"));
             continue;
         }
-        tokio::spawn(client(sock, peer, cfg.clone(), state.clone(), rep.clone()));
+        tokio::spawn(client(
+            sock,
+            peer,
+            cfg.clone(),
+            state.clone(),
+            clients.clone(),
+            rep.clone(),
+        ));
     }
 }
 
@@ -115,8 +135,17 @@ fn resolve(radio: &str, state: &HashMap<String, Value>) -> Option<String> {
     }
 }
 
-async fn client(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, state: Shared, rep: Reporter) {
+async fn client(
+    sock: TcpStream,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    state: Shared,
+    clients: Clients,
+    rep: Reporter,
+) {
     rep.log(format!("client {peer} joined"));
+    clients.lock().unwrap().push(peer);
+    report_clients(&rep, &clients);
     let _ = sock.set_nodelay(true);
     let (rd, mut wr) = sock.into_split();
     let mut lines = BufReader::new(rd).lines();
@@ -163,5 +192,7 @@ async fn client(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, state: Shar
             value: Value::Bool(false),
         });
     }
+    clients.lock().unwrap().retain(|c| *c != peer);
+    report_clients(&rep, &clients);
     rep.log(format!("client {peer} left"));
 }
