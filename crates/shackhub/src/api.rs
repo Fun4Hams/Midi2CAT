@@ -22,6 +22,7 @@
 //! - `DELETE /api/surfaces/{name}`  remove a surface
 //! - `PUT  /api/endpoints/{name}`   add or replace an endpoint (JSON)
 //! - `DELETE /api/endpoints/{name}` remove an endpoint
+//! - `PUT  /api/devices/{name}/enabled` switch a surface or endpoint on or off (JSON bool)
 //! - `PUT  /api/selectors/{name}`   add or replace a selector (JSON list of choices)
 //! - `DELETE /api/selectors/{name}` remove a selector
 //! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
@@ -154,6 +155,10 @@ pub async fn serve(
             axum::routing::put(put_selector).delete(delete_selector),
         )
         .route("/api/endpoints/test", post(test_endpoint))
+        .route(
+            "/api/devices/{name}/enabled",
+            axum::routing::put(put_enabled),
+        )
         .route("/api/starters", get(starters))
         .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
@@ -438,6 +443,14 @@ async fn put_entry(
     body: serde_json::Value,
 ) -> Result<String, String> {
     valid_name(name)?;
+    let mut body = body;
+    let text = api.read_profile()?;
+    // `enabled` is not part of the entry's shape. An edit that does not
+    // mention it keeps a switched-off entry off.
+    let enabled = match body.as_object_mut().and_then(|o| o.remove("enabled")) {
+        Some(v) => v.as_bool(),
+        None => Profile::from_yaml(&text).ok().map(|p| p.is_enabled(name)),
+    };
     // Check the shape first, for a clear message.
     match section {
         "surfaces" => serde_json::from_value::<Surface>(body.clone()).map(|_| ()),
@@ -445,7 +458,11 @@ async fn put_entry(
         _ => serde_json::from_value::<Endpoint>(body.clone()).map(|_| ()),
     }
     .map_err(|e| format!("{name}: {e}"))?;
-    let text = api.read_profile()?;
+    if enabled == Some(false) && section != "selectors" {
+        if let Some(o) = body.as_object_mut() {
+            o.insert("enabled".into(), false.into());
+        }
+    }
     let new = profile_edit::upsert_map_entry(&text, section, name, &body)?;
     api.save_and_reload(&new).await
 }
@@ -460,6 +477,36 @@ async fn delete_entry(api: &Api, section: &str, name: &str) -> Result<String, St
         }
     })?;
     api.save_and_reload(&new).await
+}
+
+/// Switch a surface or endpoint on or off; it keeps its settings and mappings.
+async fn put_enabled(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(on): Json<bool>,
+) -> impl IntoResponse {
+    let r = async {
+        let p = Profile::from_yaml(&api.read_profile()?).map_err(|e| e.to_string())?;
+        let (section, mut body) = if let Some(s) = p.surfaces.get(&name) {
+            (
+                "surfaces",
+                serde_json::to_value(s).map_err(|e| e.to_string())?,
+            )
+        } else if let Some(e) = p.endpoints.get(&name) {
+            (
+                "endpoints",
+                serde_json::to_value(e).map_err(|e| e.to_string())?,
+            )
+        } else {
+            return Err(format!("no surface or endpoint called '{name}'"));
+        };
+        if let Some(o) = body.as_object_mut() {
+            o.insert("enabled".into(), on.into());
+        }
+        put_entry(&api, section, &name, body).await
+    }
+    .await;
+    outcome(r)
 }
 
 async fn put_surface(
