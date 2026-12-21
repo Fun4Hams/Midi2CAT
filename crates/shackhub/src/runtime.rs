@@ -104,6 +104,15 @@ pub type Outputs = Arc<Mutex<HashMap<String, SurfaceOut>>>;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8737";
 
+/// Set by the tray's Quit: stop like Ctrl+C.
+static QUIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Stop the bridge (from another thread), releasing what it holds.
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+pub fn request_quit() {
+    QUIT.notify_one();
+}
+
 pub fn run(path: &Path, verbose: bool, listen: Option<String>) -> Result<()> {
     let profile = load(path)?;
     let rt = tokio::runtime::Runtime::new()?;
@@ -663,6 +672,7 @@ async fn serve(
                 Vec::new()
             }
             _ = tokio::signal::ctrl_c() => break,
+            _ = QUIT.notified() => break,
         };
         ctx.dispatch_all(fx);
     }

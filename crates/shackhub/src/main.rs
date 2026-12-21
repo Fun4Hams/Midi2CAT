@@ -34,6 +34,8 @@ mod service;
 #[cfg(feature = "streamdeck")]
 mod streamdeck_surface;
 mod tci_client;
+#[cfg(feature = "tray")]
+mod tray;
 mod wavelog_client;
 mod xctl_surface;
 
@@ -65,6 +67,9 @@ struct RunArgs {
     /// Run without a console window (used by `service install`).
     #[arg(long, hide = true)]
     background: bool,
+    /// No tray icon (menu bar icon on macOS).
+    #[arg(long)]
+    no_tray: bool,
 }
 
 #[derive(Subcommand)]
@@ -178,6 +183,7 @@ fn run_cli() -> Result<()> {
             meters,
             listen,
             background,
+            no_tray,
         }) => {
             if background {
                 service::detach_console();
@@ -204,6 +210,12 @@ fn run_cli() -> Result<()> {
                     p
                 }
             };
+            #[cfg(feature = "tray")]
+            if !no_tray {
+                let url = ui_url(&listen);
+                return tray::run(url, move || runtime::run(&profile, verbose, listen));
+            }
+            let _ = no_tray;
             runtime::run(&profile, verbose, listen)
         }
         Command::Service { action } => match action {

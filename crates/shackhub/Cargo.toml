@@ -31,8 +31,18 @@ image = { version = "0.25", default-features = false, optional = true }
 ab_glyph = { version = "0.2", optional = true }
 epaint_default_fonts = { version = "0.38", optional = true }
 
+# Tray icon (feature "tray"). Windows and macOS need an event loop on the
+# main thread (tao); Linux uses the D-Bus tray protocol (ksni), no GTK.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false, optional = true }
+tao = { version = "0.38", default-features = false, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"], optional = true }
+
 [features]
-default = ["streamdeck"]
+default = ["streamdeck", "tray"]
+tray = ["dep:tray-icon", "dep:tao"]
 # Elgato Stream Deck surfaces (USB HID). On Linux this needs libudev
 # (`libudev-dev` on Debian/Ubuntu/Raspberry Pi OS).
 streamdeck = ["dep:elgato-streamdeck", "dep:image", "dep:ab_glyph", "dep:epaint_default_fonts"]
