@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ShackHub
+Comment=One hub for the controllers, radios and station of a shack
+Exec=shackhub
+Icon=shackhub
+Terminal=false
+Categories=HamRadio;Network;Utility;

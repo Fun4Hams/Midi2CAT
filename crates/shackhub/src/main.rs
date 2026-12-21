@@ -70,6 +70,10 @@ struct RunArgs {
     /// No tray icon (menu bar icon on macOS).
     #[arg(long)]
     no_tray: bool,
+    /// Open the web UI in the browser once it is up (what a double-click
+    /// or a plain `shackhub` does).
+    #[arg(long)]
+    open: bool,
 }
 
 #[derive(Subcommand)]
@@ -168,8 +172,13 @@ fn main() -> Result<()> {
 
 fn run_cli() -> Result<()> {
     endpoint_util::ensure_tls();
+    // Started without any argument (a double-click, the macOS app, a menu
+    // entry): show the web UI.
+    let bare = std::env::args().len() == 1;
     let cli = Cli::parse();
-    match cli.command.unwrap_or(Command::Run(cli.run)) {
+    let mut run = cli.run;
+    run.open |= bare;
+    match cli.command.unwrap_or(Command::Run(run)) {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
         Command::User { action } => user(action),
@@ -184,7 +193,14 @@ fn run_cli() -> Result<()> {
             listen,
             background,
             no_tray,
+            open,
         }) => {
+            // A second start (the icon clicked again) shows the running one.
+            if let Some(url) = ui_url(&listen).filter(|_| already_running(&listen)) {
+                println!("ShackHub is already running: {url}");
+                default_profile::open_browser_now(&url);
+                return Ok(());
+            }
             if background {
                 service::detach_console();
             }
@@ -203,7 +219,7 @@ fn run_cli() -> Result<()> {
                     }
                     if let Some(url) = url {
                         println!("Set up your devices at {url}");
-                        if created && !background {
+                        if (created && !background) || open {
                             default_profile::open_browser(url);
                         }
                     }
@@ -230,6 +246,34 @@ fn run_cli() -> Result<()> {
         },
         Command::DemoXtouchOne { port, device_id } => demo::run(&port, device_id),
     }
+}
+
+/// Whether something already answers on the web UI's port of this computer
+/// (another ShackHub, started earlier).
+fn already_running(listen: &Option<String>) -> bool {
+    let l = listen.as_deref().unwrap_or("127.0.0.1:8737");
+    let Some(port) = l.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else {
+        return false;
+    };
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let t = std::time::Duration::from_millis(500);
+    let Ok(mut c) = std::net::TcpStream::connect_timeout(&addr, t) else {
+        return false;
+    };
+    // Some other program on that port is not ShackHub: start normally and
+    // let the web UI report the busy port.
+    let _ = c.set_read_timeout(Some(t));
+    let _ = c.write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    let mut buf = vec![0u8; 4096];
+    let mut got = 0;
+    while got < buf.len() {
+        match c.read(&mut buf[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    String::from_utf8_lossy(&buf[..got]).contains("ShackHub")
 }
 
 /// The web UI's address for a browser on this computer, or None when off.

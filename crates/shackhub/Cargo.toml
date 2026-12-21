@@ -40,6 +40,9 @@ tao = { version = "0.38", default-features = false, optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"], optional = true }
 
+[build-dependencies]
+winresource = "0.1"
+
 [features]
 default = ["streamdeck", "tray"]
 tray = ["dep:tray-icon", "dep:tao"]
@@ -47,3 +50,21 @@ tray = ["dep:tray-icon", "dep:tao"]
 # (`libudev-dev` on Debian/Ubuntu/Raspberry Pi OS).
 streamdeck = ["dep:elgato-streamdeck", "dep:image", "dep:ab_glyph", "dep:epaint_default_fonts"]
 
+
+# Debian / Raspberry Pi OS package: `cargo deb -p shackhub` (cargo-deb).
+[package.metadata.deb]
+name = "shackhub"
+maintainer = "Fun4Hams"
+section = "hamradio"
+priority = "optional"
+extended-description = """\
+One hub for the controllers, radios and station of a shack: MIDI controllers \
+and Stream Decks control radios over TCI, CAT, CI-V and Hamlib, with a web UI."""
+depends = "$auto"
+assets = [
+    ["target/release/shackhub", "usr/bin/", "755"],
+    ["../../packaging/linux/shackhub.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/icons/shackhub-256.png", "usr/share/icons/hicolor/256x256/apps/shackhub.png", "644"],
+    ["../../README.md", "usr/share/doc/shackhub/", "644"],
+    ["../../examples/*", "usr/share/doc/shackhub/examples/", "644"],
+]
