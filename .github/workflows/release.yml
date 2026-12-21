@@ -52,23 +52,52 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION="dev-${GITHUB_SHA::7}"
+          # Installers need a version that starts with a digit.
+          PKG_VERSION="$VERSION"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || PKG_VERSION="0.0.0"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
           DIR="shackhub-${VERSION}-${{ matrix.name }}"
-          mkdir -p "$DIR"
+          mkdir -p "$DIR" dist
           cp README.md LICENSE "$DIR/"
           cp -r examples profiles "$DIR/"
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/shackhub.exe "$DIR/"
-            7z a "$DIR.zip" "$DIR" > /dev/null
-            echo "ASSET=$DIR.zip" >> "$GITHUB_ENV"
+            7z a "dist/$DIR.zip" "$DIR" > /dev/null
           else
             cp target/release/shackhub "$DIR/"
-            tar czf "$DIR.tar.gz" "$DIR"
-            echo "ASSET=$DIR.tar.gz" >> "$GITHUB_ENV"
+            tar czf "dist/$DIR.tar.gz" "$DIR"
           fi
+
+      # Installers: .deb (Debian, Ubuntu, Raspberry Pi OS), Windows setup,
+      # macOS ShackHub.app in a .dmg.
+      - name: Debian package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb -p shackhub --no-build --deb-version "$PKG_VERSION" -o dist/
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install innosetup -y --no-progress
+          # Keep Git Bash from turning /DVersion=... into a path.
+          export MSYS_NO_PATHCONV=1
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DVersion=$PKG_VERSION" packaging/windows/shackhub.iss
+      - name: macOS app
+        if: runner.os == 'macOS'
+        run: tools/make_macos_app.sh target/release/shackhub "$PKG_VERSION" dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: ${{ env.ASSET }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.exe
+            dist/*.dmg
 
   release:
     # Publish what was built even when a platform is missing (GitHub's
