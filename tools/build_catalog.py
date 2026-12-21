@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build crates/midi2cat/web/commands.json, the command reference of the web UI.
+"""Build crates/shackhub/web/commands.json, the command reference of the web UI.
 
 Usage: tools/build_catalog.py <OpenHPSDR-Thetis checkout> [<Hamlib>/rigs/yaesu/ftx1/ftx1-cat-commands.txt]
 
@@ -11,9 +11,9 @@ else is written here by hand.
 import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "crates", "midi2cat", "web", "commands.json")
+OUT = os.path.join(HERE, "..", "crates", "shackhub", "web", "commands.json")
 
-# --- Midi2CAT state keys (radio.<endpoint>.<key>) -----------------------------
+# --- ShackHub state keys (radio.<endpoint>.<key>) -----------------------------
 # (key, description, values/unit, which endpoint kinds support it)
 ALL = ["tci", "kenwood", "rigctld"]
 TCI = ["tci"]
@@ -102,7 +102,7 @@ KEYS = [
     ("cat.<COMMAND>", "Any other CAT command, e.g. cat.ZZAP", "as the command", ["kenwood"]),
 ]
 
-# --- TCI commands (raw), descriptions written for Midi2CAT ------------------
+# --- TCI commands (raw), descriptions written for ShackHub ------------------
 TCI_CMDS = [
     ("vfo", "rx,channel,freq", "Set or report the frequency of a channel (VFO) in Hz"),
     ("modulation", "rx,mode", "Set or report the mode (lsb, usb, cw, am, nfm, digu, …)"),
@@ -200,7 +200,7 @@ ICOM_KEYS = {
     "rx1.split", "tx.ptt", "tx.drive", "rx1.meter.s", "tx.meter.power", "tx.meter.swr",
 }
 # Raw CI-V commands (hex: command, sub-command, data), as on the IC-7300,
-# IC-705, IC-9700 and IC-7610. Midi2CAT adds FE FE <radio> E0 … FD.
+# IC-705, IC-9700 and IC-7610. ShackHub adds FE FE <radio> E0 … FD.
 ICOM = [
     ("03", "Read the operating frequency", "", "answer: 5 BCD bytes, least significant first"),
     ("05 nn nn nn nn nn", "Set the operating frequency", "", "5 BCD bytes, e.g. 05 00 40 07 14 00 = 14.074 MHz"),
@@ -429,7 +429,7 @@ AG_KEYS = [
     ('radio1.op', 'Logger: operator call at radio 1 (read only)', 'text', ['logger']),
     ('active_radio', 'Logger: radio that transmits (read only)', '1 or 2', ['logger']),
     ('focus_radio', 'Logger: radio with the keyboard focus (read only)', '1 or 2', ['logger']),
-    ('qsos', 'Logger: QSOs logged since Midi2CAT started (read only)', 'number', ['logger']),
+    ('qsos', 'Logger: QSOs logged since ShackHub started (read only)', 'number', ['logger']),
     ('last.call', 'Logger: call of the last logged QSO (read only); also last.band, last.mode, last.grid, last.prefix, last.continent, last.run', 'text', ['logger']),
     ('last.bearing', 'Logger: bearing to the last logged station, from its locator and my_locator (read only)', 'degrees', ['logger']),
     ('entry.call', 'Logger: call being entered (read only); also entry.grid, entry.prefix', 'text', ['logger']),

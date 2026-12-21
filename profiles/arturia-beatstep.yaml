@@ -6,7 +6,7 @@
 # Every control can be reassigned in Arturia's MIDI Control Center. The
 # bridge works best with all 16 encoders set to "Relative #1" (binary
 # offset: 64 = no movement, 65.. = clockwise, 63.. = counter-clockwise).
-# Factory CC numbers below are typical; check yours with `midi2cat monitor`
+# Factory CC numbers below are typical; check yours with `shackhub monitor`
 # or MIDI-learn in the web UI.
 
 name: Arturia BeatStep

@@ -3,7 +3,7 @@
 # Source: Mixxx controller mappings (mixxxdj/mixxx, res/controllers:
 # "Hercules DJControl Starlight.midi.xml",
 # "Hercules_DJControl_Inpulse_200.midi.xml" and their scripts).
-# UNTESTED with Midi2CAT: check the numbers with `midi2cat monitor`.
+# UNTESTED with ShackHub: check the numbers with `shackhub monitor`.
 
 name: Hercules DJControl Starlight / Inpulse 200
 port_match: "DJControl"

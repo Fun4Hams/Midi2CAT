@@ -1,8 +1,8 @@
-# Midi2CAT – Architecture
+# ShackHub – Architecture
 
 Status: draft for review (step 1 of the project plan).
 
-Midi2CAT is a standalone bridge that maps physical MIDI controllers to
+ShackHub is a standalone bridge that maps physical MIDI controllers to
 radios (SDR software and real transceivers) and to other station equipment
 (MQTT, HTTP/REST). It runs as a headless service on a host computer
 (macOS, Windows, Linux, Raspberry Pi) and is configured through a web
@@ -27,7 +27,7 @@ Goals
 
 Non-goals (for now)
 
-- Audio routing, panadapter display, logging. Midi2CAT only controls and
+- Audio routing, panadapter display, logging. ShackHub only controls and
   reflects state.
 - Running on a microcontroller. A small embedded box can be a later target
   for the core crate, which stays free of OS-specific I/O.
@@ -254,7 +254,7 @@ endpoints:
     kind: mqtt
     url: "mqtt://192.168.1.10:1883"
     bridge:
-      topic: midi2cat                 # base topic (default)
+      topic: shackhub                 # base topic (default)
       publish: ["radio.*"]            # keys to publish (default), `*` = anything
       commands:                       # keys MQTT may set; nothing by default
         - "radio.sdr.rx1.vfo.a.freq"
@@ -265,17 +265,17 @@ endpoints:
 ```
 
 - **State out**: a key `radio.sdr.rx1.vfo.a.freq` goes to
-  `midi2cat/radio/sdr/rx1/vfo/a/freq` whenever it changes, whichever side
+  `shackhub/radio/sdr/rx1/vfo/a/freq` whenever it changes, whichever side
   changed it (radio, control, REST, MQTT). Payloads are plain: numbers,
   text, `ON`/`OFF` for switches. Fast values such as meters are throttled
   to `interval_ms`, and the latest value is always sent at the end. When
   the broker connection comes up, every published key is sent once.
-- **Commands in**: a message on `midi2cat/set/radio/sdr/rx1/vfo/a/freq`
+- **Commands in**: a message on `shackhub/set/radio/sdr/rx1/vfo/a/freq`
   sets that key exactly as a control would, so it is routed to the radio,
   drives the controller's feedback, and is confirmed on the state topic.
   Keys not listed in `commands` are refused and logged. `ON`/`OFF`,
   `true`/`false` and numbers are understood; JSON is not taken here.
-- **Availability**: `midi2cat/status` is `online` (retained), and the
+- **Availability**: `shackhub/status` is `online` (retained), and the
   broker sets it to `offline` (last will) when the bridge disappears.
 - Keys that come from the same endpoint's own subscriptions
   (`mqtt.<endpoint>.…`) are never published back to it.
@@ -405,7 +405,7 @@ feedback:
   (hot reload).
 - Profiles can be exported/imported to share them with other hams.
 - `version:` names the profile format (now 1; a profile without it is 1).
-  A newer Midi2CAT updates older profiles on load, step by step; an older
+  A newer ShackHub updates older profiles on load, step by step; an older
   one refuses a profile made by a newer release instead of misreading it.
 
 Sketch (a complete, validated example is in `examples/thetis-xtouch-one.yaml`):
@@ -448,7 +448,7 @@ feedback:
 ```
 
 Radio commands that a codec does not translate itself come from command
-templates (`midi2cat-core/src/commands.rs`): a built-in table of extra TCI
+templates (`shackhub-core/src/commands.rs`): a built-in table of extra TCI
 commands (Thetis, AetherSDR, Zeus) and the `commands:` of an endpoint in the
 profile, which take precedence. Unknown incoming commands are kept as
 `tci.*`/`cat.*` keys. See [COMMANDS.md](COMMANDS.md).
@@ -457,8 +457,8 @@ profile, which take precedence. Unknown incoming commands are kept as
 
 - `axum` HTTP server on `127.0.0.1:8737` by default; the frontend is plain
   HTML/CSS/JavaScript without a build step, embedded in the binary
-  (`crates/midi2cat/web/`).
-- REST API (see `crates/midi2cat/src/api.rs`): state (read/write), status of
+  (`crates/shackhub/web/`).
+- REST API (see `crates/shackhub/src/api.rs`): state (read/write), status of
   surfaces and endpoints, the profile as JSON and as YAML text (read, check,
   save and apply), add/remove mappings and feedback rules, trigger a mapping
   by name, list MIDI ports. The same API is available to home automation and
@@ -468,7 +468,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   messages, status and profile changes. MIDI-learn runs in the browser on
   these events.
 - Profile edits from the UI are text edits that keep comments and layout
-  (`midi2cat-core/src/profile_edit.rs`); the old file is kept as `.bak`.
+  (`shackhub-core/src/profile_edit.rs`); the old file is kept as `.bak`.
 - Reload: on save, and when the file changes on disk. The engine is rebuilt
   with the current state; surfaces and endpoints restart only when their
   settings changed.
@@ -482,12 +482,12 @@ profile, which take precedence. Unknown incoming commands are kept as
 
 ```
 crates/
-  midi2cat-core/     pure logic, no I/O: config model, state store,
+  shackhub-core/     pure logic, no I/O: config model, state store,
                      control interpreters (jog decoding, acceleration,
                      curves, takeover), mapping engine, feedback renderer
-  midi2cat/          the service: tokio runtime, MIDI I/O (midir),
+  shackhub/          the service: tokio runtime, MIDI I/O (midir),
                      endpoint adapters, web server, CLI
-  (later) midi2cat-web/  frontend sources
+  (later) shackhub-web/  frontend sources
 profiles/            surface profiles (X-Touch One, X-Touch Universal)
 examples/            example configurations
 docs/                this document and protocol notes

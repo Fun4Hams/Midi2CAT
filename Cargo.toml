@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/midi2cat-core", "crates/midi2cat"]
+members = ["crates/shackhub-core", "crates/shackhub"]
 
 [workspace.package]
 version = "0.8.0"

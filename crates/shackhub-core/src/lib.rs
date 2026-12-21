@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Platform-independent core of ShackHub.
+//!
+//! No I/O lives here: the crate holds the configuration model, the state
+//! store and the control logic (jog decoding, acceleration, curves,
+//! takeover), so it can be unit-tested and reused on other platforms.
+
+pub mod antenna_genius;
+pub mod commands;
+pub mod config;
+pub mod curve;
+pub mod encoder;
+pub mod engine;
+pub mod expr;
+pub mod formula;
+pub mod icom;
+pub mod kenwood;
+pub mod logger;
+pub mod midi;
+pub mod profile_edit;
+pub mod rigctl;
+pub mod rotctl;
+pub mod starter;
+pub mod state;
+pub mod streamdeck;
+pub mod tci;
+pub mod wavelog;
+pub mod xtouch;

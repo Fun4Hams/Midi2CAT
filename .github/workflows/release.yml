@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.2.0 to build Midi2CAT for every platform and attach the
+# Push a tag like v0.2.0 to build ShackHub for every platform and attach the
 # archives to a GitHub release. "Run workflow" builds without a release.
 on:
   push:
@@ -36,32 +36,32 @@ jobs:
 
       - name: Build (Linux, Windows)
         if: runner.os != 'macOS'
-        run: cargo build --release --locked -p midi2cat
+        run: cargo build --release --locked -p shackhub
       - name: Build (macOS universal)
         if: runner.os == 'macOS'
         run: |
-          cargo build --release --locked -p midi2cat --target aarch64-apple-darwin
-          cargo build --release --locked -p midi2cat --target x86_64-apple-darwin
+          cargo build --release --locked -p shackhub --target aarch64-apple-darwin
+          cargo build --release --locked -p shackhub --target x86_64-apple-darwin
           mkdir -p target/release
-          lipo -create -output target/release/midi2cat \
-            target/aarch64-apple-darwin/release/midi2cat \
-            target/x86_64-apple-darwin/release/midi2cat
+          lipo -create -output target/release/shackhub \
+            target/aarch64-apple-darwin/release/shackhub \
+            target/x86_64-apple-darwin/release/shackhub
 
       - name: Package
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION="dev-${GITHUB_SHA::7}"
-          DIR="midi2cat-${VERSION}-${{ matrix.name }}"
+          DIR="shackhub-${VERSION}-${{ matrix.name }}"
           mkdir -p "$DIR"
           cp README.md LICENSE "$DIR/"
           cp -r examples profiles "$DIR/"
           if [[ "$RUNNER_OS" == Windows ]]; then
-            cp target/release/midi2cat.exe "$DIR/"
+            cp target/release/shackhub.exe "$DIR/"
             7z a "$DIR.zip" "$DIR" > /dev/null
             echo "ASSET=$DIR.zip" >> "$GITHUB_ENV"
           else
-            cp target/release/midi2cat "$DIR/"
+            cp target/release/shackhub "$DIR/"
             tar czf "$DIR.tar.gz" "$DIR"
             echo "ASSET=$DIR.tar.gz" >> "$GITHUB_ENV"
           fi

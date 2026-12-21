@@ -8,7 +8,7 @@
 # /etc/udev/rules.d/70-streamdeck.rules:
 #   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
 #   SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
-# `midi2cat ports` lists connected Stream Decks with their serial numbers.
+# `shackhub ports` lists connected Stream Decks with their serial numbers.
 #
 # Keys send MIDI notes on channel 1: key 0 is top left, then row by row
 # (15-key model: 0..4 top row, 5..9 middle, 10..14 bottom). Dials send

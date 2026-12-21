@@ -5,7 +5,7 @@
 # Preparation in Arturia MIDI Control Center: set all encoders to
 # "Relative #1" (and, if you like, acceleration "Slow" for tuning).
 # The CC and note numbers are the factory ones; check yours with
-# `midi2cat monitor --port "Arturia BeatStep"` or MIDI-learn in the web UI.
+# `shackhub monitor --port "Arturia BeatStep"` or MIDI-learn in the web UI.
 
 version: 1
 name: SDR + Arturia BeatStep

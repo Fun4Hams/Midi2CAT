@@ -1,7 +1,10 @@
-# Midi2CAT
+# ShackHub
 
-A standalone bridge between physical MIDI controllers and radios.
-Midi2CAT maps any MIDI input to any radio command (TCI, Hamlib rigctld,
+**More than just Midi2CAT: one hub for the controllers, radios and
+station of a shack, a club station or a contest station.**
+
+ShackHub (formerly Midi2CAT) is a standalone bridge between physical MIDI
+controllers, radios and the devices around them. It maps any MIDI input to any radio command (TCI, Hamlib rigctld,
 Kenwood/Thetis/Yaesu CAT and Icom CI-V over TCP or serial, Hamlib rotctld
 for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call,
 reports radios to Wavelog, and
@@ -12,6 +15,12 @@ It runs as a service on macOS, Windows, Linux and Raspberry Pi and comes
 with a web UI: live monitor, MIDI-learn, state view and profile editor.
 
 ![Overview: two radios, an X-Touch and the connection state](docs/images/overview.png)
+
+> **Renamed:** Midi2CAT is now ShackHub. On first start ShackHub copies an
+> existing Midi2CAT profile to its own settings folder, and
+> `shackhub service install` replaces the old autostart entry. The MQTT
+> bridge's default topic is now `shackhub` (set `topic: midi2cat` to keep
+> the old one).
 
 > **Status:** pre-1.0 (0.8). Everything below works and is tested with
 > Thetis and an FTX-1 (the profile format may still change before 1.0).
@@ -49,8 +58,8 @@ those are not tested on hardware yet. Reports welcome.
 ## Road to 1.0
 
 - [x] Documentation: this overview and a getting-started guide.
-- [ ] Profile format version, so later releases update old profiles.
-- [ ] CAT proxy: Midi2CAT serves rigctld / Kenwood TCP, so loggers and
+- [x] Profile format version, so later releases update old profiles.
+- [ ] CAT proxy: ShackHub serves rigctld / Kenwood TCP, so loggers and
       digimode programs share the radio with the controller.
 - [ ] Tray icon and installers (Windows, signed macOS app, Raspberry Pi).
 - [ ] Hardware tests of the untested controller profiles and endpoints,
@@ -63,9 +72,9 @@ After 1.0: Rhai scripts (`script:` in a profile only logs a note today).
 Ready-made builds for macOS (Apple silicon and Intel), Windows, Linux and
 Raspberry Pi (64-bit) are attached to each
 [release](https://github.com/Fun4Hams/midi2cat/releases). Unpack the archive
-and run `midi2cat` from a terminal. On macOS, the first start of a
+and run `shackhub` from a terminal. On macOS, the first start of a
 downloaded program needs a right-click → Open (the builds are not signed),
-or `xattr -d com.apple.quarantine midi2cat`.
+or `xattr -d com.apple.quarantine shackhub`.
 
 ## Building
 
@@ -83,15 +92,15 @@ cargo build --release --no-default-features
 The quickest start needs no file at all:
 
 ```sh
-midi2cat run        # or: cargo run -- run
+shackhub run        # or: cargo run -- run
 ```
 
 On first start this creates an empty profile in your settings folder and
 opens the web UI, where you add your controller and radio (Devices tab) and
 assign controls with MIDI-learn (Mappings tab). The profile lives in
-`~/Library/Application Support/Midi2CAT/profile.yaml` on macOS,
-`%APPDATA%\Midi2CAT\profile.yaml` on Windows and
-`~/.config/midi2cat/profile.yaml` on Linux. Give a file name to use another
+`~/Library/Application Support/ShackHub/profile.yaml` on macOS,
+`%APPDATA%\ShackHub\profile.yaml` on Windows and
+`~/.config/shackhub/profile.yaml` on Linux. Give a file name to use another
 profile, for example one of the examples:
 
 ```sh
@@ -267,7 +276,7 @@ sync:
 
 In N1MM+, open Config → Configure Ports, Mode Control, Winkey, etc. →
 Broadcast Data, tick Radio, Contacts and Lookup, and enter the address of the
-computer running Midi2CAT with port 12060. For the rotor, point N1MM Rotor at
+computer running ShackHub with port 12060. For the rotor, point N1MM Rotor at
 port 12040. Several programs on one computer can listen to the same port.
 `examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
 and the call, QSO count and heading on its display.
@@ -317,12 +326,12 @@ connection** in the Devices tab checks every key: a v1 key needs read+write
 rights, a v2 key the `radio:write` scope.
 
 For QSY, Wavelog's page in your browser calls `<cat_url>/<Hz>/<mode>`, where
-`cat_url` is stored with each radio in Wavelog. Midi2CAT answers on
+`cat_url` is stored with each radio in Wavelog. ShackHub answers on
 `qsy_listen` under `/<radio>`, e.g. `http://127.0.0.1:54321/ftx1`. With a v1
-key Midi2CAT registers this address itself. With a v2 key, which cannot set
+key ShackHub registers this address itself. With a v2 key, which cannot set
 it, enter it in Wavelog's radio settings; the state key `cat_url.<radio>`
 shows it. The default address only works in a browser on the computer that
-runs Midi2CAT. For other computers, listen on `0.0.0.0:54321`, set `cat_url`
+runs ShackHub. For other computers, listen on `0.0.0.0:54321`, set `cat_url`
 to an address they reach and set a `qsy_secret`, which then comes first in the
 path. An HTTPS Wavelog page may not call plain `http://` on another
 computer; serve the QSY port through your reverse proxy with HTTPS (see
@@ -364,7 +373,7 @@ headers such as `Authorization: Bearer …`, values to read), and in a mapping
 
 ## Web UI
 
-While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
+While `shackhub run` is running, open <http://127.0.0.1:8737/>.
 
 - **Overview:** connections of surfaces and endpoints, the radio's
   frequency, mode and TX state, recent messages.
@@ -392,7 +401,7 @@ While `midi2cat run` is running, open <http://127.0.0.1:8737/>.
 - **Monitor:** MIDI in and out, state changes, protocol traffic, messages.
 - **State:** all values; click one to change it.
 - **Profile:** edit the YAML file, check it and apply it without a restart.
-- **Commands:** a searchable list of every Midi2CAT key and the raw TCI,
+- **Commands:** a searchable list of every ShackHub key and the raw TCI,
   Thetis/Kenwood CAT, Yaesu CAT, Icom CI-V and rigctld commands; click a row to copy it.
 
 | | |
@@ -426,10 +435,10 @@ including PTT. Add accounts under **Settings → Accounts** (the first one must
 be an admin; you stay logged in) or on the command line:
 
 ```sh
-midi2cat user set deti --role admin --tx     # asks for the password
-midi2cat user set guest --role viewer
-midi2cat user list
-midi2cat user remove guest
+shackhub user set deti --role admin --tx     # asks for the password
+shackhub user set guest --role viewer
+shackhub user list
+shackhub user remove guest
 ```
 
 From then on everyone logs in. A **viewer** sees the state, meters and the
@@ -444,12 +453,12 @@ account's other sessions.
 
 ### HTTPS with a reverse proxy
 
-Midi2CAT itself speaks plain HTTP. For HTTPS, put a reverse proxy in front;
+ShackHub itself speaks plain HTTP. For HTTPS, put a reverse proxy in front;
 the page uses relative addresses only, so it also works on a subpath. nginx:
 
 ```nginx
-location /midi2cat/ {
-    proxy_pass http://127.0.0.1:8737/;        # the trailing slash strips /midi2cat
+location /shackhub/ {
+    proxy_pass http://127.0.0.1:8737/;        # the trailing slash strips /shackhub
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;   # the live updates use a WebSocket
     proxy_set_header Connection "upgrade";
@@ -458,20 +467,20 @@ location /midi2cat/ {
 }
 ```
 
-Caddy: `handle_path /midi2cat/* { reverse_proxy 127.0.0.1:8737 }`. Keep
-Midi2CAT on `127.0.0.1` then, so only the proxy reaches it, and add accounts:
+Caddy: `handle_path /shackhub/* { reverse_proxy 127.0.0.1:8737 }`. Keep
+ShackHub on `127.0.0.1` then, so only the proxy reaches it, and add accounts:
 the proxy makes the UI reachable from wherever the proxy is.
 
 ## Start automatically
 
 ```sh
-midi2cat service install                         # start now and at every login
-midi2cat service install /path/to/profile.yaml   # the same with another profile
-midi2cat service uninstall
+shackhub service install                         # start now and at every login
+shackhub service install /path/to/profile.yaml   # the same with another profile
+shackhub service uninstall
 ```
 
-This is a launchd agent on macOS (log in `~/Library/Logs/midi2cat.log`), a
-systemd user service on Linux (`journalctl --user -u midi2cat -f`; on a
+This is a launchd agent on macOS (log in `~/Library/Logs/shackhub.log`), a
+systemd user service on Linux (`journalctl --user -u shackhub -f`; on a
 Raspberry Pi without a desktop login also run
 `sudo loginctl enable-linger $USER`), and a scheduled task at logon on
 Windows. Without a file name it uses the default profile; with one, move
