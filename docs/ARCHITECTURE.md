@@ -391,6 +391,7 @@ feedback:
   safety:
     ptt_timeout_s: 180   # release PTT/TUNE the bridge keyed after 3 minutes
     max_drive: 50        # tx.drive and tx.tune_drive are clamped to 50 (0..100)
+    interlock: true      # only one radio keyed at a time
   ```
 
   The timeout only releases transmissions the bridge itself started, not
@@ -508,8 +509,8 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
 3. Breadth: rigctld, Kenwood/ZZ/Yaesu CAT and Icom CI-V (TCP and serial),
    rotctld, Antenna Genius, loggers, Wavelog, MQTT, REST in/out, X-Touch
    Universal incl. Ethernet, meters and alarms, macros, formulas. *Done.*
-   Still open: CAT proxy (rigctld server) with TX interlock. Postponed
-   until after 1.0: Rhai scripts. Radio drivers are not our focus: a radio without a codec here
+   CAT proxy (`rigctld_server`, Hamlib NET rigctl) with TX interlock.
+   *Done.* Postponed until after 1.0: Rhai scripts. Radio drivers are not our focus: a radio without a codec here
    is reached through Hamlib's rigctld.
 4. Web UI with MIDI-learn, bundled profile templates, accounts, release
    builds for macOS, Windows, Linux and Raspberry Pi. *Done.* Still open:
@@ -523,5 +524,6 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
   display, and the Xctl Ethernet protocol were verified on the hardware.
 - The CAT proxy serves Hamlib rigctld (NET rigctl, used by WSJT-X, Log4OM
   and fldigi): it needs no radio drivers, applies the TX safety rules and an
-  interlock, and shares TCI radios and radios with a single serial port; a virtual serial port needs a third-party driver on Windows
+  interlock, and shares TCI radios and radios with a single serial port.
+  Kenwood TCP for OmniRig could follow if asked; a virtual serial port needs a third-party driver on Windows
   and stays out.

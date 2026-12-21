@@ -1102,6 +1102,14 @@ impl Engine {
                 value = Value::Number(max);
             }
         }
+        if is_tx_key(key) && value.as_bool() && self.profile.safety.interlock {
+            if let Some(other) = self.other_radio_keyed(key) {
+                fx.push(Effect::Log(format!(
+                    "safety: interlock: {other} is transmitting, {key} refused"
+                )));
+                return;
+            }
+        }
         if is_tx_key(key) {
             if value.as_bool() {
                 self.keyed_since.entry(key.to_string()).or_insert(now);
@@ -1133,6 +1141,17 @@ impl Engine {
         if changed {
             self.state_changed(key, now, fx);
         }
+    }
+
+    /// Another radio's PTT or TUNE key that is on, if any.
+    fn other_radio_keyed(&self, key: &str) -> Option<String> {
+        let me = key.split('.').nth(1)?;
+        self.state
+            .iter()
+            .find(|(k, v)| {
+                is_tx_key(k) && v.as_bool() && k.split('.').nth(1).is_some_and(|e| e != me)
+            })
+            .map(|(k, _)| k.clone())
     }
 
     fn feedback_for(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
@@ -2292,6 +2311,43 @@ mappings:
         assert_eq!(
             sets(&fx),
             vec![("radio.sdr.tx.drive".into(), Value::Number(25.0))]
+        );
+    }
+
+    #[test]
+    fn interlock_keys_one_radio_at_a_time() {
+        let yaml = r#"
+name: t
+surfaces: {}
+endpoints:
+  a: { kind: tci, url: "ws://localhost:40001" }
+  b: { kind: rigctld, address: "127.0.0.1:4532" }
+safety: { interlock: true }
+mappings: []
+"#;
+        let mut e = Engine::new(Profile::from_yaml(yaml).unwrap());
+        e.handle_state("radio.a.tx.ptt", Value::Bool(true), 0.0);
+        let fx = e.set_external("radio.b.tx.ptt", Value::Bool(true), 1.0);
+        assert!(sets(&fx).is_empty());
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, Effect::Log(l) if l.contains("interlock"))));
+        // TUNE counts too; releasing is always allowed.
+        assert!(sets(&e.set_external("radio.b.tx.tune", Value::Bool(true), 2.0)).is_empty());
+        assert_eq!(
+            sets(&e.set_external("radio.b.tx.ptt", Value::Bool(false), 3.0)).len(),
+            1
+        );
+        // The same radio may be keyed again; once a is off, b may key.
+        assert_eq!(
+            sets(&e.set_external("radio.a.tx.tune", Value::Bool(true), 4.0)).len(),
+            1
+        );
+        e.handle_state("radio.a.tx.ptt", Value::Bool(false), 5.0);
+        e.handle_state("radio.a.tx.tune", Value::Bool(false), 5.0);
+        assert_eq!(
+            sets(&e.set_external("radio.b.tx.ptt", Value::Bool(true), 6.0)).len(),
+            1
         );
     }
 

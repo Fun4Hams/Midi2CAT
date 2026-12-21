@@ -42,8 +42,10 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 - **Several radios:** a selector button moves one set of controls to the
   next radio; `sync` keeps radios on the same frequency and mode.
 - **Automation:** macros, formulas, band-dependent automations.
-- **Safety:** momentary-only PTT and tune, TX timeout, drive ceiling; no
-  automation can transmit.
+- **CAT hub:** WSJT-X, Log4OM, fldigi and other Hamlib programs connect to
+  ShackHub (rigctld protocol) and share the radios with the controllers.
+- **Safety:** momentary-only PTT and tune, TX timeout, drive ceiling, TX
+  interlock across radios; no automation can transmit.
 - **Web UI:** devices with connection state, MIDI-learn, live monitor,
   state view, profile editor, command reference, accounts with roles.
 - **Runs** on macOS, Windows, Linux and Raspberry Pi, with autostart.
@@ -59,7 +61,7 @@ those are not tested on hardware yet. Reports welcome.
 
 - [x] Documentation: this overview and a getting-started guide.
 - [x] Profile format version, so later releases update old profiles.
-- [ ] CAT proxy: ShackHub serves Hamlib rigctld (NET rigctl) to WSJT-X,
+- [x] CAT proxy: ShackHub serves Hamlib rigctld (NET rigctl) to WSJT-X,
       Log4OM, fldigi and others, so all station software shares the radios
       through ShackHub, with its TX safety rules and a TX interlock.
 - [ ] Tray icon and installers (Windows, signed macOS app, Raspberry Pi).
@@ -285,6 +287,40 @@ computer running ShackHub with port 12060. For the rotor, point N1MM Rotor at
 port 12040. Several programs on one computer can listen to the same port.
 `examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
 and the call, QSO count and heading on its display.
+
+## Sharing radios with WSJT-X, Log4OM and fldigi (CAT proxy)
+
+A `rigctld_server` endpoint makes ShackHub answer like Hamlib's `rigctld`.
+Programs choose **Hamlib NET rigctl** and ShackHub's address; they share
+the radio with the controllers and with each other, whatever connects
+ShackHub to the radio (TCI, CAT, CI-V or Hamlib itself):
+
+```yaml
+endpoints:
+  thetis: { kind: tci, url: "ws://127.0.0.1:50001" }
+  wsjtx:  { kind: rigctld_server, listen: "127.0.0.1:4532", radio: thetis, allow_ptt: true }
+  logger: { kind: rigctld_server, listen: "127.0.0.1:4533", radio: $radio }
+safety: { interlock: true }
+```
+
+- Reads (frequency, mode, split, PTT, S-meter, power, SWR, …) are answered
+  from what ShackHub already knows, so many programs never slow the radio
+  down. Writes (frequency, mode, split, AF/RF gain, power, NR/NB/…) go to
+  the radio like a control's.
+- `radio: $radio` follows a selector: the program always works on the
+  radio the selector button picked.
+- **PTT** stays refused unless `allow_ptt: true`. The PTT timeout and the
+  drive ceiling apply, and a program that keyed the radio releases it when
+  it disconnects. With `safety: { interlock: true }` only one radio
+  transmits at a time, whichever program, control or topic asks.
+- `listen` defaults to `127.0.0.1:4532`. To serve other computers, listen
+  on `0.0.0.0:<port>` and list the clients: `allow: [192.168.1.0/24]`.
+- In the web UI: Devices → Add radio or service → *CAT proxy*.
+
+ShackHub does not need radio drivers for this. For a radio it has no codec
+for, run Hamlib's `rigctld` for that radio and add it as a `rigctld`
+endpoint; programs still connect to ShackHub. See
+`examples/cat-proxy-station.yaml`.
 
 ## Wavelog
 

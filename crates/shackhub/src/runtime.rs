@@ -42,6 +42,12 @@ pub enum Event {
         key: String,
         value: Value,
     },
+    /// A write from a CAT proxy client (rigctld server `from`).
+    Proxy {
+        from: String,
+        key: String,
+        value: Value,
+    },
 }
 
 #[derive(Debug)]
@@ -134,11 +140,12 @@ fn generation_key(p: &Profile) -> String {
 impl Generation {
     /// Pass a radio state change to the endpoints that watch radios.
     fn observe(&self, key: &str, value: &Value) {
-        if !key.starts_with("radio.") {
+        if !key.starts_with("radio.") && !key.starts_with("var.") {
             return;
         }
         for o in &self.observers {
-            if key.len() > o.len() + 7
+            if key.starts_with("radio.")
+                && key.len() > o.len() + 7
                 && key[6..].starts_with(o.as_str())
                 && key.as_bytes()[6 + o.len()] == b'.'
             {
@@ -265,6 +272,26 @@ impl Generation {
                         ev,
                     ))
                 }
+                Endpoint::RigctldServer {
+                    listen,
+                    radio,
+                    allow_ptt,
+                    allow,
+                } => {
+                    observers.push(name.clone());
+                    tokio::spawn(crate::rigctld_server::run(
+                        name,
+                        crate::rigctld_server::Config {
+                            listen,
+                            radio,
+                            allow_ptt,
+                            allow,
+                            interlock: profile.safety.interlock,
+                        },
+                        rx,
+                        ev,
+                    ))
+                }
                 Endpoint::AntennaGenius { address, poll_ms } => tokio::spawn(
                     crate::antenna_genius_client::run(name, address, poll_ms, rx, ev),
                 ),
@@ -385,7 +412,7 @@ impl Ctx {
         for e in fx {
             // Values set from a control (or a QSY) are stored before the
             // radio echoes them; watchers must see them now.
-            if let Effect::Set { key, value, .. } = &e {
+            if let Effect::Set { key, value, .. } | Effect::Local { key, value } = &e {
                 gen.observe(key, value);
             }
             dispatch(e, &gen.outputs, &gen.endpoints, self.verbose, &self.hub);
@@ -571,6 +598,18 @@ async fn serve(
                     Event::Command { key, value } => {
                         if shackhub_core::engine::is_tx_key(&key) {
                             ctx.log(&format!("refused {key}: it would transmit"));
+                            Vec::new()
+                        } else {
+                            ctx.engine.set_external(&key, value, now)
+                        }
+                    }
+                    Event::Proxy { from, key, value } => {
+                        let ptt_ok = matches!(
+                            ctx.engine.profile().endpoints.get(&from),
+                            Some(Endpoint::RigctldServer { allow_ptt: true, .. })
+                        );
+                        if shackhub_core::engine::is_tx_key(&key) && value.as_bool() && !ptt_ok {
+                            ctx.log(&format!("[{from}] refused {key}: PTT is not allowed"));
                             Vec::new()
                         } else {
                             ctx.engine.set_external(&key, value, now)
