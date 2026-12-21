@@ -85,6 +85,7 @@ button.tag.tx { color: #fff; }
 .form-grid label.full { grid-column: 1 / -1; }
 
 .log-mini { font: 12px/1.6 var(--mono); max-height: 220px; overflow: auto; color: var(--muted); }
+.log-mini .t { color: var(--text); opacity: .6; margin-right: 1em; }
 
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 input, select, textarea, button { font: inherit; color: var(--text); }

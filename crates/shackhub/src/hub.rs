@@ -34,7 +34,8 @@ pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
     status: Arc<Mutex<BTreeMap<String, Status>>>,
     /// The last messages, for clients that connect later.
-    recent: Arc<Mutex<std::collections::VecDeque<String>>>,
+    /// Recent log lines with the time they were logged (ms since the epoch).
+    recent: Arc<Mutex<std::collections::VecDeque<(u64, String)>>>,
 }
 
 impl Default for Hub {
@@ -92,15 +93,16 @@ impl Hub {
 
     pub fn log(&self, text: &str) {
         self.update_status_from_log(text);
+        let at = now_ms();
         {
             let mut r = self.recent.lock().unwrap();
             if r.len() >= 100 {
                 r.pop_front();
             }
-            r.push_back(text.to_string());
+            r.push_back((at, text.to_string()));
         }
         if self.listening() {
-            self.send(json!({ "t": "log", "text": text }));
+            self.send(json!({ "t": "log", "text": text, "at": at }));
         }
     }
 
@@ -114,8 +116,14 @@ impl Hub {
         self.send(json!({ "t": "profile", "ok": ok, "message": message }));
     }
 
-    pub fn recent_logs(&self) -> Vec<String> {
-        self.recent.lock().unwrap().iter().cloned().collect()
+    /// Recent log lines as `{at, text}`, oldest first.
+    pub fn recent_logs(&self) -> Vec<serde_json::Value> {
+        self.recent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(at, text)| json!({ "at": at, "text": text }))
+            .collect()
     }
 
     pub fn status_snapshot(&self) -> BTreeMap<String, Status> {

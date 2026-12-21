@@ -119,7 +119,7 @@ function onEvent(ev) {
       app.status = ev.status || {};
       app.profile = ev.profile;
       $("#log-mini").innerHTML = "";
-      (ev.logs || []).forEach((l) => miniLog(l, ""));
+      (ev.logs || []).forEach((l) => (typeof l === "string" ? miniLog(l) : miniLog(l.text, l.at)));
       renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices();
       renderSelector();
       break;
@@ -140,7 +140,7 @@ function onEvent(ev) {
       break;
     case "log":
       monitorAdd("log", "", ev.text);
-      miniLog(ev.text);
+      miniLog(ev.text, ev.at);
       break;
     case "traffic":
       monitorAdd("traffic", "", ev.text);
@@ -282,10 +282,17 @@ function renderRadio() {
   }, 60);
 }
 
-function miniLog(text, time = new Date().toLocaleTimeString()) {
+function clockTime(ms) {
+  return new Date(ms ?? Date.now()).toLocaleTimeString([], { hour12: false });
+}
+
+function miniLog(text, at) {
   const el = $("#log-mini");
   const d = document.createElement("div");
-  d.textContent = time ? `${time}  ${text}` : text;
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = clockTime(at);
+  d.append(t, document.createTextNode(text));
   el.prepend(d);
   while (el.childNodes.length > 100) el.lastChild.remove();
 }
