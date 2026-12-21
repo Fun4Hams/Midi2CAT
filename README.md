@@ -71,7 +71,7 @@ After 1.0: Rhai scripts (`script:` in a profile only logs a note today).
 
 Ready-made builds for macOS (Apple silicon and Intel), Windows, Linux and
 Raspberry Pi (64-bit) are attached to each
-[release](https://github.com/Fun4Hams/midi2cat/releases). Unpack the archive
+[release](https://github.com/Fun4Hams/ShackHub/releases). Unpack the archive
 and run `shackhub` from a terminal. On macOS, the first start of a
 downloaded program needs a right-click → Open (the builds are not signed),
 or `xattr -d com.apple.quarantine shackhub`.
