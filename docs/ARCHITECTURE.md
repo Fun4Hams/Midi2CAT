@@ -500,22 +500,23 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
 ## 9. Delivery steps
 
 1. Architecture (this document) and workspace skeleton with the core
-   control logic and tests.
-2. First working slice: X-Touch One + one network SDR over TCI: jog with
-   acceleration, log fader, latching/momentary buttons with LED sync,
-   scribble strip text, live monitor on the console.
-3. Breadth: rigctld and Kenwood/ZZ CAT (TCP and serial), MQTT, REST in/out,
-   X-Touch Universal incl. Ethernet, meters and alarms, macros, Rhai
-   scripts, CAT proxy server for loggers and digimode software.
-4. Web UI with MIDI-learn, bundled profile templates, packaging for macOS,
-   Windows, Linux and Raspberry Pi.
+   control logic and tests. *Done.*
+2. First working slice: X-Touch One + one network SDR over TCI. *Done.*
+3. Breadth: rigctld, Kenwood/ZZ/Yaesu CAT and Icom CI-V (TCP and serial),
+   rotctld, Antenna Genius, loggers, Wavelog, MQTT, REST in/out, X-Touch
+   Universal incl. Ethernet, meters and alarms, macros, formulas. *Done.*
+   Still open: CAT proxy server for loggers and digimode software.
+   Postponed until after 1.0: Rhai scripts.
+4. Web UI with MIDI-learn, bundled profile templates, accounts, release
+   builds for macOS, Windows, Linux and Raspberry Pi. *Done.* Still open:
+   tray icon and installers.
 
-## 10. Open questions
+## 10. Questions answered, and open ones
 
-- Which SDR applications offer TCI, and which only TCP CAT? (Thetis: TCI and
-  ZZ CAT over TCP; to be checked for Aether and Zeus.)
-- Exact sysex formats of the X-Touch One display and the Universal's
-  scribble strips and 7-segment display, and the Xctl Ethernet protocol:
-  to be verified with the real hardware.
-- CAT proxy (step 3): which protocols should the bridge *serve* to other
-  programs (rigctld, Kenwood TCP, virtual serial port)?
+- TCI or CAT: Thetis offers both (TCI and ZZ CAT over TCP); AetherSDR and
+  Zeus speak TCI. Their extensions are listed in `docs/COMMANDS.md`.
+- The X-Touch One display, the Universal's scribble strips and 7-segment
+  display, and the Xctl Ethernet protocol were verified on the hardware.
+- Open: which protocols the CAT proxy serves. Planned: Hamlib rigctld (NET
+  rigctl, used by WSJT-X, Log4OM and fldigi) first, then Kenwood TCP;
+  a virtual serial port needs a third-party driver on Windows and stays out.
