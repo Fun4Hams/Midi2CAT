@@ -315,7 +315,9 @@ safety: { interlock: true }
   transmits at a time, whichever program, control or topic asks.
 - `listen` defaults to `127.0.0.1:4532`. To serve other computers, listen
   on `0.0.0.0:<port>` and list the clients: `allow: [192.168.1.0/24]`.
-- In the web UI: Devices → Add radio or service → *CAT proxy*.
+- In the web UI: Devices → Add radio or service → *CAT proxy*. Its row
+  shows the connected clients; the same is in the state keys
+  `radio.<proxy>.clients` (count) and `radio.<proxy>.client_list`.
 
 ShackHub does not need radio drivers for this. For a radio it has no codec
 for, run Hamlib's `rigctld` for that radio and add it as a `rigctld`

@@ -125,6 +125,7 @@ function onEvent(ev) {
       break;
     case "state":
       app.state.set(ev.key, ev.value);
+      if (/^radio\.[^.]+\.client_list$/.test(ev.key)) renderDevices();
       monitorAdd("state", "", `${ev.key} = ${fmt(ev.value)}`);
       stateChanged(ev.key, ev.value);
       break;
@@ -1219,7 +1220,7 @@ function radioType(c) {
   if (c.kind === "kenwood") return c.dialect || "ts2000";
   return c.kind;
 }
-function endpointSummary(c) {
+function endpointSummary(c, name) {
   const t = RADIO_TYPES[radioType(c)];
   const label = t ? t.label.replace(/ \(.*\)$/, "") : c.kind;
   switch (c.kind) {
@@ -1233,7 +1234,11 @@ function endpointSummary(c) {
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
     case "http": return [label, c.base_url];
-    case "rigctld_server": return [label, `${c.listen || "127.0.0.1:4532"} → ${c.radio}${c.allow_ptt ? ", PTT allowed" : ""}${(c.allow || []).length ? ", only " + c.allow.join(", ") : ""}`];
+    case "rigctld_server": {
+      const who = name ? app.state.get(`radio.${name}.client_list`) : "";
+      return [label, `${c.listen || "127.0.0.1:4532"} → ${c.radio}${c.allow_ptt ? ", PTT allowed" : ""}${(c.allow || []).length ? ", only " + c.allow.join(", ") : ""}` +
+        (name ? ` · clients: ${who || "none"}` : "")];
+    }
   }
   return [label, ""];
 }
@@ -1260,7 +1265,7 @@ function renderDevices() {
         startersFor(sf[n]).length ? '<button class="small" data-act="starter" title="Add ready-made mappings for this controller">Presets</button>' : "")).join("")
     : '<div class="empty">No controller yet. Plug one in and pick it below, or use “Add controller”.</div>';
   $("#dev-endpoints").innerHTML = eNames.length
-    ? eNames.map((n) => devRow(n, "endpoint", endpointSummary(ep[n]))).join("")
+    ? eNames.map((n) => devRow(n, "endpoint", endpointSummary(ep[n], n))).join("")
     : '<div class="empty">No radio yet. Use “Add radio or service”.</div>';
   // Ports that no surface or endpoint uses yet.
   const patterns = Object.values(sf).filter((c) => c.kind === "midi").map((c) => c.port.toLowerCase());
