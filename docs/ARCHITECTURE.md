@@ -508,8 +508,9 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
 3. Breadth: rigctld, Kenwood/ZZ/Yaesu CAT and Icom CI-V (TCP and serial),
    rotctld, Antenna Genius, loggers, Wavelog, MQTT, REST in/out, X-Touch
    Universal incl. Ethernet, meters and alarms, macros, formulas. *Done.*
-   Still open: CAT proxy server for loggers and digimode software.
-   Postponed until after 1.0: Rhai scripts.
+   Postponed until after 1.0: Rhai scripts and a CAT proxy server for
+   loggers. Radio drivers are not our focus: a radio without a codec here
+   is reached through Hamlib's rigctld.
 4. Web UI with MIDI-learn, bundled profile templates, accounts, release
    builds for macOS, Windows, Linux and Raspberry Pi. *Done.* Still open:
    tray icon and installers.
@@ -520,6 +521,7 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
   Zeus speak TCI. Their extensions are listed in `docs/COMMANDS.md`.
 - The X-Touch One display, the Universal's scribble strips and 7-segment
   display, and the Xctl Ethernet protocol were verified on the hardware.
-- Open: which protocols the CAT proxy serves. Planned: Hamlib rigctld (NET
-  rigctl, used by WSJT-X, Log4OM and fldigi) first, then Kenwood TCP;
-  a virtual serial port needs a third-party driver on Windows and stays out.
+- After 1.0, if needed: a CAT proxy serving Hamlib rigctld (NET rigctl,
+  used by WSJT-X, Log4OM and fldigi) for TCI radios and radios with a single
+  serial port; a virtual serial port needs a third-party driver on Windows
+  and stays out.
