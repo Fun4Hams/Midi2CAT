@@ -175,6 +175,7 @@ table.cmds td.vals { color: var(--muted); font-size: 12px; }
 .dev-list .dev:last-child { border: 0; }
 .dev-list .dev .dot { margin-top: 5px; }
 .dev-list .dev .dot.idle { background: var(--muted); box-shadow: none; }
+.dev-list .dev.off .title, .dev-list .dev.off .what { opacity: .5; }
 .dev-list .dev .title { font-weight: 600; }
 .dev-list .dev .title .kind { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
 .dev-list .dev .what { font: 12px var(--mono); color: #c9d1dc; word-break: break-all; }

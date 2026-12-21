@@ -8,7 +8,7 @@ use crate::commands::{CommandSet, CommandSpec};
 use crate::curve::{Curve, Takeover};
 use crate::encoder::{AccelerationConfig, RelativeEncoding, StepRange};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -66,6 +66,11 @@ pub struct Profile {
     /// it. Never serialized, so password hashes do not reach the page.
     #[serde(default, skip_serializing)]
     pub users: BTreeMap<String, User>,
+    /// Surfaces and endpoints switched off with `enabled: false`: they keep
+    /// their mappings but are not started. Read from the entries, not a
+    /// section of its own.
+    #[serde(skip_deserializing, skip_serializing_if = "BTreeSet::is_empty")]
+    pub disabled: BTreeSet<String>,
 }
 
 /// A web UI account: `deti: { password: "$argon2id$…", role: admin, tx: true }`.
@@ -1046,6 +1051,33 @@ pub struct FaderOutput {
     pub touch_note: Option<u8>,
 }
 
+/// Remove `enabled:` from every surface and endpoint and return the names
+/// of those switched off (`enabled: false`).
+fn take_disabled(value: &mut serde_yaml_ng::Value) -> Result<BTreeSet<String>, String> {
+    let mut off = BTreeSet::new();
+    for section in ["surfaces", "endpoints"] {
+        let Some(map) = value.get_mut(section).and_then(|v| v.as_mapping_mut()) else {
+            continue;
+        };
+        for (name, entry) in map.iter_mut() {
+            let name = name.as_str().unwrap_or_default().to_string();
+            let Some(e) = entry.as_mapping_mut() else {
+                continue;
+            };
+            if let Some(v) = e.remove("enabled") {
+                match v.as_bool() {
+                    Some(true) => {}
+                    Some(false) => {
+                        off.insert(name);
+                    }
+                    None => return Err(format!("{name}: enabled must be true or false")),
+                }
+            }
+        }
+    }
+    Ok(off)
+}
+
 impl Profile {
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
         // Single-key maps (`{ step: {...} }`) select enum variants, which
@@ -1054,26 +1086,36 @@ impl Profile {
         // would otherwise keep only the last of two surfaces with one name).
         let mut value = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)?;
         let version = profile_version(&value)?;
-        let p: Profile = if version < PROFILE_VERSION {
-            // An older format: update it step by step, then read the value.
-            if text.contains("<<:") {
-                value.apply_merge()?;
-            }
-            migrate(&mut value, version, MIGRATIONS).map_err(ConfigError::Invalid)?;
-            let mut p: Profile = serde_yaml_ng::with::singleton_map_recursive::deserialize(value)?;
-            p.version = Some(PROFILE_VERSION);
-            p
-        } else if text.contains("<<:") {
-            // Merge keys (`<<: *anchor`) reuse a block; they only work on a
-            // value, which loses line numbers in errors, so only then.
-            value.apply_merge()?;
-            serde_yaml_ng::with::singleton_map_recursive::deserialize(value)?
-        } else {
-            let de = serde_yaml_ng::Deserializer::from_str(text);
-            serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?
-        };
+        // Merge keys (`<<: *anchor`), an older format and `enabled:` all need
+        // the value; reading it loses line numbers in errors, so only then.
+        let p: Profile =
+            if version < PROFILE_VERSION || text.contains("<<:") || text.contains("enabled") {
+                if text.contains("<<:") {
+                    value.apply_merge()?;
+                }
+                if version < PROFILE_VERSION {
+                    // An older format: update it step by step.
+                    migrate(&mut value, version, MIGRATIONS).map_err(ConfigError::Invalid)?;
+                }
+                let disabled = take_disabled(&mut value).map_err(ConfigError::Invalid)?;
+                let mut p: Profile =
+                    serde_yaml_ng::with::singleton_map_recursive::deserialize(value)?;
+                if version < PROFILE_VERSION {
+                    p.version = Some(PROFILE_VERSION);
+                }
+                p.disabled = disabled;
+                p
+            } else {
+                let de = serde_yaml_ng::Deserializer::from_str(text);
+                serde_yaml_ng::with::singleton_map_recursive::deserialize(de)?
+            };
         p.validate()?;
         Ok(p)
+    }
+
+    /// Whether a surface or endpoint is switched on.
+    pub fn is_enabled(&self, name: &str) -> bool {
+        !self.disabled.contains(name)
     }
 
     /// Cross-checks references between sections.
@@ -1672,5 +1714,19 @@ mappings:
         assert_eq!(b.for_mode(None).min, 10.0);
         let single: StepBase = serde_yaml_ng::from_str("50").unwrap();
         assert_eq!(single.for_mode(Some("CW")).min, 50.0);
+    }
+
+    #[test]
+    fn switched_off_devices() {
+        let p = Profile::from_yaml(
+            "surfaces:\n  a: { kind: midi, port: A, enabled: false }\n  b: { kind: midi, port: B, enabled: true }\nendpoints:\n  r: { kind: tci, url: \"ws://x\", enabled: false }\nmappings:\n  - input: { surface: a, cc: 1 }\n    control: { kind: button }\n    action: { set: { key: radio.r.volume, value: \"1\" } }\n",
+        )
+        .unwrap();
+        assert!(!p.is_enabled("a") && p.is_enabled("b") && !p.is_enabled("r"));
+        assert_eq!(p.surfaces.len(), 2);
+        let e = Profile::from_yaml("surfaces:\n  a: { kind: midi, port: A, enabled: maybe }\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("true or false"), "{e}");
     }
 }

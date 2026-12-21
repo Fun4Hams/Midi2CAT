@@ -1253,14 +1253,16 @@ function endpointSummary(c, name) {
 function devRow(name, kind, summary, extra = "") {
   const st = app.status[name];
   const [what, where] = summary;
-  const up = st?.up;
-  const why = st?.detail || "not started yet";
-  return `<div class="dev" data-name="${esc(name)}" data-kind="${kind}">
-    <span class="dot ${up ? "up" : st ? "" : "idle"}"></span>
+  const off = (app.profile?.disabled || []).includes(name);
+  const up = st?.up && !off;
+  const why = off ? "Switched off: not connected, its mappings do nothing" : st?.detail || "not started yet";
+  const toggle = `<button class="small" data-act="${off ? "on" : "off"}" title="${off ? "Connect to it again" : "Stop using it, keep its settings and mappings"}">${off ? "Switch on" : "Switch off"}</button>`;
+  return `<div class="dev${off ? " off" : ""}" data-name="${esc(name)}" data-kind="${kind}">
+    <span class="dot ${up ? "up" : st && !off ? "" : "idle"}"></span>
     <div><div class="title">${esc(name)}<span class="kind">${esc(what || "")}</span></div>
       <div class="what">${esc(where || "")}</div></div>
-    <div class="btns">${extra}<button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
-    <div class="why ${up ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^(connected|ready|listening)/i.test(st.detail || "") ? st.detail[0].toUpperCase() + st.detail.slice(1) : "Connected") : esc(why)}${!up && st?.since && st.detail !== "starting" ? ` <span class="muted">· ${new Date(st.since).toLocaleTimeString()}</span>` : ""}</div>
+    <div class="btns">${extra}${toggle}<button class="small" data-act="edit">Edit</button><button class="small danger" data-act="remove">Remove</button></div>
+    <div class="why ${up || off ? "" : !st ? "" : /^waiting/i.test(why) ? "wait" : "bad"}">${up ? esc(/^(connected|ready|listening)/i.test(st.detail || "") ? st.detail[0].toUpperCase() + st.detail.slice(1) : "Connected") : esc(why)}${!up && !off && st?.since && st.detail !== "starting" ? ` <span class="muted">· ${new Date(st.since).toLocaleTimeString()}</span>` : ""}</div>
   </div>`;
 }
 
@@ -1654,6 +1656,12 @@ $("#tab-devices").addEventListener("click", async (e) => {
   if (!row) return;
   const name = row.dataset.name, kind = row.dataset.kind;
   if (b.dataset.act === "starter") { openStarterForm(name); return; }
+  if (b.dataset.act === "on" || b.dataset.act === "off") {
+    const r = await api("PUT", `/api/devices/${encodeURIComponent(name)}/enabled`, b.dataset.act === "on");
+    setMsg($("#dev-msg"), r.ok && r.data.ok, r.data?.message || "not changed");
+    if (r.ok) refreshProfile();
+    return;
+  }
   if (b.dataset.act === "edit") {
     if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
     else openRadioForm(name, app.profile.endpoints[name]);

@@ -437,6 +437,9 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   *Radio selector* picks the radios one set of controls switches between,
   shows and changes the active one, rewrites fixed radio names in mappings
   to `radio.$radio.…` on request, and learns the switch button.
+  *Switch off* stops using a controller, radio or service without removing
+  it: ShackHub does not connect to it, and its mappings do nothing until
+  *Switch on*. In the profile this is `enabled: false` on the entry.
 - **Mappings:** every mapping, with a *Press* button to test buttons.
   *Learn new mapping* waits for a control on your controller (turn knobs
   and wheels clockwise), guesses the control type and encoding, and adds

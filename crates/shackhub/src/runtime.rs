@@ -178,10 +178,22 @@ impl Generation {
                 .map(|n| (n.clone(), "surface"))
                 .chain(profile.endpoints.keys().map(|n| (n.clone(), "endpoint"))),
         );
+        for name in &profile.disabled {
+            let kind = if profile.surfaces.contains_key(name) {
+                "surface"
+            } else {
+                "endpoint"
+            };
+            hub.set_status(name, kind, false, "switched off");
+        }
         let outputs: Outputs = Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
-        for (name, s) in &profile.surfaces {
+        for (name, s) in profile
+            .surfaces
+            .iter()
+            .filter(|(n, _)| profile.is_enabled(n))
+        {
             let (tx, outs, stop) = (ev_tx.clone(), outputs.clone(), stop.clone());
             let name = name.clone();
             threads.push(match s {
@@ -220,7 +232,11 @@ impl Generation {
         let mut endpoints = HashMap::new();
         let mut observers = Vec::new();
         let mut tasks = Vec::new();
-        for (name, e) in &profile.endpoints {
+        for (name, e) in profile
+            .endpoints
+            .iter()
+            .filter(|(n, _)| profile.is_enabled(n))
+        {
             let (tx, rx) = unbounded_channel();
             endpoints.insert(name.clone(), tx);
             let (name, ev) = (name.clone(), ev_tx.clone());
