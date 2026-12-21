@@ -29,10 +29,11 @@ the interface your radio or SDR program offers:
 
 ## 3. Start ShackHub
 
-Open a terminal in the unpacked folder and run:
+Double-click `shackhub` (`shackhub.exe` on Windows), or open a terminal in
+the unpacked folder and run:
 
 ```sh
-shackhub run
+shackhub
 ```
 
 Then open <http://127.0.0.1:8737/> in a browser. On the first start an
