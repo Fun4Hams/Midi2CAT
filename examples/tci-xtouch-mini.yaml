@@ -11,6 +11,7 @@
 # For a radio via Hamlib, replace the endpoint with
 #   sdr: { kind: rigctld, address: "127.0.0.1:4532" }
 
+version: 1
 name: SDR + X-Touch Mini
 
 surfaces:

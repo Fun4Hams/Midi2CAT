@@ -11,6 +11,7 @@
 # xtouch_eth) and write `surface: [xtouch_usb, xtouch_eth]` in the mappings
 # and feedback rules that should work on both. Both units then stay in sync.
 
+version: 1
 name: Thetis + X-Touch Universal
 
 surfaces:

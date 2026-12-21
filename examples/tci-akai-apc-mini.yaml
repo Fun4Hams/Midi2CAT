@@ -9,6 +9,7 @@
 # 82..89 for the track / scene buttons.
 # Pads: note 0 = bottom left … 63 = top right.
 
+version: 1
 name: SDR + APC mini mk2
 
 surfaces:

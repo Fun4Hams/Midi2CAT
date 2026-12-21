@@ -3,6 +3,7 @@
 # UNTESTED on hardware (see profiles/presonus-faderport.yaml). The
 # FaderPort must be in its default native ("Studio One") mode.
 
+version: 1
 name: SDR + PreSonus FaderPort
 
 surfaces:

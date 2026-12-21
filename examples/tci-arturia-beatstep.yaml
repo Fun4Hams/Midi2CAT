@@ -7,6 +7,7 @@
 # The CC and note numbers are the factory ones; check yours with
 # `midi2cat monitor --port "Arturia BeatStep"` or MIDI-learn in the web UI.
 
+version: 1
 name: SDR + Arturia BeatStep
 
 surfaces:

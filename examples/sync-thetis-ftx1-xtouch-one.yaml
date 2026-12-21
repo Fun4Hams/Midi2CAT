@@ -15,6 +15,7 @@
 # radio moves the other one too. Switching SYNC on copies Thetis to the FTX-1
 # first. PTT and TUNE are never synced.
 
+version: 1
 name: Thetis + FTX-1 in sync, X-Touch One
 
 surfaces:

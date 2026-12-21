@@ -6,6 +6,7 @@
 # value from jumping when the SDR changed it in the meantime. Press "Send
 # All" on the MIDImix after starting the bridge to send all positions.
 
+version: 1
 name: SDR + Akai MIDImix
 
 surfaces:

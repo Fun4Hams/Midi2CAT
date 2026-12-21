@@ -18,9 +18,21 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+/// The profile format this build writes and reads. Older profiles are
+/// updated on load by [`MIGRATIONS`]; newer ones are refused.
+pub const PROFILE_VERSION: u32 = 1;
+
+/// One step per format version: `MIGRATIONS[n - 1]` turns a version `n`
+/// profile into version `n + 1`. Empty while there is only version 1.
+type Migration = fn(&mut serde_yaml_ng::Value) -> Result<(), String>;
+const MIGRATIONS: &[Migration] = &[];
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    /// Profile format version; a profile without one is version 1.
+    #[serde(default)]
+    pub version: Option<u32>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -984,7 +996,17 @@ impl Profile {
         // Parsing into a plain value first rejects duplicate keys (YAML
         // would otherwise keep only the last of two surfaces with one name).
         let mut value = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)?;
-        let p: Profile = if text.contains("<<:") {
+        let version = profile_version(&value)?;
+        let p: Profile = if version < PROFILE_VERSION {
+            // An older format: update it step by step, then read the value.
+            if text.contains("<<:") {
+                value.apply_merge()?;
+            }
+            migrate(&mut value, version, MIGRATIONS).map_err(ConfigError::Invalid)?;
+            let mut p: Profile = serde_yaml_ng::with::singleton_map_recursive::deserialize(value)?;
+            p.version = Some(PROFILE_VERSION);
+            p
+        } else if text.contains("<<:") {
             // Merge keys (`<<: *anchor`) reuse a block; they only work on a
             // value, which loses line numbers in errors, so only then.
             value.apply_merge()?;
@@ -1329,6 +1351,35 @@ fn check_formula(label: &str, text: &str, errors: &mut Vec<String>) {
     }
 }
 
+/// The `version:` of a profile value: 1 when missing; an error when it is
+/// newer than this build understands.
+fn profile_version(v: &serde_yaml_ng::Value) -> Result<u32, ConfigError> {
+    let Some(x) = v.get("version") else {
+        return Ok(1);
+    };
+    let n = x
+        .as_u64()
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| ConfigError::Invalid("version: must be a whole number from 1".into()))?;
+    if n > PROFILE_VERSION as u64 {
+        return Err(ConfigError::Invalid(format!(
+            "this profile is format version {n}, made by a newer Midi2CAT; this one reads up to version {PROFILE_VERSION}. Please update Midi2CAT."
+        )));
+    }
+    Ok(n as u32)
+}
+
+/// Run the steps from `from` up to the newest version.
+fn migrate(value: &mut serde_yaml_ng::Value, from: u32, steps: &[Migration]) -> Result<(), String> {
+    for (i, step) in steps.iter().enumerate().skip(from as usize - 1) {
+        step(value).map_err(|e| format!("updating the profile from version {}: {e}", i + 1))?;
+    }
+    if let Some(m) = value.as_mapping_mut() {
+        m.insert("version".into(), (steps.len() as u64 + 1).into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1423,6 +1474,46 @@ endpoints:
         );
         assert!(Profile::from_yaml(&y(", qsy_listen: \"127.0.0.1:54322\"")).is_ok());
         assert!(Profile::from_yaml(&y(", qsy_listen: \"off\"")).is_ok());
+    }
+
+    #[test]
+    fn profile_versions() {
+        // No version: format 1, as all profiles before versioning.
+        assert!(Profile::from_yaml("name: a").is_ok());
+        assert!(Profile::from_yaml("version: 1\nname: a").is_ok());
+        let err = Profile::from_yaml("version: 99\nname: a")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("newer Midi2CAT"), "{err}");
+        assert!(Profile::from_yaml("version: 0").is_err());
+    }
+
+    #[test]
+    fn migrations_run_in_order() {
+        fn rename(v: &mut serde_yaml_ng::Value) -> Result<(), String> {
+            let m = v.as_mapping_mut().ok_or("not a map")?;
+            if let Some(x) = m.remove("title") {
+                m.insert("name".into(), x);
+            }
+            Ok(())
+        }
+        fn shout(v: &mut serde_yaml_ng::Value) -> Result<(), String> {
+            let n = v
+                .get("name")
+                .and_then(|n| n.as_str())
+                .ok_or("no name")?
+                .to_uppercase();
+            v.as_mapping_mut().unwrap().insert("name".into(), n.into());
+            Ok(())
+        }
+        let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str("title: shack").unwrap();
+        migrate(&mut v, 1, &[rename, shout]).unwrap();
+        assert_eq!(v.get("name").unwrap().as_str(), Some("SHACK"));
+        assert_eq!(v.get("version").unwrap().as_u64(), Some(3));
+        // From version 2 only the second step runs.
+        let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str("name: shack").unwrap();
+        migrate(&mut v, 2, &[rename, shout]).unwrap();
+        assert_eq!(v.get("name").unwrap().as_str(), Some("SHACK"));
     }
 
     #[test]

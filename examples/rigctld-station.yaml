@@ -5,6 +5,7 @@
 # (model numbers: `rigctl -l`). Kenwood-style rigs can also be driven
 # directly: see the `kenwood` endpoint below.
 
+version: 1
 name: rigctld + X-Touch One + station
 
 server:

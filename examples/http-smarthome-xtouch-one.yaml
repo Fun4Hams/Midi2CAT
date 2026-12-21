@@ -8,6 +8,7 @@
 # A mapping's "macro" first toggles or sets a variable, then sends the request
 # with the new value. The bridge does not know a device's real state unless it
 # reads it back (see "Read values" below); after a restart a toggle starts at off.
+version: 1
 name: HTTP examples (X-Touch One)
 
 surfaces:

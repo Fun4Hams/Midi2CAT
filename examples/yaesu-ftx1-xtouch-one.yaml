@@ -10,6 +10,7 @@
 # Button numbers (CC 0..34) are listed by `cargo run -- monitor`; change
 # them to the buttons you like.
 
+version: 1
 name: Yaesu FTX-1 + X-Touch One
 
 surfaces:
