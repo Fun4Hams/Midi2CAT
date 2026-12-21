@@ -59,12 +59,16 @@ those are not tested on hardware yet. Reports welcome.
 
 - [x] Documentation: this overview and a getting-started guide.
 - [x] Profile format version, so later releases update old profiles.
+- [ ] CAT proxy: ShackHub serves Hamlib rigctld (NET rigctl) to WSJT-X,
+      Log4OM, fldigi and others, so all station software shares the radios
+      through ShackHub, with its TX safety rules and a TX interlock.
 - [ ] Tray icon and installers (Windows, signed macOS app, Raspberry Pi).
 - [ ] Hardware tests of the untested controller profiles and endpoints,
       and a long-running robustness test.
 
-After 1.0: Rhai scripts (`script:` in a profile only logs a note today), and
-a CAT proxy (ShackHub serving rigctld to loggers) if someone needs it. For a
+After 1.0: Rhai scripts (`script:` in a profile only logs a note today).
+
+Radio drivers are not ShackHub's focus: for a
 radio ShackHub has no codec for, run Hamlib's rigctld and add it as a
 `rigctld` endpoint: Hamlib keeps the radio drivers up to date.
 
