@@ -13,45 +13,50 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 
 ![Overview: two radios, an X-Touch and the connection state](docs/images/overview.png)
 
-> **Status:** early development. The architecture is in
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Working today: the mapping
-> engine (jog wheels with per-mode step ranges and acceleration, log faders,
-> momentary/latching buttons, layers, LED/fader/meter/display feedback);
-> endpoints for TCI (Thetis, ExpertSDR, AetherSDR, …), Hamlib rigctld and rotctld,
-> Kenwood, Thetis ZZ, Yaesu CAT and Icom CI-V (TCP and serial), 4O3A Antenna Genius,
-> N1MM Logger+ / DXLog.net broadcasts, Wavelog, MQTT and HTTP; a REST API;
-> X-Touch One (USB) and X-Touch Universal (USB, Ethernet/Xctl); the web UI
-> with MIDI-learn; autostart on macOS, Linux and Windows.
+> **Status:** pre-1.0 (0.8). Everything below works and is tested with
+> Thetis and an FTX-1 (the profile format may still change before 1.0).
+> New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
-## Planned features
+## What it does
 
-- Jog wheels with speed-dependent step size, for all common encodings
-  (separate up/down values, relative deltas, two's complement, offset).
-- Faders and knobs with linear, logarithmic (audio taper), exponential or
-  custom curves, and soft takeover for knobs without motors.
-- Buttons as momentary or latching, with short, long and double press.
-- Layers and shift buttons, press-and-turn combinations, target switching
-  between radios, receivers and VFOs (*implemented:* a radio selector
-  button moves the same controls and all feedback to the next radio, see
-  `examples/two-radios-xtouch-one.yaml`).
-- Two-way state sync: the controller always shows the radio's real state.
-- Meters (S, power, SWR, ALC) on LED bars, alarms as blinking LEDs, text and
-  frequency on displays.
-- MQTT and REST actions and feedback for the rest of the station.
-- MQTT bridge: radio state published to MQTT on change, and MQTT topics
-  that tune, switch modes or key the radio (see `docs/ARCHITECTURE.md`, 3.7).
-- Macros, Rhai scripts, CAT proxy for loggers and digimode software.
-- Safety: momentary-only PTT/tune, TX timeout, drive ceiling.
-- Web UI with MIDI-learn and a live monitor.
-- Tray icon, installers.
+- **Controls:** jog wheels with per-mode step ranges and speed-dependent
+  steps for all common encodings; faders and knobs with linear, log, exp or
+  table curves and soft takeover; buttons as momentary or latching with
+  short, long and double press; layers and shift buttons.
+- **Feedback:** LEDs, LED rings and bars, motor faders, scribble strips,
+  7-segment displays and LCDs always show the radio's real state; meters
+  (S, power, SWR, ALC) and alarms as blinking LEDs.
+- **Radios and station:** TCI (Thetis, ExpertSDR, AetherSDR, Zeus, …),
+  Thetis ZZ, Kenwood, Yaesu CAT and Icom CI-V (TCP or serial), Hamlib
+  rigctld and rotctld, 4O3A Antenna Genius, N1MM Logger+ / DXLog.net,
+  Wavelog, MQTT and HTTP (e.g. smart-home switches).
+- **Several radios:** a selector button moves one set of controls to the
+  next radio; `sync` keeps radios on the same frequency and mode.
+- **Automation:** macros, formulas, band-dependent automations.
+- **Safety:** momentary-only PTT and tune, TX timeout, drive ceiling; no
+  automation can transmit.
+- **Web UI:** devices with connection state, MIDI-learn, live monitor,
+  state view, profile editor, command reference, accounts with roles.
+- **Runs** on macOS, Windows, Linux and Raspberry Pi, with autostart.
 
-Test hardware: Behringer X-Touch One and X-Touch Universal (USB and Ethernet).
-Profiles and examples for more controllers (X-Touch Mini, Hercules
+Tested on hardware: Behringer X-Touch One and X-Touch Universal (USB and
+Ethernet). Profiles for more controllers (X-Touch Mini, Hercules
 DJControl, Arturia BeatStep, Akai MIDImix and APC mini, Novation Launch
-Control XL and Launchpad Mini, Mackie Control surfaces, PreSonus FaderPort)
-and for the Elgato Stream Deck (USB HID, keys with text and colours) are
-listed in [docs/CONTROLLERS.md](docs/CONTROLLERS.md); those are not tested
-on hardware yet.
+Control XL and Launchpad Mini, Mackie Control surfaces, PreSonus
+FaderPort, Elgato Stream Deck) are in [docs/CONTROLLERS.md](docs/CONTROLLERS.md);
+those are not tested on hardware yet. Reports welcome.
+
+## Road to 1.0
+
+- [x] Documentation: this overview and a getting-started guide.
+- [ ] Profile format version, so later releases update old profiles.
+- [ ] CAT proxy: Midi2CAT serves rigctld / Kenwood TCP, so loggers and
+      digimode programs share the radio with the controller.
+- [ ] Tray icon and installers (Windows, signed macOS app, Raspberry Pi).
+- [ ] Hardware tests of the untested controller profiles and endpoints,
+      and a long-running robustness test.
+
+After 1.0: Rhai scripts (`script:` in a profile only logs a note today).
 
 ## Download
 
