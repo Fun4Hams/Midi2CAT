@@ -42,14 +42,15 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-; --background: no console window, only the tray icon.
-Name: "{group}\ShackHub"; Filename: "{app}\shackhub.exe"; Parameters: "run --background"; IconFilename: "{app}\shackhub.exe"
+; --background: no console window, only the tray icon; --open: show the
+; web UI (also when ShackHub already runs).
+Name: "{group}\ShackHub"; Filename: "{app}\shackhub.exe"; Parameters: "run --background --open"; IconFilename: "{app}\shackhub.exe"
 Name: "{group}\Uninstall ShackHub"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\ShackHub"; Filename: "{app}\shackhub.exe"; Parameters: "run --background"; IconFilename: "{app}\shackhub.exe"; Tasks: desktopicon
+Name: "{autodesktop}\ShackHub"; Filename: "{app}\shackhub.exe"; Parameters: "run --background --open"; IconFilename: "{app}\shackhub.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\shackhub.exe"; Parameters: "service install"; Flags: runhidden; Tasks: autostart; StatusMsg: "Setting up the start at login..."
-Filename: "{app}\shackhub.exe"; Parameters: "run --background"; Description: "Start ShackHub now"; Flags: nowait postinstall skipifsilent; Tasks: not autostart
+Filename: "{app}\shackhub.exe"; Parameters: "run --background --open"; Description: "Start ShackHub now"; Flags: nowait postinstall skipifsilent; Tasks: not autostart
 
 [UninstallRun]
 Filename: "{app}\shackhub.exe"; Parameters: "service uninstall"; Flags: runhidden; RunOnceId: "RemoveAutostart"

@@ -8,7 +8,7 @@
 
 use anyhow::Result;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// A 32×32 icon drawn here: three fader knobs on the accent colour.
 fn icon() -> Icon {
@@ -73,7 +73,9 @@ fn items(url: &Option<String>) -> Result<Items> {
 fn build(menu: Menu) -> Result<TrayIcon> {
     Ok(TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("ShackHub")
+        .with_tooltip("ShackHub: click to open, right-click for the menu")
+        // A left click opens the web UI; macOS shows the menu as usual.
+        .with_menu_on_left_click(cfg!(target_os = "macos"))
         .with_icon(icon())
         .build()?)
 }
@@ -86,6 +88,21 @@ fn on_click(id: &MenuId, ids: &Ids, url: &Option<String>) {
         }
     } else if *id == ids.quit {
         crate::runtime::request_quit();
+    }
+}
+
+/// A left click on the icon opens the web UI (not on macOS, where a click
+/// shows the menu).
+fn on_icon(e: &TrayIconEvent, url: &Option<String>) {
+    if let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+    } = e
+    {
+        if let (false, Some(u)) = (cfg!(target_os = "macos"), url) {
+            crate::default_profile::open_browser_now(u);
+        }
     }
 }
 
@@ -122,6 +139,9 @@ pub fn run(
         while let Ok(e) = MenuEvent::receiver().try_recv() {
             on_click(&e.id, &items.ids, &url);
         }
+        while let Ok(e) = TrayIconEvent::receiver().try_recv() {
+            on_icon(&e, &url);
+        }
         if handle.as_ref().is_some_and(|h| h.is_finished()) {
             let r = handle.take().unwrap().join();
             tray.take();
@@ -154,6 +174,12 @@ pub fn run(
         }
     };
     if tray.is_some() {
+        let u = url.clone();
+        std::thread::spawn(move || {
+            while let Ok(e) = TrayIconEvent::receiver().recv() {
+                on_icon(&e, &u);
+            }
+        });
         std::thread::spawn(move || {
             while let Ok(e) = MenuEvent::receiver().recv() {
                 on_click(&e.id, &ids, &url);
