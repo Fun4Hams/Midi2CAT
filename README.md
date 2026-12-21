@@ -99,8 +99,11 @@ cargo build --release --no-default-features
 The quickest start needs no file at all:
 
 ```sh
-shackhub run        # or: cargo run -- run
+shackhub            # or: cargo run
 ```
+
+Plain `shackhub` is the same as `shackhub run`, so a double-click on the
+program starts it too.
 
 On first start this creates an empty profile in your settings folder and
 opens the web UI, where you add your controller and radio (Devices tab) and

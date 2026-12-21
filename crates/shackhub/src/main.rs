@@ -5,7 +5,7 @@
 //! help to explore controllers and profiles; `service` installs autostart.
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use midir::{MidiInput, MidiOutput};
 use shackhub_core::config::Profile;
 use shackhub_core::midi::MidiMessage;
@@ -38,10 +38,33 @@ mod wavelog_client;
 mod xctl_surface;
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version, about, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+    /// Without a command ShackHub runs the bridge (as `shackhub run`), so a
+    /// double-click on the program starts it.
+    #[command(flatten)]
+    run: RunArgs,
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// Profile file (default: your default profile).
+    profile: Option<PathBuf>,
+    /// Print MIDI, state changes and protocol traffic.
+    #[arg(short, long)]
+    verbose: bool,
+    /// With --verbose: also print meter readings (many per second).
+    #[arg(long)]
+    meters: bool,
+    /// Address of the web UI and REST API (default 127.0.0.1:8737;
+    /// 0.0.0.0:8737 for the whole network; "off" to disable).
+    #[arg(short, long)]
+    listen: Option<String>,
+    /// Run without a console window (used by `service install`).
+    #[arg(long, hide = true)]
+    background: bool,
 }
 
 #[derive(Subcommand)]
@@ -56,24 +79,10 @@ enum Command {
     },
     /// Load and validate a profile (default: your default profile).
     Check { profile: Option<PathBuf> },
-    /// Run the bridge. Without a profile file it uses your default profile,
-    /// created on first start and set up in the web UI.
-    Run {
-        profile: Option<PathBuf>,
-        /// Print MIDI, state changes and protocol traffic.
-        #[arg(short, long)]
-        verbose: bool,
-        /// With --verbose: also print meter readings (many per second).
-        #[arg(long)]
-        meters: bool,
-        /// Address of the web UI and REST API (default 127.0.0.1:8737;
-        /// 0.0.0.0:8737 for the whole network; "off" to disable).
-        #[arg(short, long)]
-        listen: Option<String>,
-        /// Run without a console window (used by `service install`).
-        #[arg(long, hide = true)]
-        background: bool,
-    },
+    /// Run the bridge (also what plain `shackhub` does). Without a profile
+    /// file it uses your default profile, created on first start and set up
+    /// in the web UI.
+    Run(RunArgs),
     /// Web UI accounts. With at least one account the web UI asks for a
     /// login; without any it is open to everyone who can reach it.
     User {
@@ -140,8 +149,22 @@ enum ServiceAction {
 }
 
 fn main() -> Result<()> {
+    let r = run_cli();
+    // Started by a double-click on Windows: keep the window open on an
+    // error, or the message vanishes with it.
+    if cfg!(windows) && std::env::args().len() == 1 {
+        if let Err(e) = &r {
+            eprintln!("Error: {e:#}\n\nPress Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+    }
+    r
+}
+
+fn run_cli() -> Result<()> {
     endpoint_util::ensure_tls();
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    match cli.command.unwrap_or(Command::Run(cli.run)) {
         Command::Ports => ports(),
         Command::Monitor { port } => monitor(port),
         Command::User { action } => user(action),
@@ -149,13 +172,13 @@ fn main() -> Result<()> {
             Some(p) => p,
             None => default_profile::path()?,
         }),
-        Command::Run {
+        Command::Run(RunArgs {
             profile,
             verbose,
             meters,
             listen,
             background,
-        } => {
+        }) => {
             if background {
                 service::detach_console();
             }
