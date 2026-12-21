@@ -513,8 +513,8 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
    *Done.* Postponed until after 1.0: Rhai scripts. Radio drivers are not our focus: a radio without a codec here
    is reached through Hamlib's rigctld.
 4. Web UI with MIDI-learn, bundled profile templates, accounts, release
-   builds for macOS, Windows, Linux and Raspberry Pi. *Done.* Still open:
-   tray icon and installers.
+   builds for macOS, Windows, Linux and Raspberry Pi, tray icon and installers.
+   *Done.* Still open: signed macOS and Windows installers.
 
 ## 10. Questions answered, and open ones
 
