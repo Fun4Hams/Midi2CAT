@@ -1452,7 +1452,7 @@ function openRadioForm(name, cfg) {
       <label data-t="http">Headers (optional, one per line)
         <textarea name="hheaders" rows="2" placeholder="Authorization: Bearer abc123&#10;Content-Type: application/x-www-form-urlencoded">${esc(c.kind === "http" ? Object.entries(c.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n") : "")}</textarea></label>
       <label data-t="http">Read values (optional, one per line: name path [json pointer] [every ms])
-        <textarea name="hpoll" rows="2" placeholder="temperature /api/status /temp 2000">${esc(c.kind === "http" ? (c.poll || []).map((p) => [p.name, p.path, p.json || "", p.interval_ms && p.interval_ms !== 2000 ? p.interval_ms : ""].filter(Boolean).join(" ")).join("\n") : "")}</textarea></label>
+        <textarea name="hpoll" rows="2" placeholder="temperature /api/status /temp 2000&#10;licht3 /item.json?path=Keller.Licht3 /0/value">${esc(c.kind === "http" ? (c.poll || []).map((p) => [p.name, p.path, p.json || "", p.interval_ms && p.interval_ms !== 2000 ? p.interval_ms : ""].filter(Boolean).join(" ")).join("\n") : "")}</textarea></label>
       <p class="note" data-t="http">A token goes in a header, e.g. <code>Authorization: Bearer …</code>. Read values appear as <code>http.&lt;name&gt;.&lt;value name&gt;</code>. Buttons send requests with the <b>HTTP request</b> action in a mapping.</p>
       <p class="note" data-t="zz">In Thetis: Setup → CAT Control → enable TCP/IP CAT and use its port here.</p>
       <p class="note" data-t="yaesu">Radio menu: CAT RATE must match the baud rate. Over the network: address and port of the CAT server, e.g. the ESP32 bridge on port 4533.</p>
@@ -1536,6 +1536,13 @@ function wavelogRadioRows(self, c) {
     }).join("");
 }
 
+// A value name from a poll path: the last query value or path segment.
+function pollName(path) {
+  const [p, q] = path.split("?");
+  const last = (q ? q.split("&").pop().split("=").pop() : p.split("/").filter(Boolean).pop()) || "value";
+  return decodeURIComponent(last).replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "value";
+}
+
 function endpointFromForm(f) {
   const t = f.type.value, rt = RADIO_TYPES[t];
   const base = { ...(dev.editing?.base || {}) };
@@ -1587,6 +1594,8 @@ function endpointFromForm(f) {
         if (i > 0) c.headers[line.slice(0, i).trim()] = line.slice(i + 1).trim();
       }
       c.poll = f.hpoll.value.split("\n").map((l) => l.trim().split(/\s+/)).filter((w) => w.length >= 2 && w[0]).map((w) => {
+        // A line that starts with the path has no name: make one from it.
+        if (w[0].startsWith("/") || /^https?:/.test(w[0])) w.unshift(pollName(w[0]));
         const p = { name: w[0], path: w[1] };
         for (const x of w.slice(2)) { if (/^\d+$/.test(x)) p.interval_ms = Number(x); else p.json = x; }
         return p;
