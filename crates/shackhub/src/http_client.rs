@@ -37,6 +37,9 @@ pub async fn run(
     let base = base_url.trim_end_matches('/').to_string();
     let url = move |path: &str| format!("{base}/{}", path.trim_start_matches('/'));
 
+    // Poll tasks stop with this endpoint: after an edit or reload the old
+    // paths must not keep being requested.
+    let mut _pollers = Vec::new();
     for p in polls {
         let (client, rep, url, headers, auth, failing) = (
             client.clone(),
@@ -46,52 +49,54 @@ pub async fn run(
             auth.clone(),
             failing.clone(),
         );
-        tokio::spawn(async move {
-            let mut iv = tokio::time::interval(Duration::from_millis(p.interval_ms.max(100)));
-            iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                iv.tick().await;
-                let mut req = client.get(&url);
-                for (k, v) in &headers {
-                    req = req.header(k, v);
-                }
-                if let Some((u, pw)) = &auth {
-                    req = req.basic_auth(u, pw.as_deref());
-                }
-                match req.send().await {
-                    Ok(resp) if !resp.status().is_success() => {
-                        report(
-                            &rep,
-                            &failing,
-                            Some(format!("HTTP {} (GET {})", resp.status(), p.path)),
-                        );
+        _pollers.push(crate::endpoint_util::AbortOnDrop(tokio::spawn(
+            async move {
+                let mut iv = tokio::time::interval(Duration::from_millis(p.interval_ms.max(100)));
+                iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    iv.tick().await;
+                    let mut req = client.get(&url);
+                    for (k, v) in &headers {
+                        req = req.header(k, v);
                     }
-                    Ok(resp) => {
-                        report(&rep, &failing, None);
-                        let Ok(body) = resp.text().await else {
-                            continue;
-                        };
-                        rep.traffic(format!("<- {url}: {body}"));
-                        match &p.json {
-                            Some(ptr) => {
-                                let v = serde_json::from_str::<serde_json::Value>(&body)
-                                    .ok()
-                                    .and_then(|j| j.pointer(ptr).and_then(json_to_value));
-                                if let Some(v) = v {
-                                    rep.state(&p.name, v);
+                    if let Some((u, pw)) = &auth {
+                        req = req.basic_auth(u, pw.as_deref());
+                    }
+                    match req.send().await {
+                        Ok(resp) if !resp.status().is_success() => {
+                            report(
+                                &rep,
+                                &failing,
+                                Some(format!("HTTP {} (GET {})", resp.status(), p.path)),
+                            );
+                        }
+                        Ok(resp) => {
+                            report(&rep, &failing, None);
+                            let Ok(body) = resp.text().await else {
+                                continue;
+                            };
+                            rep.traffic(format!("<- {url}: {body}"));
+                            match &p.json {
+                                Some(ptr) => {
+                                    let v = serde_json::from_str::<serde_json::Value>(&body)
+                                        .ok()
+                                        .and_then(|j| j.pointer(ptr).and_then(json_to_value));
+                                    if let Some(v) = v {
+                                        rep.state(&p.name, v);
+                                    }
                                 }
-                            }
-                            None => {
-                                for (sub, v) in parse_payload(&body) {
-                                    rep.state(&format!("{}{sub}", p.name), v);
+                                None => {
+                                    for (sub, v) in parse_payload(&body) {
+                                        rep.state(&format!("{}{sub}", p.name), v);
+                                    }
                                 }
                             }
                         }
+                        Err(e) => rep.traffic(format!("poll {url}: {e}")),
                     }
-                    Err(e) => rep.traffic(format!("poll {url}: {e}")),
                 }
-            }
-        });
+            },
+        )));
     }
 
     while let Some(c) = cmds.recv().await {
