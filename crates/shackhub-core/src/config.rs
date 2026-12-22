@@ -1338,6 +1338,24 @@ impl Profile {
                 }
             }
         }
+        // A poll's name becomes part of a key: catch a path typed in its place.
+        for (name, e) in &self.endpoints {
+            if let Endpoint::Http { poll, .. } = e {
+                for p in poll {
+                    if p.name.is_empty()
+                        || !p
+                            .name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+                    {
+                        errors.push(format!(
+                            "endpoint {name}: read value name '{}' must be a plain name (letters, digits, _ - .), not a path; the line is: name path [json pointer] [every ms]",
+                            p.name
+                        ));
+                    }
+                }
+            }
+        }
         // Each Wavelog entry needs its own QSY port.
         let mut qsy_ports: BTreeMap<String, &str> = BTreeMap::new();
         for (name, e) in &self.endpoints {
@@ -1714,6 +1732,18 @@ mappings:
         assert_eq!(b.for_mode(None).min, 10.0);
         let single: StepBase = serde_yaml_ng::from_str("50").unwrap();
         assert_eq!(single.for_mode(Some("CW")).min, 50.0);
+    }
+
+    #[test]
+    fn http_poll_name_must_not_be_a_path() {
+        let y = |name: &str| {
+            format!(
+                "name: t\nendpoints:\n  home: {{ kind: http, base_url: \"http://x\", poll: [{{ name: \"{name}\", path: /0/value }}] }}\nmappings: []\n"
+            )
+        };
+        let err = Profile::from_yaml(&y("/admin/item.json?item_path=A.B")).unwrap_err();
+        assert!(err.to_string().contains("must be a plain name"), "{err}");
+        assert!(Profile::from_yaml(&y("licht3")).is_ok());
     }
 
     #[test]
