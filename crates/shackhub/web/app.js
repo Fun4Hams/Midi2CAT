@@ -1475,7 +1475,9 @@ function openRadioForm(name, cfg) {
   const sync = (changedType) => {
     const t = f.type.value;
     if (changedType && !editing && RADIO_TYPES[t].serial) f.conn.value = "serial";
-    const cn = f.conn.value;
+    // Only CAT radios have the Connection choice; everything else is on
+    // the network, whatever that hidden choice was left at.
+    const cn = f.conn.closest("label").dataset.t.split(" ").includes(t) ? f.conn.value : "net";
     $$("[data-t]", f).forEach((el) => {
       const show = el.dataset.t.split(" ").includes(t) && (!el.dataset.c || el.dataset.c === cn);
       el.classList.toggle("hidden", !show);
