@@ -22,8 +22,9 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > bridge's default topic is now `shackhub` (set `topic: midi2cat` to keep
 > the old one).
 
-> **Status:** pre-1.0 (0.8). Everything below works and is tested with
-> Thetis and an FTX-1 (the profile format may still change before 1.0).
+> **Status:** 1.0. Everything below works and is tested with Thetis, an
+> FTX-1 and the Behringer X-Touch One and Universal. The profile format is
+> stable (`version: 1`); later releases update older profiles by themselves.
 > New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
 ## What it does
@@ -57,18 +58,16 @@ Control XL and Launchpad Mini, Mackie Control surfaces, PreSonus
 FaderPort, Elgato Stream Deck) are in [docs/CONTROLLERS.md](docs/CONTROLLERS.md);
 those are not tested on hardware yet. Reports welcome.
 
-## Road to 1.0
+## What's next
 
-- [x] Documentation: this overview and a getting-started guide.
-- [x] Profile format version, so later releases update old profiles.
-- [x] CAT proxy: ShackHub serves Hamlib rigctld (NET rigctl) to WSJT-X,
-      Log4OM, fldigi and others, so all station software shares the radios
-      through ShackHub, with its TX safety rules and a TX interlock.
-- [x] Tray icon and installers (Windows setup, macOS app, Debian / Raspberry Pi package). Signing the macOS and Windows installers needs developer certificates and stays open.
-- [ ] Hardware tests of the untested controller profiles and endpoints,
-      and a long-running robustness test.
-
-After 1.0: Rhai scripts (`script:` in a profile only logs a note today).
+- **1.1: web panels.** Build your own control panel in the web UI with
+  buttons, switches, knobs, faders, displays, meters (bar and analog), a
+  frequency display, band map (per IARU region), memories and a spectrum /
+  waterfall. Panels work like a controller, behind the same logins and
+  TX safety rules, on PCs, tablets and old phones.
+- Hardware tests of the controller profiles not yet tested, and signed
+  installers for macOS and Windows.
+- Later: Rhai scripts (`script:` in a profile only logs a note today).
 
 Radio drivers are not ShackHub's focus: for a
 radio ShackHub has no codec for, run Hamlib's rigctld and add it as a
