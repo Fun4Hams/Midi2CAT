@@ -66,13 +66,26 @@ impl PanelClients {
         }
         let id = (panel.to_string(), control.to_string());
         let mut tx = rights.tx;
-        if input == PanelInput::Press(true)
-            && self
-                .clients
-                .iter()
-                .any(|(n, c)| *n != client && c.held.contains_key(&id))
-        {
-            return (fx, Err("held down on another page".into()));
+        if input == PanelInput::Press(true) {
+            for (n, c) in &mut self.clients {
+                if *n == client {
+                    continue;
+                }
+                match c.held.get(&id) {
+                    None => {}
+                    // Whoever may transmit takes over from a page that may
+                    // not: it must not block the PTT button.
+                    Some(false) if rights.tx => {
+                        c.held.remove(&id);
+                        fx.extend(
+                            engine
+                                .with_tx_right(false, |e| e.release_panel(panel, control, now))
+                                .0,
+                        );
+                    }
+                    Some(_) => return (fx, Err("held down on another page".into())),
+                }
+            }
         }
         let c = self.clients.entry(client).or_default();
         c.seen = now;
@@ -464,6 +477,26 @@ feedback:
             [ptt("sdr", false)]
         );
         assert!(press(&mut p, &mut e, 2, ALL, "ptt", true, 5.0).1.is_ok());
+    }
+
+    #[test]
+    fn a_page_without_tx_right_cannot_block_ptt() {
+        let (mut e, mut p) = setup();
+        assert!(press(&mut p, &mut e, 1, NO_TX, "ptt", true, 0.0).1.is_err());
+        assert_eq!(
+            press(&mut p, &mut e, 2, ALL, "ptt", true, 1.0),
+            (vec![ptt("sdr", true)], Ok(()))
+        );
+        // The first page lets go or tries again: nothing happens.
+        assert!(press(&mut p, &mut e, 1, NO_TX, "ptt", false, 2.0)
+            .0
+            .is_empty());
+        assert!(press(&mut p, &mut e, 1, NO_TX, "ptt", true, 3.0).1.is_err());
+        assert!(p.gone(&mut e, 1, 4.0).is_empty());
+        assert_eq!(
+            press(&mut p, &mut e, 2, ALL, "ptt", false, 5.0).0,
+            [ptt("sdr", false)]
+        );
     }
 
     #[test]
