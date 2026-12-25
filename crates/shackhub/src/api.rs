@@ -34,7 +34,7 @@
 use crate::auth::{self, Auth, Who};
 use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
-use crate::runtime::Event;
+use crate::runtime::{Event, PanelMessage};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -45,6 +45,8 @@ use axum::routing::{get, post};
 use axum::Extension;
 use axum::{Json, Router};
 use shackhub_core::config::{Endpoint, Feedback, Mapping, Profile, Role, Surface, User};
+use shackhub_core::engine::PanelInput;
+use shackhub_core::panel::Rights;
 use shackhub_core::profile_edit;
 use shackhub_core::state::Value;
 use std::collections::BTreeMap;
@@ -65,7 +67,7 @@ pub enum ApiRequest {
         name: String,
         pressed: bool,
         /// False: the mapping may not key the radio (the account has no
-        /// TX right); it is then not run at all.
+        /// TX right); keying and raw commands are then left out.
         allow_tx: bool,
         /// None: no mapping of that name; Some(false): refused (TX).
         reply: oneshot::Sender<Option<bool>>,
@@ -741,11 +743,137 @@ async fn apply_starter(
     outcome(r)
 }
 
-async fn ws(State(api): State<Api>, upgrade: WebSocketUpgrade) -> impl IntoResponse {
-    upgrade.on_upgrade(move |socket| ws_session(api, socket))
+async fn ws(
+    State(api): State<Api>,
+    headers: axum::http::HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> impl IntoResponse {
+    let page = PanelPage {
+        client: NEXT_CLIENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        token: auth::token_of(&headers),
+        own_page: same_origin(&headers),
+        api: api.clone(),
+    };
+    upgrade
+        .max_message_size(16 * 1024)
+        .on_upgrade(move |socket| ws_session(api, socket, page))
 }
 
-async fn ws_session(api: Api, mut socket: WebSocket) {
+static NEXT_CLIENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Whether a request comes from our own page. A browser says so in `Origin`;
+/// a WebSocket can be opened from any web site, and must not press buttons
+/// then. Programs that are not browsers send no `Origin`.
+fn same_origin(headers: &axum::http::HeaderMap) -> bool {
+    let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
+    match text(header::ORIGIN) {
+        None => !headers.contains_key(header::ORIGIN),
+        Some(o) => o.split_once("://").is_some_and(|(_, host)| {
+            text(header::HOST).is_some_and(|h| h.eq_ignore_ascii_case(host))
+        }),
+    }
+}
+
+/// Tell a page why a control did nothing.
+pub fn refusal(panel: &str, control: &str, why: &str) -> String {
+    serde_json::json!({ "t": "refused", "panel": panel, "control": control, "message": why })
+        .to_string()
+}
+
+/// What a page with web panels sends, e.g.
+/// `{"t": "panel", "panel": "shack", "control": "ptt", "press": true}`.
+/// A page that holds a button or transmits sends `{"t": "alive"}` at least
+/// every second.
+#[derive(serde::Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+enum PageMessage {
+    Panel {
+        panel: String,
+        control: String,
+        #[serde(flatten)]
+        input: PageInput,
+    },
+    Alive,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PageInput {
+    Press(bool),
+    /// Position of a fader or knob, 0..1.
+    Value(f64),
+    /// Steps of a knob or a digit.
+    Turn(i32),
+}
+
+/// One connected page. Dropping it (however the connection ended) releases
+/// everything it holds.
+struct PanelPage {
+    client: u64,
+    token: Option<String>,
+    own_page: bool,
+    api: Api,
+}
+
+impl Drop for PanelPage {
+    fn drop(&mut self) {
+        let _ = self.api.events.send(Event::Panel(PanelMessage::Gone {
+            client: self.client,
+        }));
+    }
+}
+
+impl PanelPage {
+    /// Handle a message from the page. False: its login ended.
+    fn message(&self, text: &str, reply: &UnboundedSender<String>) -> bool {
+        // Looked up every time: a logout or a changed role counts at once.
+        let Some(who) = self.api.auth.who(self.token.as_deref()) else {
+            return false;
+        };
+        // Without accounts there is no telling who presses.
+        let named = who.name.is_some() && self.own_page;
+        let rights = Rights {
+            operate: named && who.role >= Role::Operator,
+            tx: named && who.tx,
+        };
+        let client = self.client;
+        let m = match serde_json::from_str::<PageMessage>(text) {
+            Ok(PageMessage::Alive) => PanelMessage::Alive { client, rights },
+            Ok(PageMessage::Panel { panel, control, .. }) if who.name.is_none() => {
+                let why = "panels need a login: add an account under Settings → Accounts";
+                let _ = reply.send(refusal(&panel, &control, why));
+                return true;
+            }
+            Ok(PageMessage::Panel { panel, control, .. }) if !self.own_page => {
+                let why = "refused: the request came from another web site";
+                let _ = reply.send(refusal(&panel, &control, why));
+                return true;
+            }
+            Ok(PageMessage::Panel {
+                panel,
+                control,
+                input,
+            }) => PanelMessage::Input {
+                client,
+                rights,
+                panel,
+                control,
+                input: match input {
+                    PageInput::Press(p) => PanelInput::Press(p),
+                    PageInput::Value(v) => PanelInput::Value(v),
+                    PageInput::Turn(n) => PanelInput::Turn(n.clamp(-50, 50)),
+                },
+                reply: reply.clone(),
+            },
+            Err(_) => return true, // not for us
+        };
+        let _ = self.api.events.send(Event::Panel(m));
+        true
+    }
+}
+
+async fn ws_session(api: Api, mut socket: WebSocket, page: PanelPage) {
+    let (reply_tx, mut replies) = tokio::sync::mpsc::unbounded_channel::<String>();
     let mut rx = api.hub.subscribe();
     let state = api.ask(ApiRequest::GetState).await.unwrap_or_default();
     let profile = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
@@ -757,6 +885,7 @@ async fn ws_session(api: Api, mut socket: WebSocket) {
         "status": api.hub.status_snapshot(),
         "profile": profile,
         "logs": api.hub.recent_logs(),
+        "panels": api.hub.panels(),
     });
     if socket
         .send(Message::Text(hello.to_string().into()))
@@ -779,7 +908,17 @@ async fn ws_session(api: Api, mut socket: WebSocket) {
                     return;
                 }
             }
+            Some(text) = replies.recv() => {
+                if socket.send(Message::Text(text.into())).await.is_err() {
+                    return;
+                }
+            }
             msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    if !page.message(&t, &reply_tx) {
+                        return;
+                    }
+                }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 _ => {}
             },
@@ -1103,6 +1242,45 @@ fn hide_secrets(v: &mut serde_json::Value) {
 #[cfg(test)]
 mod starter_tests {
     use super::*;
+
+    #[test]
+    fn only_our_own_page_counts_as_same_origin() {
+        let h = |origin: Option<&str>| {
+            let mut m = axum::http::HeaderMap::new();
+            m.insert(header::HOST, "shack:8737".parse().unwrap());
+            if let Some(o) = origin {
+                m.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            same_origin(&m)
+        };
+        assert!(h(None) && h(Some("http://shack:8737")));
+        for o in ["http://evil.example", "http://shack:8080", "null"] {
+            assert!(!h(Some(o)), "{o}");
+        }
+    }
+
+    #[test]
+    fn page_messages_parse() {
+        for (text, ok) in [
+            (r#"{"t":"alive"}"#, true),
+            (
+                r#"{"t":"panel","panel":"p","control":"c","press":true}"#,
+                true,
+            ),
+            (
+                r#"{"t":"panel","panel":"p","control":"c","value":0.5}"#,
+                true,
+            ),
+            (r#"{"t":"panel","panel":"p","control":"c","turn":-3}"#, true),
+            (r#"{"t":"panel","panel":"p","control":"c"}"#, false),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<PageMessage>(text).is_ok(),
+                ok,
+                "{text}"
+            );
+        }
+    }
 
     /// Every single-radio example can be applied to a fresh profile.
     #[test]

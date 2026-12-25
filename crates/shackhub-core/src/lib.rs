@@ -17,6 +17,7 @@ pub mod icom;
 pub mod kenwood;
 pub mod logger;
 pub mod midi;
+pub mod panel;
 pub mod profile_edit;
 pub mod rigctl;
 pub mod rigctld_server;

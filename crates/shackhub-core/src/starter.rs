@@ -99,6 +99,7 @@ impl Template {
         match &self.surface {
             Surface::Midi { profile, .. } | Surface::Xctl { profile, .. } => profile.as_deref(),
             Surface::Streamdeck { .. } => Some("streamdeck"),
+            Surface::Web { .. } => None,
         }
     }
 
@@ -115,6 +116,7 @@ impl Template {
         let dev = match s {
             Surface::Midi { profile, .. } | Surface::Xctl { profile, .. } => profile.as_deref(),
             Surface::Streamdeck { .. } => Some("streamdeck"),
+            Surface::Web { .. } => None,
         };
         if dev.is_some() {
             return dev == self.device();

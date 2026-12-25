@@ -29,6 +29,8 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+pub type Panels = BTreeMap<String, BTreeMap<String, serde_json::Value>>;
+
 #[derive(Clone)]
 pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
@@ -36,6 +38,8 @@ pub struct Hub {
     /// The last messages, for clients that connect later.
     /// Recent log lines with the time they were logged (ms since the epoch).
     recent: Arc<Mutex<std::collections::VecDeque<(u64, String)>>>,
+    /// What every web panel control shows now: panel → control → values.
+    panels: Arc<Mutex<Panels>>,
 }
 
 impl Default for Hub {
@@ -51,6 +55,7 @@ impl Hub {
             tx,
             status: Arc::default(),
             recent: Arc::default(),
+            panels: Arc::default(),
         }
     }
 
@@ -106,6 +111,28 @@ impl Hub {
         }
     }
 
+    /// A web panel control shows something new.
+    pub fn panel(&self, panel: &str, control: &str, show: serde_json::Value) {
+        // Sent while locked, so a page that connects now gets the snapshot
+        // and the changes after it in the right order.
+        let mut all = self.panels.lock().unwrap();
+        if self.listening() {
+            self.send(json!({ "t": "panel", "panel": panel, "control": control, "show": show }));
+        }
+        all.entry(panel.to_string())
+            .or_default()
+            .insert(control.to_string(), show);
+    }
+
+    pub fn panels(&self) -> Panels {
+        self.panels.lock().unwrap().clone()
+    }
+
+    /// Forget what the panels show (after a profile load).
+    pub fn clear_panels(&self) {
+        self.panels.lock().unwrap().clear();
+    }
+
     pub fn traffic(&self, text: &str) {
         if self.listening() {
             self.send(json!({ "t": "traffic", "text": text }));
@@ -142,6 +169,11 @@ impl Hub {
             .unwrap()
             .insert(name.to_string(), st.clone());
         self.send(json!({ "t": "status", "name": name, "status": st }));
+    }
+
+    /// Drop the status of components that are no longer there.
+    pub fn keep_status(&self, keep: impl Fn(&str) -> bool) {
+        self.status.lock().unwrap().retain(|n, _| keep(n));
     }
 
     /// Start a new set of components (after a profile load).

@@ -241,6 +241,39 @@ and the X-Touch Universal ship with the bridge, plus untested profiles for
 more controllers (see [CONTROLLERS.md](CONTROLLERS.md)). `profile: mackie`
 gives any Mackie Control surface the X-Touch Universal's Mackie behaviour.
 
+**Web panels** (`kind: web`, for 1.1; the Panels tab that shows them comes
+next) are surfaces in the browser. Their controls have names instead of MIDI
+numbers, and mappings and feedback use them with `control:`:
+
+```yaml
+surfaces:
+  shack:
+    kind: web
+    title: HF station
+    grid: { columns: 12 }                 # default
+    controls:                             # at: [column, row], size: [width, height]
+      freq:  { type: frequency, at: [0, 0], size: [6, 2] }
+      drive: { type: fader, at: [6, 0], size: [1, 3], label: Drive, range: [0, 100] }
+      ptt:   { type: button, at: [10, 0], size: [2, 2], label: PTT, color: red }
+mappings:
+  - name: Panel tuning
+    input: { surface: shack, control: freq }
+    control: { kind: relative }           # no encoding needed
+    action: { step: { key: "radio.$radio.rx1.vfo.a.freq", base: 10 } }
+  - name: Panel PTT
+    input: { surface: shack, control: ptt }
+    control: { kind: button }
+    action: { set: { key: "radio.$radio.tx.ptt", value: "{pressed}" } }
+feedback:
+  - { key: "radio.$radio.rx1.vfo.a.freq", output: { surface: shack, control: freq } }
+  - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
+```
+
+Types: `button`, `switch`, `knob`, `fader`, `frequency` (can be operated),
+`display`, `led`, `meter` (show only). Feedback sends the value and its text;
+`led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
+surfaces. Changing a panel does not restart any connection.
+
 ### 3.7 MQTT bridge (state ↔ MQTT)
 
 An `mqtt` endpoint with a `bridge` section mirrors the state store to MQTT
@@ -397,6 +430,16 @@ feedback:
   The timeout only releases transmissions the bridge itself started, not
   one started with the radio's own PTT. *(Implemented.)*
 - On loss of a MIDI device while PTT is held, the bridge releases PTT.
+- Releasing a momentary button ends exactly what it keyed, also when SHIFT was
+  let go first or a selector points to another radio by then.
+- Web panels (`shackhub-core/src/panel.rs`): always behind a login; without
+  accounts in the profile their controls do nothing. Viewers only watch,
+  operators operate, and keying the radio or running a `raw` command needs the
+  account's TX right as well. Rights are looked up for every message. What a
+  page keyed is released when its connection ends, when it sends nothing for
+  2 seconds, or when its account logs out or loses the right. Presses from a
+  page of another web site are refused. A button held on one page cannot be
+  pressed on another, and a refused PTT never ends another transmission.
 
 ## 6. Configuration
 
@@ -467,7 +510,10 @@ profile, which take precedence. Unknown incoming commands are kept as
 - WebSocket `/api/ws`: a `hello` snapshot (state, status, profile, recent
   messages), then live events: MIDI in/out, state changes, protocol traffic,
   messages, status and profile changes. MIDI-learn runs in the browser on
-  these events.
+  these events. Web panels use it both ways: the page sends
+  `{"t":"panel","panel":"shack","control":"ptt","press":true}` (or `value` 0..1,
+  or `turn` in steps) and `{"t":"alive"}` every second while it holds something;
+  it gets `{"t":"panel", …, "show":{…}}` and, if refused, `{"t":"refused", …}`.
 - Profile edits from the UI are text edits that keep comments and layout
   (`shackhub-core/src/profile_edit.rs`); the old file is kept as `.bak`.
 - Reload: on save, and when the file changes on disk. The engine is rebuilt

@@ -245,6 +245,90 @@ pub enum Surface {
         #[serde(default)]
         brightness: Option<u8>,
     },
+    /// A panel in the web UI: controls on a grid, named by the user and
+    /// used in mappings and feedback with `control: <name>`.
+    Web {
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        grid: PanelGrid,
+        #[serde(default)]
+        controls: BTreeMap<String, PanelControl>,
+    },
+}
+
+/// The grid a web panel is laid out on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelGrid {
+    pub columns: u16,
+}
+
+impl Default for PanelGrid {
+    fn default() -> Self {
+        PanelGrid { columns: 12 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelControlType {
+    /// Pressed and released.
+    Button,
+    /// Shows its state, each press switches it.
+    Switch,
+    /// Turns without end (`relative`), or over a range (`absolute`).
+    Knob,
+    Fader,
+    /// One or two lines of text; `|` separates the lines.
+    Display,
+    Led,
+    /// Bar meter.
+    Meter,
+    /// Frequency display.
+    Frequency,
+}
+
+impl PanelControlType {
+    /// Whether it can be operated, or only shows something.
+    pub fn is_input(self) -> bool {
+        !matches!(self, Self::Display | Self::Led | Self::Meter)
+    }
+
+    /// Whether a mapping may read it as this kind of control.
+    fn accepts(self, c: &Control) -> bool {
+        match self {
+            Self::Button | Self::Switch => matches!(c, Control::Button { .. }),
+            Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
+            Self::Fader => matches!(c, Control::Absolute { .. }),
+            Self::Frequency => matches!(c, Control::Relative { .. }),
+            Self::Display | Self::Led | Self::Meter => false,
+        }
+    }
+}
+
+/// One control on a web panel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelControl {
+    #[serde(rename = "type")]
+    pub kind: PanelControlType,
+    /// Column and row of the top left corner, from 0.
+    pub at: (u16, u16),
+    /// Width and height in grid cells.
+    #[serde(default = "one_cell")]
+    pub size: (u16, u16),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The values at the two ends of a knob, fader or meter (default 0..1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<(f64, f64)>,
+}
+
+fn one_cell() -> (u16, u16) {
+    (1, 1)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -728,7 +812,8 @@ impl<'de> Deserialize<'de> for Surfaces {
     }
 }
 
-/// MIDI input matcher. Exactly one of `note`, `cc`, `pitch_bend`, `program`.
+/// Input matcher. Exactly one of `note`, `cc`, `pitch_bend`, `program` for
+/// MIDI, or `control` for a web panel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
@@ -745,6 +830,9 @@ pub struct Input {
     pub pitch_bend: bool,
     #[serde(default)]
     pub program: Option<u8>,
+    /// Name of a control on a web panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -789,7 +877,10 @@ pub enum Control {
         range: Option<(f64, f64)>,
     },
     Relative {
-        encoding: RelativeEncoding,
+        /// How the controller sends the movement; not used (and not needed)
+        /// for web panels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        encoding: Option<RelativeEncoding>,
     },
 }
 
@@ -960,6 +1051,10 @@ pub struct Feedback {
 pub struct FeedbackOutput {
     /// One surface name, or a list; the rule is shown on each of them.
     pub surface: Surfaces,
+    /// Name of a control on a web panel. It shows the key or text; `led`
+    /// adds conditions (`on_when`, `blink_when`) and `fader` a curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<String>,
     #[serde(default)]
     pub channel: Option<u8>,
     #[serde(default)]
@@ -1118,6 +1213,56 @@ impl Profile {
         !self.disabled.contains(name)
     }
 
+    /// The panel control a mapping or feedback rule names on this surface.
+    /// `None` for other surfaces, which do not take a control name.
+    fn panel_control(
+        &self,
+        surface: &str,
+        control: Option<&str>,
+    ) -> Result<Option<&PanelControl>, String> {
+        match (self.surfaces.get(surface), control) {
+            (Some(Surface::Web { controls, .. }), Some(c)) => controls
+                .get(c)
+                .map(Some)
+                .ok_or_else(|| format!("panel '{surface}' has no control '{c}'")),
+            (Some(Surface::Web { .. }), None) => Err(format!(
+                "'{surface}' is a web panel: give `control: <name>`"
+            )),
+            (Some(_), Some(_)) => Err(format!(
+                "'{surface}' is not a web panel, `control` does not work there"
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    fn check_panels(&self, errors: &mut Vec<String>) {
+        for (name, s) in &self.surfaces {
+            let Surface::Web { grid, controls, .. } = s else {
+                continue;
+            };
+            if !(1..=48).contains(&grid.columns) {
+                errors.push(format!("panel {name}: grid columns must be 1..48"));
+            }
+            for (c, p) in controls {
+                let label = format!("panel {name}: control '{c}'");
+                if p.size.0 == 0 || p.size.1 == 0 {
+                    errors.push(format!("{label}: size must be at least [1, 1]"));
+                }
+                if u32::from(p.at.0) + u32::from(p.size.0) > u32::from(grid.columns) {
+                    errors.push(format!(
+                        "{label}: reaches past the {} grid columns",
+                        grid.columns
+                    ));
+                }
+                if p.range
+                    .is_some_and(|(lo, hi)| lo == hi || !lo.is_finite() || !hi.is_finite())
+                {
+                    errors.push(format!("{label}: range needs two different numbers"));
+                }
+            }
+        }
+    }
+
     /// Cross-checks references between sections.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
@@ -1136,14 +1281,34 @@ impl Profile {
                 m.input.cc.is_some(),
                 m.input.pitch_bend,
                 m.input.program.is_some(),
+                m.input.control.is_some(),
             ]
             .iter()
             .filter(|b| **b)
             .count();
             if kinds != 1 {
                 errors.push(format!(
-                    "{label}: input needs exactly one of note, cc, pitch_bend, program"
+                    "{label}: input needs exactly one of note, cc, pitch_bend, program (or control, for a web panel)"
                 ));
+            }
+            for sf in m.input.surface.iter() {
+                match self.panel_control(sf, m.input.control.as_deref()) {
+                    Err(e) => errors.push(format!("{label}: {e}")),
+                    Ok(Some(c)) if !c.kind.is_input() => errors.push(format!(
+                        "{label}: control '{}' only shows something, it cannot be operated",
+                        m.input.control.as_deref().unwrap_or_default()
+                    )),
+                    Ok(Some(c)) if !c.kind.accepts(&m.control) => errors.push(format!(
+                        "{label}: control '{}' does not fit this mapping: use kind button for buttons and switches, absolute for faders, relative for frequency displays, either of the two for knobs",
+                        m.input.control.as_deref().unwrap_or_default()
+                    )),
+                    Ok(_) => {}
+                }
+            }
+            if matches!(m.control, Control::Relative { encoding: None })
+                && m.input.control.is_none()
+            {
+                errors.push(format!("{label}: a relative control needs its encoding"));
             }
             if let Some(ch) = m.input.channel {
                 if !(1..=16).contains(&ch) {
@@ -1156,6 +1321,7 @@ impl Profile {
                 check_formula(&label, w, &mut errors);
             }
         }
+        self.check_panels(&mut errors);
         for (name, choices) in &self.selectors {
             if name.is_empty()
                 || !name
@@ -1205,6 +1371,11 @@ impl Profile {
             for sf in f.output.surface.iter() {
                 if !self.surfaces.contains_key(sf) {
                     errors.push(format!("feedback: unknown surface '{sf}'"));
+                }
+            }
+            for sf in f.output.surface.iter() {
+                if let Err(e) = self.panel_control(sf, f.output.control.as_deref()) {
+                    errors.push(format!("feedback: {e}"));
                 }
             }
             if f.key.is_none() == f.text.is_none() {

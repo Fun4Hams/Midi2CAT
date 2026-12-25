@@ -5,8 +5,9 @@ use crate::hub::Hub;
 use anyhow::{Context, Result};
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use shackhub_core::config::{Endpoint, Profile, Surface};
-use shackhub_core::engine::{Effect, Engine};
+use shackhub_core::engine::{Effect, Engine, PanelInput};
 use shackhub_core::midi::MidiMessage;
+use shackhub_core::panel::{PanelClients, Rights};
 use shackhub_core::state::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,8 @@ pub enum Event {
     /// Protocol traffic, shown with `--verbose`.
     Traffic(String),
     Api(crate::api::ApiRequest),
+    /// From a page with web panels.
+    Panel(PanelMessage),
     /// Set a key as if from outside (Wavelog QSY). Never transmit keys.
     Command {
         key: String,
@@ -47,6 +50,26 @@ pub enum Event {
         from: String,
         key: String,
         value: Value,
+    },
+}
+
+/// From a page that shows a web panel. `client` is its connection.
+pub enum PanelMessage {
+    Input {
+        client: u64,
+        rights: Rights,
+        panel: String,
+        control: String,
+        input: PanelInput,
+        /// Where a refusal goes.
+        reply: UnboundedSender<String>,
+    },
+    Alive {
+        client: u64,
+        rights: Rights,
+    },
+    Gone {
+        client: u64,
     },
 }
 
@@ -143,8 +166,24 @@ struct Generation {
 }
 
 fn generation_key(p: &Profile) -> String {
+    // Web panels have no connection: editing one must not drop the radio.
+    let web = |n: &str| matches!(p.surfaces.get(n), Some(Surface::Web { .. }));
+    let surfaces: Vec<_> = p.surfaces.iter().filter(|(n, _)| !web(n)).collect();
     // Switching a device on or off is a change too, though its settings stay.
-    serde_json::json!({ "s": p.surfaces, "e": p.endpoints, "off": p.disabled }).to_string()
+    let off: Vec<_> = p.disabled.iter().filter(|n| !web(n)).collect();
+    serde_json::json!({ "s": surfaces, "e": p.endpoints, "off": off }).to_string()
+}
+
+/// Web panels are ready as soon as they are in the profile.
+fn panel_status(profile: &Profile, hub: &Hub) {
+    hub.keep_status(|n| profile.surfaces.contains_key(n) || profile.endpoints.contains_key(n));
+    for (name, s) in &profile.surfaces {
+        if matches!(s, Surface::Web { .. }) {
+            let on = profile.is_enabled(name);
+            let detail = if on { "ready" } else { "switched off" };
+            hub.set_status(name, "surface", on, detail);
+        }
+    }
 }
 
 impl Generation {
@@ -207,6 +246,7 @@ impl Generation {
             let (tx, outs, stop) = (ev_tx.clone(), outputs.clone(), stop.clone());
             let name = name.clone();
             threads.push(match s {
+                Surface::Web { .. } => continue,
                 Surface::Midi {
                     port, output_port, ..
                 } => {
@@ -424,6 +464,7 @@ struct Ctx {
     ev_tx: UnboundedSender<Event>,
     gen: Option<Generation>,
     engine: Engine,
+    panels: PanelClients,
     start: Instant,
     mtime: Option<std::time::SystemTime>,
 }
@@ -472,6 +513,8 @@ impl Ctx {
             }
             self.gen = Some(Generation::start(&profile, &self.ev_tx, &self.hub));
         }
+        self.hub.clear_panels();
+        panel_status(&profile, &self.hub);
         self.engine = Engine::new(profile);
         for (k, v) in old_state {
             self.engine.seed_state(&k, v);
@@ -551,6 +594,7 @@ async fn serve(
     }
 
     let gen = Generation::start(&profile, &ev_tx, &hub);
+    panel_status(&profile, &hub);
     let mut ctx = Ctx {
         mtime: mtime(&path),
         path,
@@ -559,8 +603,11 @@ async fn serve(
         ev_tx,
         gen: Some(gen),
         engine: Engine::new(profile),
+        panels: PanelClients::default(),
         start: Instant::now(),
     };
+    let fx = ctx.engine.refresh_all(None, ctx.now());
+    ctx.dispatch_all(fx);
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     let mut file_check = tokio::time::interval(Duration::from_secs(2));
     // Surfaces that connected recently get their LEDs, faders and displays
@@ -620,6 +667,7 @@ async fn serve(
                         let _ = reply.send(ctx.reload_and_report());
                         Vec::new()
                     }
+                    Event::Panel(m) => handle_panel(&mut ctx, m, now),
                     Event::Api(req) => handle_api(&mut ctx, req, now),
                     Event::Command { key, value } => {
                         if shackhub_core::engine::is_tx_key(&key) {
@@ -651,6 +699,7 @@ async fn serve(
             _ = tick.tick() => {
                 let now = ctx.now();
                 let mut fx = ctx.engine.tick(now);
+                fx.extend(ctx.panels.tick(&mut ctx.engine, now));
                 let due: Vec<String> = resync
                     .iter()
                     .filter(|(t, _)| *t <= Instant::now())
@@ -684,6 +733,28 @@ async fn serve(
     Ok(())
 }
 
+fn handle_panel(ctx: &mut Ctx, m: PanelMessage, now: f64) -> Vec<Effect> {
+    let (panels, engine) = (&mut ctx.panels, &mut ctx.engine);
+    match m {
+        PanelMessage::Input {
+            client,
+            rights,
+            panel,
+            control,
+            input,
+            reply,
+        } => {
+            let (fx, r) = panels.input(engine, client, rights, &panel, &control, input, now);
+            if let Err(why) = r {
+                let _ = reply.send(crate::api::refusal(&panel, &control, &why));
+            }
+            fx
+        }
+        PanelMessage::Alive { client, rights } => panels.alive(engine, client, rights, now),
+        PanelMessage::Gone { client } => panels.gone(engine, client, now),
+    }
+}
+
 fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effect> {
     use crate::api::ApiRequest;
     let engine = &mut ctx.engine;
@@ -709,28 +780,14 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
             allow_tx,
             reply,
         } => {
-            let fx = engine.trigger(&name, pressed, now);
-            let keys_tx = |f: &Effect| {
-                matches!(f, Effect::Set { key, value, .. }
-                    if shackhub_core::engine::is_tx_key(key) && value.as_bool())
-            };
-            match fx {
-                None => {
-                    let _ = reply.send(None);
-                    Vec::new()
-                }
-                Some(fx) if !allow_tx && fx.iter().any(keys_tx) => {
-                    ctx.hub.log(&format!(
-                        "web UI: '{name}' would key the radio; this account has no TX right"
-                    ));
-                    let _ = reply.send(Some(false));
-                    Vec::new()
-                }
-                Some(fx) => {
-                    let _ = reply.send(Some(true));
-                    fx
-                }
+            let (fx, refused) = engine.with_tx_right(allow_tx, |e| e.trigger(&name, pressed, now));
+            if refused {
+                ctx.hub.log(&format!(
+                    "web UI: '{name}' could key the radio; this account has no TX right"
+                ));
             }
+            let _ = reply.send(fx.is_some().then_some(!refused));
+            fx.unwrap_or_default()
         }
         ApiRequest::GetProfile(reply) => {
             let _ = reply.send(serde_json::to_value(engine.profile()).unwrap_or_default());
@@ -806,6 +863,11 @@ fn dispatch(
             None => println!("no endpoint '{endpoint}' for HTTP {method} {path}"),
         },
         Effect::Local { key, value } => hub.state(&key, &value),
+        Effect::Panel {
+            surface,
+            control,
+            show,
+        } => hub.panel(&surface, &control, show),
         Effect::Log(s) => {
             println!("{s}");
             hub.log(&s);
@@ -1002,6 +1064,23 @@ fn connect_surface(
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+
+    #[test]
+    fn editing_a_web_panel_keeps_the_connections() {
+        let profile = |panel: &str| {
+            Profile::from_yaml(&format!(
+                "endpoints:\n  h: {{ kind: http, base_url: \"http://x\" }}\n{panel}"
+            ))
+            .unwrap()
+        };
+        let none = generation_key(&profile(""));
+        for p in [
+            "surfaces: { p: { kind: web, title: A } }",
+            "surfaces: { p: { kind: web, enabled: false } }",
+        ] {
+            assert_eq!(none, generation_key(&profile(p)));
+        }
+    }
 
     #[test]
     fn switching_a_device_off_restarts_the_connections() {

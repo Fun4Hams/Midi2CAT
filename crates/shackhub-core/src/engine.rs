@@ -36,6 +36,13 @@ pub enum Effect {
         key: String,
         value: Value,
     },
+    /// Show something on a control of a web panel: an object with `value`,
+    /// `text`, `on`, `blink`, `pos` (0..1) and `color`, as far as they apply.
+    Panel {
+        surface: String,
+        control: String,
+        show: serde_json::Value,
+    },
     /// Send a raw protocol command to an endpoint.
     Raw { endpoint: String, command: String },
     MqttPublish {
@@ -72,14 +79,29 @@ struct MappingRt {
     pressed_at: Option<f64>,
     long_fired: bool,
     last_press: Option<f64>,
+    /// Transmit keys this held button keyed: its release ends exactly
+    /// these, also when a selector points to another radio by then.
+    keyed: Vec<String>,
+}
+
+/// What a control on a web panel sends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PanelInput {
+    Press(bool),
+    /// Position of a fader or knob, 0..1.
+    Value(f64),
+    /// Steps of a knob or a digit, positive = up.
+    Turn(i32),
 }
 
 /// What the matched control delivered.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Hit {
     raw: u8,
     norm: f64,
     pressed: Option<bool>,
+    /// Steps, from a control that needs no decoding.
+    ticks: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -118,6 +140,13 @@ pub struct Engine {
     bridges: Vec<BridgeRt>,
     /// PTT/TUNE keys the bridge keyed, and since when.
     keyed_since: HashMap<String, f64>,
+    /// False while an input runs that may not key a transmitter.
+    tx_allowed: bool,
+    /// Something was refused because of that.
+    tx_refused: bool,
+    /// True while a button is released that was not allowed to transmit:
+    /// it must not end somebody else's transmission.
+    tx_untouched: bool,
 }
 
 struct BridgeRt {
@@ -180,7 +209,10 @@ impl Engine {
             .iter()
             .map(|m| {
                 let mut r = MappingRt::default();
-                if let Control::Relative { encoding } = &m.control {
+                if let Control::Relative {
+                    encoding: Some(encoding),
+                } = &m.control
+                {
                     r.decoder = Some(RelativeDecoder::new(encoding.clone()));
                 }
                 if let Some(cfg) = find_acceleration(&m.action) {
@@ -258,6 +290,9 @@ impl Engine {
         Self {
             bridges,
             keyed_since: HashMap::new(),
+            tx_allowed: true,
+            tx_refused: false,
+            tx_untouched: false,
             profile,
             state,
             rt,
@@ -306,19 +341,111 @@ impl Engine {
         self.current_surface = Some(surface.to_string());
         for idx in 0..self.profile.mappings.len() {
             let m = &self.profile.mappings[idx];
-            let Some(hit) = match_input(&m.input, surface, msg) else {
-                continue;
-            };
-            if let Some(cond) = &m.when {
-                if !eval_condition(&resolve_vars(cond, &self.state), &self.state) {
-                    continue;
-                }
+            if let Some(hit) = match_input(&m.input, surface, msg) {
+                self.run_hit(idx, hit, now, &mut fx);
             }
-            let m = m.clone();
-            self.run_mapping(idx, &m, hit, now, &mut fx);
         }
         self.current_surface = None;
         fx
+    }
+
+    /// A control on a web panel was operated.
+    pub fn handle_panel(
+        &mut self,
+        surface: &str,
+        control: &str,
+        input: PanelInput,
+        now: f64,
+    ) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        self.current_surface = Some(surface.to_string());
+        for idx in 0..self.profile.mappings.len() {
+            let m = &self.profile.mappings[idx];
+            if m.input.control.as_deref() != Some(control) || !m.input.surface.contains(surface) {
+                continue;
+            }
+            let hit = match (&m.control, input) {
+                (Control::Button { .. }, PanelInput::Press(p)) => Hit {
+                    raw: if p { 127 } else { 0 },
+                    norm: if p { 1.0 } else { 0.0 },
+                    pressed: Some(p),
+                    ..Default::default()
+                },
+                (Control::Absolute { .. }, PanelInput::Value(v)) if v.is_finite() => Hit {
+                    norm: v.clamp(0.0, 1.0),
+                    ..Default::default()
+                },
+                (Control::Relative { .. }, PanelInput::Turn(n)) => Hit {
+                    ticks: Some(n),
+                    ..Default::default()
+                },
+                _ => continue,
+            };
+            self.run_hit(idx, hit, now, &mut fx);
+        }
+        self.current_surface = None;
+        fx
+    }
+
+    /// Run `f` for someone who may (or may not) key a transmitter. Without
+    /// that right, keying and raw commands (which could key it, there is no
+    /// telling) are left out. Also returns whether something was refused.
+    pub fn with_tx_right<T>(&mut self, allowed: bool, f: impl FnOnce(&mut Self) -> T) -> (T, bool) {
+        self.tx_allowed = allowed;
+        self.tx_refused = false;
+        let r = f(self);
+        self.tx_allowed = true;
+        (r, std::mem::take(&mut self.tx_refused))
+    }
+
+    /// Run a mapping whose input matched, if its `when` allows it.
+    fn run_hit(&mut self, idx: usize, hit: Hit, now: f64, fx: &mut Vec<Effect>) {
+        let m = &self.profile.mappings[idx];
+        // The release of a button that is held always counts: SHIFT let go
+        // before PTT must not leave the radio transmitting.
+        let releases = matches!(m.control, Control::Button { .. })
+            && !hit.pressed.unwrap_or(hit.raw >= 64)
+            && self.rt[idx].pressed_at.is_some();
+        if let Some(cond) = m.when.as_ref().filter(|_| !releases) {
+            if !eval_condition(&resolve_vars(cond, &self.state), &self.state) {
+                return;
+            }
+        }
+        let m = m.clone();
+        self.run_mapping(idx, &m, hit, now, fx);
+    }
+
+    /// Run a momentary button's action and keep track of what it keys.
+    fn run_momentary(&mut self, idx: usize, action: &Action, ctx: Ctx, fx: &mut Vec<Effect>) {
+        if !ctx.pressed && !self.tx_allowed {
+            self.tx_untouched = true;
+            self.run_action(idx, action, ctx, fx);
+            self.tx_untouched = false;
+            return;
+        }
+        let start = fx.len();
+        self.run_action(idx, action, ctx, fx);
+        let sets = |fx: &[Effect], on: bool| -> Vec<String> {
+            fx[start..]
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::Set { key, value, .. } if is_tx_key(key) && value.as_bool() == on => {
+                        Some(key.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        if ctx.pressed {
+            self.rt[idx].keyed = sets(fx, true);
+        } else {
+            let done = sets(fx, false);
+            for key in std::mem::take(&mut self.rt[idx].keyed) {
+                if !done.contains(&key) {
+                    self.set_key(&key, Value::Bool(false), ctx.now, fx);
+                }
+            }
+        }
     }
 
     /// A state update arrived from an endpoint (or from MQTT/HTTP).
@@ -593,17 +720,49 @@ impl Engine {
             if !held && !var_on {
                 continue;
             }
-            self.rt[idx].pressed_at = None;
-            let action = m.action.clone();
-            let ctx = Ctx {
-                pressed: false,
-                value: Some(0.0),
-                now,
-                ..Default::default()
-            };
-            self.run_action(idx, &action, ctx, &mut fx);
+            self.let_go(idx, now, &mut fx);
         }
         fx
+    }
+
+    /// Let go of a panel control whose page is gone. Actions meant for a
+    /// release (`on: release`, `on: short`) are not run: nobody let go.
+    pub fn release_panel(&mut self, surface: &str, control: &str, now: f64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for idx in 0..self.profile.mappings.len() {
+            let m = &self.profile.mappings[idx];
+            if m.input.control.as_deref() == Some(control)
+                && m.input.surface.contains(surface)
+                && self.rt[idx].pressed_at.is_some()
+            {
+                let momentary = matches!(
+                    m.control,
+                    Control::Button {
+                        mode: ButtonMode::Momentary,
+                        ..
+                    }
+                ) && uses_pressed(&m.action);
+                if momentary {
+                    self.let_go(idx, now, &mut fx);
+                } else {
+                    self.rt[idx].pressed_at = None;
+                }
+            }
+        }
+        fx
+    }
+
+    /// Release a momentary button.
+    fn let_go(&mut self, idx: usize, now: f64, fx: &mut Vec<Effect>) {
+        self.rt[idx].pressed_at = None;
+        let action = self.profile.mappings[idx].action.clone();
+        let ctx = Ctx {
+            pressed: false,
+            value: Some(0.0),
+            now,
+            ..Default::default()
+        };
+        self.run_momentary(idx, &action, ctx, fx);
     }
 
     /// Call regularly (e.g. every 20 ms) for long presses.
@@ -755,7 +914,11 @@ impl Engine {
                         }
                     }
                 }
-                self.run_action(idx, &m.action, ctx, fx);
+                if *mode == ButtonMode::Momentary && uses_pressed(&m.action) {
+                    self.run_momentary(idx, &m.action, ctx, fx);
+                } else {
+                    self.run_action(idx, &m.action, ctx, fx);
+                }
             }
             Control::Absolute {
                 curve,
@@ -793,11 +956,14 @@ impl Engine {
                 self.run_action(idx, &m.action, ctx, fx);
             }
             Control::Relative { .. } => {
-                let ticks = self.rt[idx]
-                    .decoder
-                    .as_mut()
-                    .map(|d| d.decode(hit.raw))
-                    .unwrap_or(0);
+                let ticks = match hit.ticks {
+                    Some(n) => n,
+                    None => self.rt[idx]
+                        .decoder
+                        .as_mut()
+                        .map(|d| d.decode(hit.raw))
+                        .unwrap_or(0),
+                };
                 if ticks == 0 {
                     return;
                 }
@@ -1009,6 +1175,10 @@ impl Engine {
                 self.set_key(key, v, ctx.now, fx);
             }
             Action::Raw { endpoint, command } => {
+                if !self.tx_allowed {
+                    self.tx_refused = true;
+                    return;
+                }
                 let state = &self.state;
                 let command =
                     render_template(&command.replace("{value}", &fmt_ctx_value(ctx)), state);
@@ -1094,6 +1264,13 @@ impl Engine {
     }
 
     fn set_key(&mut self, key: &str, mut value: Value, now: f64, fx: &mut Vec<Effect>) {
+        if self.tx_untouched && is_tx_key(key) {
+            return;
+        }
+        if !self.tx_allowed && is_tx_key(key) && value.as_bool() {
+            self.tx_refused = true;
+            return;
+        }
         if let Some(max) = self.profile.safety.max_drive {
             if is_drive_key(key) && value.as_f64().is_some_and(|n| n > max) {
                 fx.push(Effect::Log(format!(
@@ -1177,6 +1354,68 @@ impl Engine {
         let ch = o.channel.unwrap_or(1).clamp(1, 16) - 1;
         let fkey = f.key.as_ref().map(|k| resolve_vars(k, st));
         let value = fkey.as_ref().and_then(|k| st.get(k));
+        if let Some(control) = &o.control {
+            let Some(Surface::Web { controls, .. }) = self.profile.surfaces.get(o.surface.as_str())
+            else {
+                return;
+            };
+            let Some(c) = controls.get(control) else {
+                return;
+            };
+            let mut show = serde_json::Map::new();
+            let text = match (&f.text, &fkey) {
+                (Some(t), _) => Some(render_template(&resolve_vars(t, st), st)),
+                (None, Some(k)) => {
+                    value.map(|v| format_value(Some(v), k.ends_with("freq").then_some("freq")))
+                }
+                _ => None,
+            };
+            if let Some(t) = text {
+                show.insert("text".into(), t.into());
+            }
+            if let Some(v) = value {
+                show.insert("value".into(), serde_json::json!(v));
+                show.insert("on".into(), v.as_bool().into());
+            }
+            if let Some(led) = &o.led {
+                if let Some(on) = &led.on_when {
+                    show.insert("on".into(), cond(on).into());
+                }
+                if let Some(blink) = &led.blink_when {
+                    show.insert("blink".into(), cond(blink).into());
+                }
+            }
+            if let Some(n) = value.and_then(Value::as_f64) {
+                let (lo, hi) = o
+                    .fader
+                    .as_ref()
+                    .and_then(|x| x.range)
+                    .or(c.range)
+                    .unwrap_or((0.0, 1.0));
+                let norm = ((n - lo) / (hi - lo)).clamp(0.0, 1.0);
+                let pos = match &o.fader {
+                    Some(x) => x.curve.inverse(norm),
+                    None => norm,
+                };
+                show.insert("pos".into(), pos.into());
+            }
+            if let Some(color) = &o.color {
+                show.insert("color".into(), color.as_str().into());
+            }
+            let show = serde_json::Value::Object(show);
+            let cache_key = format!("{}/panel/{control}", o.surface);
+            let bytes = show.to_string().into_bytes();
+            if !force && self.out_cache.get(&cache_key) == Some(&bytes) {
+                return;
+            }
+            self.out_cache.insert(cache_key, bytes);
+            fx.push(Effect::Panel {
+                surface: o.surface.as_str().to_string(),
+                control: control.clone(),
+                show,
+            });
+            return;
+        }
         let (addr, bytes) = if let Some(led) = &o.led {
             let on = match &led.on_when {
                 Some(c) => cond(c),
@@ -1207,7 +1446,7 @@ impl Engine {
                     });
                     return;
                 }
-                None => None,
+                Some(Surface::Web { .. }) | None => None,
             };
             // Mackie Control / Xctl: 0 off, 1 blink, 127 on.
             let blink_value = led.blink_value.unwrap_or(if is_mackie(profile) {
@@ -1336,6 +1575,7 @@ impl Engine {
                 let color = color.map(|c| parse_color(Some(c)));
                 return Some(vec![streamdeck::text_message(target, color, text)]);
             }
+            Surface::Web { .. } => return None,
         };
         let (upper, lower) = text.split_once('|').unwrap_or((text, ""));
         let (upper, lower) = (upper.trim(), lower.trim());
@@ -1443,6 +1683,7 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
                 raw: value,
                 norm: value as f64 / 127.0,
                 pressed: None,
+                ..Default::default()
             })
         }
         MidiMessage::NoteOn {
@@ -1453,6 +1694,7 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
             raw: velocity,
             norm: velocity as f64 / 127.0,
             pressed: Some(true),
+            ..Default::default()
         }),
         MidiMessage::NoteOff { channel, note, .. }
             if input.note == Some(note) && ch_ok(channel) =>
@@ -1461,6 +1703,7 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
                 raw: 0,
                 norm: 0.0,
                 pressed: Some(false),
+                ..Default::default()
             })
         }
         MidiMessage::PitchBend { channel, value } if input.pitch_bend && ch_ok(channel) => {
@@ -1468,6 +1711,7 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
                 raw: (value >> 7) as u8,
                 norm: value as f64 / 16383.0,
                 pressed: None,
+                ..Default::default()
             })
         }
         MidiMessage::ProgramChange { channel, program }
@@ -1477,6 +1721,7 @@ fn match_input(input: &Input, surface: &str, msg: &MidiMessage) -> Option<Hit> {
                 raw: 127,
                 norm: 1.0,
                 pressed: Some(true),
+                ..Default::default()
             })
         }
         _ => None,
