@@ -555,6 +555,7 @@ function inputLabel(i) {
   const what = i.note !== undefined && i.note !== null ? `note ${i.note}`
     : i.cc !== undefined && i.cc !== null ? `CC ${i.cc}`
     : i.pitch_bend ? "pitch bend"
+    : i.control ? i.control
     : i.program !== undefined && i.program !== null ? `program ${i.program}` : "?";
   return `${[].concat(i.surface).join(" + ")} · ${what}${i.channel ? ` · ch ${i.channel}` : ""}`;
 }
@@ -566,6 +567,7 @@ function controlLabel(c) {
     return `absolute, ${curve}${c.range ? ` ${c.range[0]}…${c.range[1]}` : ""}`;
   }
   if (c.kind === "relative") {
+    if (!c.encoding) return "turning"; // web panel
     const e = typeof c.encoding === "string" ? c.encoding : Object.keys(c.encoding)[0];
     return `relative, ${e}`;
   }
@@ -958,6 +960,7 @@ function toggleHttp(list) {
 // Can the form show this mapping without losing anything?
 function formable(m) {
   const c = m.control || {}, a = m.action || {};
+  if (m.input?.control) return false; // web panel
   if (c.kind === "button" && ((c.on && c.on !== "press") || (c.long_ms && c.long_ms !== 500))) return false;
   if (c.kind === "absolute") {
     if (c.invert || (c.takeover && c.takeover !== "jump")) return false;
@@ -1220,6 +1223,8 @@ function surfaceSummary(c) {
       return [(c.profile ? profileLabel(c.profile) : "X-Touch") + " over Ethernet", `${c.address}, UDP ${c.port || 10111}`];
     case "streamdeck":
       return ["Stream Deck", c.serial ? `serial ${c.serial}` : "first one found"];
+    case "web":
+      return ["Web panel", `${c.title ? c.title + ", " : ""}${Object.keys(c.controls || {}).length} controls`];
   }
   return [c.kind, ""];
 }
@@ -1684,7 +1689,10 @@ $("#tab-devices").addEventListener("click", async (e) => {
     return;
   }
   if (b.dataset.act === "edit") {
-    if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
+    if (app.profile.surfaces?.[name]?.kind === "web") { // laid out in the profile for now
+      await showTab("profile");
+      if (!profText.value) loadProfileText();
+    } else if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
     else openRadioForm(name, app.profile.endpoints[name]);
   } else if (b.dataset.act === "remove") {
     if (!confirm(`Remove “${name}” from the profile? A copy of the old file is kept as .yaml.bak.`)) return;
