@@ -143,7 +143,8 @@ struct Generation {
 }
 
 fn generation_key(p: &Profile) -> String {
-    serde_json::json!({ "s": p.surfaces, "e": p.endpoints }).to_string()
+    // Switching a device on or off is a change too, though its settings stay.
+    serde_json::json!({ "s": p.surfaces, "e": p.endpoints, "off": p.disabled }).to_string()
 }
 
 impl Generation {
@@ -996,4 +997,27 @@ fn connect_surface(
         }
     };
     Ok((conn, out))
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::*;
+
+    #[test]
+    fn switching_a_device_off_restarts_the_connections() {
+        let profile = |enabled: bool| {
+            Profile::from_yaml(&format!(
+                "endpoints:\n  h: {{ kind: http, base_url: \"http://x\", enabled: {enabled} }}\n"
+            ))
+            .unwrap()
+        };
+        assert_ne!(
+            generation_key(&profile(true)),
+            generation_key(&profile(false))
+        );
+        assert_eq!(
+            generation_key(&profile(true)),
+            generation_key(&profile(true))
+        );
+    }
 }
