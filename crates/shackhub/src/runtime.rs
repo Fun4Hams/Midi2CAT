@@ -145,7 +145,9 @@ pub fn run(path: &Path, verbose: bool, listen: Option<String>) -> Result<()> {
 fn load(path: &Path) -> Result<Profile> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    Profile::from_yaml(&text).with_context(|| format!("in {}", path.display()))
+    let mut p = Profile::from_yaml(&text).with_context(|| format!("in {}", path.display()))?;
+    shackhub_core::default_panel::add(&mut p);
+    Ok(p)
 }
 
 fn mtime(path: &Path) -> Option<std::time::SystemTime> {
@@ -176,9 +178,12 @@ fn generation_key(p: &Profile) -> String {
 
 /// Web panels are ready as soon as they are in the profile.
 fn panel_status(profile: &Profile, hub: &Hub) {
-    hub.keep_status(|n| profile.surfaces.contains_key(n) || profile.endpoints.contains_key(n));
+    let builtin = |n: &str| profile.builtin_panel.as_deref() == Some(n);
+    hub.keep_status(|n| {
+        !builtin(n) && (profile.surfaces.contains_key(n) || profile.endpoints.contains_key(n))
+    });
     for (name, s) in &profile.surfaces {
-        if matches!(s, Surface::Web { .. }) {
+        if matches!(s, Surface::Web { .. }) && !builtin(name) {
             let on = profile.is_enabled(name);
             let detail = if on { "ready" } else { "switched off" };
             hub.set_status(name, "surface", on, detail);
@@ -790,7 +795,7 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
             fx.unwrap_or_default()
         }
         ApiRequest::GetProfile(reply) => {
-            let _ = reply.send(serde_json::to_value(engine.profile()).unwrap_or_default());
+            let _ = reply.send(shackhub_core::default_panel::profile_json(engine.profile()));
             Vec::new()
         }
         ApiRequest::Reload(_) => unreachable!("handled in the loop"),

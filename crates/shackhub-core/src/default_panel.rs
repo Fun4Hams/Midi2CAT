@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The web panel everyone starts with: a basic transceiver panel for the
+//! radios in the profile, used as long as the profile has no panel of its
+//! own. It lives in memory only and is not written to the profile file.
+
+use crate::config::{Endpoint, Profile, Surface};
+
+/// Selector of the built-in panel, when there are several radios and the
+/// profile has no `radio` selector.
+const SELECTOR: &str = "panel_radio";
+
+/// `@R` is the radio, `@P` the panel, `@C` the volume curve.
+const PANEL: &str = r##"
+surfaces:
+  "@P":
+    kind: web
+    title: Transceiver
+    controls:
+      freq:   { type: frequency, at: [0, 0], size: [7, 2] }
+      mode:   { type: button, at: [7, 0], size: [2, 2], label: Mode }
+      ptt:    { type: button, at: [9, 0], size: [3, 4], label: PTT, color: "#d92d2d" }
+      smeter: { type: meter, at: [0, 2], size: [9, 1], label: S, unit: dBm, range: [-127, -33] }
+      power:  { type: meter, at: [0, 3], size: [6, 1], label: Power, unit: W, range: [0, 100] }
+      swr:    { type: meter, at: [6, 3], size: [3, 1], label: SWR, range: [1, 3] }
+      volume: { type: fader, at: [0, 4], size: [12, 1], label: Volume }
+      drive:  { type: fader, at: [0, 5], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
+mappings:
+  - input: { surface: "@P", control: freq }
+    control: { kind: relative }
+    action:
+      step:
+        key: "radio.@R.rx1.vfo.a.freq"
+        mode_key: "radio.@R.rx1.mode"
+        base: { default: 100, CW: 10, AM: 1000, FM: 2500 }
+        snap: true
+  - input: { surface: "@P", control: mode }
+    control: { kind: button }
+    action: { cycle: { key: "radio.@R.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+  - input: { surface: "@P", control: ptt }
+    control: { kind: button }
+    action: { set: { key: "radio.@R.tx.ptt", value: "{pressed}" } }
+  - input: { surface: "@P", control: volume }
+    control: { kind: absolute, curve: @C }
+    action: { set: { key: "radio.@R.volume" } }
+  - input: { surface: "@P", control: drive }
+    control: { kind: absolute, range: [0, 100] }
+    action: { set: { key: "radio.@R.tx.drive" } }
+feedback:
+  - { key: "radio.@R.rx1.vfo.a.freq", output: { surface: "@P", control: freq } }
+  - { key: "radio.@R.rx1.mode", output: { surface: "@P", control: mode } }
+  - { key: "radio.@R.tx.ptt", output: { surface: "@P", control: ptt } }
+  - { key: "radio.@R.rx1.meter.s", output: { surface: "@P", control: smeter } }
+  - { key: "radio.@R.tx.meter.power", output: { surface: "@P", control: power } }
+  - { key: "radio.@R.tx.meter.swr", output: { surface: "@P", control: swr } }
+  - { key: "radio.@R.volume", output: { surface: "@P", control: volume, fader: { curve: @C } } }
+  - { key: "radio.@R.tx.drive", output: { surface: "@P", control: drive } }
+"##;
+
+/// Added when the panel can switch radios.
+const RADIO_BUTTON: &str = r#"
+surfaces:
+  "@P":
+    kind: web
+    controls:
+      radio: { type: button, at: [9, 4], size: [3, 2], label: Radio }
+mappings:
+  - input: { surface: "@P", control: radio }
+    control: { kind: button }
+    action: { select: { name: @S, to: next } }
+feedback:
+  - { key: "var.@S", output: { surface: "@P", control: radio } }
+"#;
+
+/// Add the built-in panel to a profile that has radios but no web panel.
+pub fn add(profile: &mut Profile) {
+    if profile
+        .surfaces
+        .values()
+        .any(|s| matches!(s, Surface::Web { .. }))
+    {
+        return;
+    }
+    let radios: Vec<String> = profile
+        .endpoints
+        .iter()
+        .filter(|(n, e)| {
+            profile.is_enabled(n)
+                && matches!(
+                    e,
+                    Endpoint::Tci { .. }
+                        | Endpoint::Rigctld { .. }
+                        | Endpoint::Kenwood { .. }
+                        | Endpoint::Icom { .. }
+                )
+        })
+        .map(|(n, _)| n.clone())
+        .collect();
+    let selector = match (profile.selectors.get("radio"), radios.len()) {
+        (Some(list), _) if list.len() > 1 => Some("radio"),
+        (_, 0) => return,
+        (_, 1) => None,
+        _ => Some(SELECTOR),
+    };
+    let radio = match selector {
+        Some(s) => format!("${s}"),
+        None => radios[0].clone(),
+    };
+    let mut name = "transceiver".to_string();
+    while profile.surfaces.contains_key(&name) || profile.endpoints.contains_key(&name) {
+        name.push('_');
+    }
+    // An SDR program's volume is an amplitude: even steps for the ear need
+    // the log curve. A transceiver's AF gain is a knob position already.
+    let all_tci = profile
+        .endpoints
+        .iter()
+        .filter(|(n, _)| radios.contains(n))
+        .all(|(_, e)| matches!(e, Endpoint::Tci { .. }));
+    let curve = if all_tci {
+        "{ log: { range_db: 60 } }"
+    } else {
+        "linear"
+    };
+    let choices = match selector {
+        Some("radio") => profile.selectors["radio"].clone(),
+        Some(_) => radios.clone(),
+        None => Vec::new(),
+    };
+    let head = selector
+        .map(|s| format!("selectors: {}\n", serde_json::json!({ s: choices.clone() })))
+        .unwrap_or_default();
+    let parse = |text: &str| {
+        let text = text
+            .replace("@R", &radio)
+            .replace("@P", &name)
+            .replace("@C", curve)
+            .replace("@S", selector.unwrap_or_default());
+        Profile::from_yaml(&format!("{head}{text}"))
+    };
+    let Ok(mut panel) = parse(PANEL) else {
+        return;
+    };
+    if selector.is_some() {
+        if let Ok(button) = parse(RADIO_BUTTON) {
+            if let (
+                Some(Surface::Web { controls, .. }),
+                Some(Surface::Web { controls: more, .. }),
+            ) = (panel.surfaces.get_mut(&name), button.surfaces.get(&name))
+            {
+                controls.extend(more.clone());
+                // Room for the button.
+                for fader in ["volume", "drive"] {
+                    if let Some(c) = controls.get_mut(fader) {
+                        c.size.0 = 9;
+                    }
+                }
+            }
+            panel.mappings.extend(button.mappings);
+            panel.feedback.extend(button.feedback);
+        }
+    }
+    profile.surfaces.extend(panel.surfaces);
+    profile.mappings.extend(panel.mappings);
+    profile.feedback.extend(panel.feedback);
+    if selector == Some(SELECTOR) {
+        profile.selectors.insert(SELECTOR.into(), choices);
+    }
+    profile.builtin_panel = Some(name);
+}
+
+/// The profile for the web UI. What ShackHub added itself is kept apart
+/// under `builtin_panel`, so lists and editors show only what is in the file.
+pub fn profile_json(p: &Profile) -> serde_json::Value {
+    let Some(name) = &p.builtin_panel else {
+        return serde_json::to_value(p).unwrap_or_default();
+    };
+    let mut own = p.clone();
+    let surface = own.surfaces.remove(name);
+    own.selectors.remove(SELECTOR);
+    let (panel, rest) = own
+        .mappings
+        .into_iter()
+        .partition::<Vec<_>, _>(|m| m.input.surface.contains(name));
+    own.mappings = rest;
+    own.feedback.retain(|f| !f.output.surface.contains(name));
+    let mut v = serde_json::to_value(&own).unwrap_or_default();
+    v["builtin_panel"] = serde_json::json!({
+        "name": name, "surface": surface, "mappings": panel,
+    });
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(yaml: &str) -> Profile {
+        let mut p = Profile::from_yaml(yaml).unwrap();
+        add(&mut p);
+        p
+    }
+
+    #[test]
+    fn one_radio_gets_a_panel() {
+        let p = with("endpoints: { sdr: { kind: tci, url: \"ws://x\" } }");
+        assert_eq!(p.builtin_panel.as_deref(), Some("transceiver"));
+        p.validate().unwrap();
+        let text = serde_json::to_string(&p.mappings).unwrap();
+        assert!(text.contains("radio.sdr.tx.ptt") && !text.contains('@'));
+        assert!(text.contains("range_db"));
+        assert!(p.selectors.is_empty());
+        // The page sees it apart from the profile.
+        let v = profile_json(&p);
+        assert_eq!(v["surfaces"], serde_json::json!({}));
+        assert_eq!(v["mappings"], serde_json::json!([]));
+        assert_eq!(v["builtin_panel"]["name"], "transceiver");
+        assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn several_radios_can_be_switched() {
+        let two = "endpoints: { a: { kind: tci, url: \"ws://x\" }, b: { kind: rigctld, address: \"x:1\" } }\n";
+        let p = with(two);
+        p.validate().unwrap();
+        assert_eq!(p.selectors["panel_radio"], ["a", "b"]);
+        assert!(serde_json::to_string(&p.mappings)
+            .unwrap()
+            .contains("radio.$panel_radio.tx.ptt"));
+        assert_eq!(profile_json(&p)["selectors"], serde_json::Value::Null);
+        // The profile's own selector is used if there is one.
+        let p = with(&format!("{two}selectors: {{ radio: [b, a] }}"));
+        p.validate().unwrap();
+        assert_eq!(p.selectors.len(), 1);
+        assert!(serde_json::to_string(&p.mappings)
+            .unwrap()
+            .contains("radio.$radio.tx.ptt"));
+    }
+
+    #[test]
+    fn no_panel_without_radio_or_beside_an_own_panel() {
+        assert!(with("name: x").builtin_panel.is_none());
+        assert!(
+            with("endpoints: { h: { kind: http, base_url: \"http://x\" } }")
+                .builtin_panel
+                .is_none()
+        );
+        assert!(with(
+            "endpoints: { sdr: { kind: tci, url: \"ws://x\" } }\nsurfaces: { mine: { kind: web } }"
+        )
+        .builtin_panel
+        .is_none());
+    }
+
+    #[test]
+    fn a_taken_name_is_left_alone() {
+        let p = with("endpoints: { sdr: { kind: tci, url: \"ws://x\" } }\nsurfaces: { transceiver: { kind: midi, port: X } }");
+        assert_eq!(p.builtin_panel.as_deref(), Some("transceiver_"));
+    }
+}

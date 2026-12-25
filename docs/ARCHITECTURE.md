@@ -241,8 +241,8 @@ and the X-Touch Universal ship with the bridge, plus untested profiles for
 more controllers (see [CONTROLLERS.md](CONTROLLERS.md)). `profile: mackie`
 gives any Mackie Control surface the X-Touch Universal's Mackie behaviour.
 
-**Web panels** (`kind: web`, for 1.1; the Panels tab that shows them comes
-next) are surfaces in the browser. Their controls have names instead of MIDI
+**Web panels** (`kind: web`) are surfaces in the browser, shown in the
+Panels tab. Their controls have names instead of MIDI
 numbers, and mappings and feedback use them with `control:`:
 
 ```yaml
@@ -272,7 +272,15 @@ feedback:
 Types: `button`, `switch`, `knob`, `fader`, `frequency` (can be operated),
 `display`, `led`, `meter` (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
-surfaces. Changing a panel does not restart any connection.
+surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
+S units. Changing a panel does not restart any connection.
+
+A profile with a radio but no web panel gets a built-in transceiver panel
+(`shackhub-core/src/default_panel.rs`): frequency, mode, PTT, meters, volume
+and drive. It exists in memory only. With several radios it uses the `radio`
+selector, or a selector of its own (`var.panel_radio`) with a button to
+switch. The first `kind: web` surface in the profile replaces it.
+`/api/profile` lists it apart from the file's content, as `builtin_panel`.
 
 ### 3.7 MQTT bridge (state ↔ MQTT)
 

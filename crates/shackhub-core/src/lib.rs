@@ -9,6 +9,7 @@ pub mod antenna_genius;
 pub mod commands;
 pub mod config;
 pub mod curve;
+pub mod default_panel;
 pub mod encoder;
 pub mod engine;
 pub mod expr;

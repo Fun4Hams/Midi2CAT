@@ -17,6 +17,7 @@
   <div class="brand"><span class="logo">⌁</span> ShackHub <span id="version" class="muted"></span></div>
   <nav id="tabs">
     <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="panels">Panels</button>
     <button data-tab="devices" class="admin-only">Devices</button>
     <button data-tab="mappings">Mappings</button>
     <button data-tab="monitor">Monitor</button>
@@ -56,6 +57,13 @@
       </div>
     </div>
     <p class="muted small">Profile: <code id="profile-path"></code></p>
+  </section>
+
+  <!-- Panels -->
+  <section id="tab-panels" class="tab">
+    <div id="panel-names" class="toolbar hidden"></div>
+    <div id="panel-note" class="panel-note hidden"></div>
+    <div id="panel" class="web-panel"></div>
   </section>
 
   <!-- Devices -->
@@ -283,6 +291,7 @@
 <datalist id="midi-out-list"></datalist>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <datalist id="cmd-list"></datalist>
+<script src="panels.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

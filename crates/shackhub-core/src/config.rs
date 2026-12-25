@@ -71,6 +71,10 @@ pub struct Profile {
     /// section of its own.
     #[serde(skip_deserializing, skip_serializing_if = "BTreeSet::is_empty")]
     pub disabled: BTreeSet<String>,
+    /// The web panel ShackHub added itself, see `default_panel.rs`. It is
+    /// not in the file.
+    #[serde(skip)]
+    pub builtin_panel: Option<String>,
 }
 
 /// A web UI account: `deti: { password: "$argon2id$…", role: admin, tx: true }`.
@@ -322,6 +326,9 @@ pub struct PanelControl {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Shown after the number, e.g. `W`. `dBm` on a meter shows S units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     /// The values at the two ends of a knob, fader or meter (default 0..1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(f64, f64)>,
