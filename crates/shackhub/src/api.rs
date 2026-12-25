@@ -751,7 +751,6 @@ async fn ws(
     let page = PanelPage {
         client: NEXT_CLIENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         token: auth::token_of(&headers),
-        own_page: same_origin(&headers),
         api: api.clone(),
     };
     upgrade
@@ -761,17 +760,29 @@ async fn ws(
 
 static NEXT_CLIENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Whether a request comes from our own page. A browser says so in `Origin`;
-/// a WebSocket can be opened from any web site, and must not press buttons
-/// then. Programs that are not browsers send no `Origin`.
+/// Whether a request does not come from another web site. Any page open in
+/// a browser can send requests here, and a browser on this computer (or in
+/// the shack's network) would deliver them. Browsers say where they come
+/// from; other programs send neither header and are not affected.
 fn same_origin(headers: &axum::http::HeaderMap) -> bool {
-    let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
-    match text(header::ORIGIN) {
-        None => !headers.contains_key(header::ORIGIN),
-        Some(o) => o.split_once("://").is_some_and(|(_, host)| {
-            text(header::HOST).is_some_and(|h| h.eq_ignore_ascii_case(host))
-        }),
+    let text = |h: &str| headers.get(h).map(|v| v.to_str().unwrap_or("?"));
+    // Right even behind a reverse proxy that changes `Host`, but only sent
+    // over HTTPS and to localhost.
+    if let Some(site) = text("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
     }
+    let Some(origin) = text("origin") else {
+        return true;
+    };
+    origin
+        .split_once("://")
+        .is_some_and(|(_, host)| text("host").is_some_and(|h| h.eq_ignore_ascii_case(host)))
+}
+
+/// Requests that another web site may not send: everything that changes or
+/// presses something, and the live connection, which also reads everything.
+fn foreign_refused(method: &axum::http::Method, path: &str) -> bool {
+    path.starts_with("/api/") && (!method.is_safe() || path == "/api/ws")
 }
 
 /// Tell a page why a control did nothing.
@@ -811,7 +822,6 @@ enum PageInput {
 struct PanelPage {
     client: u64,
     token: Option<String>,
-    own_page: bool,
     api: Api,
 }
 
@@ -831,7 +841,7 @@ impl PanelPage {
             return false;
         };
         // Without accounts there is no telling who presses.
-        let named = who.name.is_some() && self.own_page;
+        let named = who.name.is_some();
         let rights = Rights {
             operate: named && who.role >= Role::Operator,
             tx: named && who.tx,
@@ -841,11 +851,6 @@ impl PanelPage {
             Ok(PageMessage::Alive) => PanelMessage::Alive { client, rights },
             Ok(PageMessage::Panel { panel, control, .. }) if who.name.is_none() => {
                 let why = "panels need a login: add an account under Settings → Accounts";
-                let _ = reply.send(refusal(&panel, &control, why));
-                return true;
-            }
-            Ok(PageMessage::Panel { panel, control, .. }) if !self.own_page => {
-                let why = "refused: the request came from another web site";
                 let _ = reply.send(refusal(&panel, &control, why));
                 return true;
             }
@@ -988,6 +993,16 @@ async fn trigger(
 /// open; with accounts, `/api/` needs a session with a role high enough.
 async fn guard(State(api): State<Api>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
+    if foreign_refused(req.method(), &path) && !same_origin(req.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(Outcome {
+                ok: false,
+                message: "refused: the request came from another web site (behind a reverse proxy, pass on the Host header)".into(),
+            }),
+        )
+            .into_response();
+    }
     let token = auth::token_of(req.headers());
     let who = api.auth.who(token.as_deref());
     if auth::is_public(&path) {
@@ -1244,19 +1259,38 @@ mod starter_tests {
     use super::*;
 
     #[test]
-    fn only_our_own_page_counts_as_same_origin() {
-        let h = |origin: Option<&str>| {
+    fn requests_from_other_web_sites_are_told_apart() {
+        let ok = |list: &[(&'static str, &str)]| {
             let mut m = axum::http::HeaderMap::new();
-            m.insert(header::HOST, "shack:8737".parse().unwrap());
-            if let Some(o) = origin {
-                m.insert(header::ORIGIN, o.parse().unwrap());
+            m.insert("host", "shack:8737".parse().unwrap());
+            for (k, v) in list {
+                m.insert(*k, v.parse().unwrap());
             }
             same_origin(&m)
         };
-        assert!(h(None) && h(Some("http://shack:8737")));
+        // Not a browser, our page, our page behind a proxy.
+        assert!(ok(&[]));
+        assert!(ok(&[("origin", "http://shack:8737")]));
+        assert!(ok(&[
+            ("origin", "https://shack.example"),
+            ("sec-fetch-site", "same-origin")
+        ]));
         for o in ["http://evil.example", "http://shack:8080", "null"] {
-            assert!(!h(Some(o)), "{o}");
+            assert!(!ok(&[("origin", o)]), "{o}");
         }
+        for site in ["cross-site", "same-site"] {
+            assert!(!ok(&[("sec-fetch-site", site)]), "{site}");
+        }
+    }
+
+    #[test]
+    fn other_web_sites_cannot_change_or_listen() {
+        use axum::http::Method;
+        assert!(foreign_refused(&Method::POST, "/api/mappings/PTT"));
+        assert!(foreign_refused(&Method::PUT, "/api/state/x"));
+        assert!(foreign_refused(&Method::GET, "/api/ws"));
+        assert!(!foreign_refused(&Method::GET, "/api/state"));
+        assert!(!foreign_refused(&Method::GET, "/"));
     }
 
     #[test]

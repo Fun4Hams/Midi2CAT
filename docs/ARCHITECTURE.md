@@ -432,13 +432,16 @@ feedback:
 - On loss of a MIDI device while PTT is held, the bridge releases PTT.
 - Releasing a momentary button ends exactly what it keyed, also when SHIFT was
   let go first or a selector points to another radio by then.
+- A web site open in the same browser cannot press buttons, change anything or
+  open the live connection: requests whose `Sec-Fetch-Site` or `Origin` header
+  names another site are refused, with or without accounts. Scripts and home
+  automation send neither header and work as before.
 - Web panels (`shackhub-core/src/panel.rs`): always behind a login; without
   accounts in the profile their controls do nothing. Viewers only watch,
   operators operate, and keying the radio or running a `raw` command needs the
   account's TX right as well. Rights are looked up for every message. What a
   page keyed is released when its connection ends, when it sends nothing for
-  2 seconds, or when its account logs out or loses the right. Presses from a
-  page of another web site are refused. A button held on one page cannot be
+  2 seconds, or when its account logs out or loses the right. A button held on one page cannot be
   pressed on another, and a refused PTT never ends another transmission.
 
 ## 6. Configuration
