@@ -61,11 +61,24 @@ const panels = (() => {
   }
   function number(c, value) {
     if (typeof value !== "number") return value === undefined || value === null ? "–" : String(value);
-    if (c.unit === "dBm" && c.type === "meter") return sUnits(value);
+    if (c.unit === "dBm" && c.type.endsWith("meter")) return sUnits(value);
     const [lo, hi] = c.range || [0, 1];
     if (!c.range && !c.unit) return Math.round(value * 100) + " %";
     const digits = Math.abs(hi - lo) <= 10 ? 1 : 0;
     return value.toFixed(digits) + (c.unit ? " " + c.unit : "");
+  }
+
+  // Wheel travel to notches. Touchpads send many small moves; turning back
+  // starts afresh, so the first notch the other way always counts.
+  function onWheel(e, turn) {
+    let travel = 0;
+    e.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      if (travel * -ev.deltaY < 0) travel = 0;
+      travel -= ev.deltaY;
+      const n = Math.trunc(travel / 40);
+      if (n) { travel -= n * 40; turn(n, ev.target); }
+    }, { passive: false });
   }
 
   // ---------------------------------------------------------- controls
@@ -124,7 +137,7 @@ const panels = (() => {
     const head = el("div", "pc-head");
     head.append(el("span", "pc-label", c.label ?? id), value);
     e.append(head, track);
-    let last = {}, pos, sent = 0, timer = 0, hold = 0, drag = null, wheel = 0;
+    let last = {}, pos, sent = 0, timer = 0, hold = 0, drag = null;
     const draw = (p) => { if (p !== undefined) e.style.setProperty("--pos", p); };
     const fromBridge = () => {
       pos = last.pos;
@@ -171,12 +184,7 @@ const panels = (() => {
       for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) {
         track.addEventListener(t, () => { drag = null; if (!hold) fromBridge(); });
       }
-      e.addEventListener("wheel", (ev) => {
-        ev.preventDefault();
-        wheel -= ev.deltaY;
-        const n = Math.trunc(wheel / 40);
-        if (n) { wheel -= n * 40; turn(Math.max(-3, Math.min(3, n))); }
-      }, { passive: false });
+      onWheel(e, (n) => turn(Math.max(-3, Math.min(3, n))));
       track.addEventListener("keydown", (ev) => {
         const n = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[ev.key];
         if (n) { ev.preventDefault(); turn(n); }
@@ -185,6 +193,7 @@ const panels = (() => {
     return { el: e, show(s) { last = s; if (!drag && !hold) fromBridge(); } };
   }
 
+  const warnOf = (c) => c.warn ?? (c.unit === "dBm" ? -73 : Infinity);
   function meter(id, c) {
     const e = el("div", "pc pc-meter");
     const value = el("span", "pc-value", "–");
@@ -197,17 +206,156 @@ const panels = (() => {
       el: e,
       show(s) {
         e.style.setProperty("--pos", s.pos ?? 0);
+        e.classList.toggle("warn", s.value >= warnOf(c));
         value.textContent = number(c, s.value);
       },
     };
   }
 
+  // [position 0..1, text] of the numbers on a scale, and the small marks.
+  function scale(c) {
+    const [lo, hi] = c.range || [0, 1];
+    const at = (v) => (v - lo) / (hi - lo);
+    const inside = ([p]) => p > -1e-6 && p < 1 + 1e-6;
+    if (c.unit === "dBm") {
+      const big = [1, 3, 5, 7, 9].map((s) => [at(-127 + 6 * s), String(s)]);
+      for (const o of [20, 40, 60]) big.push([at(-73 + o), "+" + o]);
+      const small = [2, 4, 6, 8].map((s) => [at(-127 + 6 * s)]);
+      for (const o of [10, 30, 50]) small.push([at(-73 + o)]);
+      return { big: big.filter(inside), small: small.filter(inside) };
+    }
+    const percent = !c.range && !c.unit;
+    const [a, b] = lo < hi ? [lo, hi] : [hi, lo];
+    const raw = (b - a) / 5, ten = 10 ** Math.floor(Math.log10(raw));
+    const step = ten * [1, 2, 5, 10].find((k) => k * ten >= raw * 0.99);
+    const big = [], small = [];
+    for (let n = Math.ceil(a / step * 2 - 1e-6); n * step / 2 <= b + step * 1e-6; n++) {
+      const v = n * step / 2;
+      if (n % 2) small.push([at(v)]);
+      else big.push([at(v), String(+(percent ? v * 100 : v).toPrecision(6))]);
+    }
+    return { big, small };
+  }
+
+  // A needle over a scale, like the meter of a radio.
+  function analog(id, c) {
+    const NS = "http://www.w3.org/2000/svg", SPAN = 96, R = 104, X = 110, Y = 126;
+    const e = el("div", "pc pc-analog");
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "14 4 192 106");
+    const add = (tag, attrs, text) => {
+      const n = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (text !== undefined) n.textContent = text;
+      svg.append(n);
+      return n;
+    };
+    const point = (p, r) => {
+      const a = ((p - 0.5) * SPAN * Math.PI) / 180;
+      return [X + r * Math.sin(a), Y - r * Math.cos(a)].map((n) => n.toFixed(1));
+    };
+    const arc = (p, q, cls) => add("path", { class: cls,
+      d: `M${point(p, R - 16)}A${R - 16} ${R - 16} 0 0 1 ${point(q, R - 16)}` });
+    const [lo, hi] = c.range || [0, 1];
+    const w = Math.max(0, Math.min(1, (warnOf(c) - lo) / (hi - lo)));
+    arc(0, w, "arc");
+    if (w < 1) arc(w, 1, "arc red");
+    const red = (p) => (p > w - 1e-6 && w < 1 ? " red" : "");
+    const mark = (p, r) => {
+      const [x1, y1] = point(p, R - 16), [x2, y2] = point(p, r);
+      add("line", { class: "mark" + red(p), x1, y1, x2, y2 });
+    };
+    const { big, small } = scale(c);
+    for (const [p] of small) mark(p, R - 11);
+    for (const [p, t] of big) {
+      mark(p, R - 7);
+      const [x, y] = point(p, R + 4);
+      add("text", { class: red(p).trim(), x, y }, t);
+    }
+    const needle = add("line", { class: "needle", x1: X, y1: Y, x2: X, y2: Y - R + 12 });
+    needle.style.transformOrigin = `${X}px ${Y}px`;
+    const value = el("span", "pc-value", "–");
+    const foot = el("div", "pc-head");
+    foot.append(el("span", "pc-label", c.label ?? id), value);
+    e.append(svg, foot);
+    return {
+      el: e,
+      show(s) {
+        // Rests just below the scale.
+        const p = s.pos === undefined ? -0.03 : s.pos;
+        needle.style.transform = `rotate(${((p - 0.5) * SPAN).toFixed(2)}deg)`;
+        value.textContent = number(c, s.value);
+      },
+    };
+  }
+
+  // Every digit tunes by its own place: wheel over it, or swipe it up and
+  // down. A tap picks it for the + and − buttons and the arrow keys; without
+  // a picked digit those use the step of the mode.
   function frequency(id, c, ctx) {
     const e = el("div", "pc pc-frequency");
     const digits = el("div", "pc-digits", "–");
     e.append(digits);
-    let wheel = 0;
-    if (ctx.enabled && ctx.maps.length) {
+    const works = ctx.enabled && ctx.maps.length > 0;
+    const places = works && ctx.maps.some((m) => m.action && m.action.step);
+    let spans = [], picked = null, drag = null;
+    const pick = (place) => {
+      picked = place;
+      for (const s of spans) s.classList.toggle("picked", +s.dataset.place === picked && picked !== null);
+    };
+    const step = (n) => input(id, picked === null ? { turn: n } : { add: n * picked });
+    const placeOf = (t) => (places && t instanceof Element && t.closest("[data-place]") ? +t.dataset.place : null);
+    // At least 10 MHz places, so there is a digit to tune up to.
+    const layout = (n) => {
+      digits.textContent = "";
+      spans = [];
+      for (let i = n - 1; i >= 0; i--) {
+        const s = el("span");
+        s.dataset.place = 10 ** i;
+        spans.push(s);
+        digits.append(s);
+        if (i && i % 3 === 0) digits.append(el("em", "", "."));
+      }
+      digits.style.setProperty("--n", n + Math.floor((n - 1) / 3));
+      pick(picked);
+    };
+    if (places) {
+      e.classList.add("places");
+      digits.tabIndex = 0;
+      digits.setAttribute("role", "spinbutton");
+      digits.setAttribute("aria-label", c.label ?? "Frequency");
+      digits.title = "Wheel or swipe on a digit to tune it, click to pick it for + and −";
+      digits.addEventListener("pointerdown", (ev) => {
+        const place = placeOf(ev.target);
+        if (ev.button !== 0 || place === null) return;
+        digits.setPointerCapture(ev.pointerId);
+        drag = { place, y: ev.clientY, steps: 0 };
+      });
+      digits.addEventListener("pointermove", (ev) => {
+        if (!drag) return;
+        const n = Math.trunc((drag.y - ev.clientY) / 18);
+        if (n === drag.steps) return;
+        input(id, { add: (n - drag.steps) * drag.place });
+        drag.steps = n;
+        drag.moved = true;
+      });
+      digits.addEventListener("pointerup", () => {
+        if (drag && !drag.moved) pick(picked === drag.place ? null : drag.place);
+        drag = null;
+      });
+      for (const t of ["pointercancel", "lostpointercapture"]) digits.addEventListener(t, () => { drag = null; });
+      digits.addEventListener("keydown", (ev) => {
+        const i = spans.findIndex((s) => +s.dataset.place === picked);
+        if (ev.key === "ArrowUp") step(1);
+        else if (ev.key === "ArrowDown") step(-1);
+        else if (ev.key === "ArrowLeft") pick(+spans[i < 0 ? spans.length - 1 : Math.max(0, i - 1)].dataset.place);
+        else if (ev.key === "ArrowRight") pick(+spans[i < 0 ? 0 : Math.min(spans.length - 1, i + 1)].dataset.place);
+        else if (ev.key === "Escape") pick(null);
+        else return;
+        ev.preventDefault();
+      });
+    }
+    if (works) {
       const keys = el("div", "pc-keys");
       for (const [sign, by, what] of [["−", -1, "Down"], ["+", 1, "Up"]]) {
         const b = el("button", "", sign);
@@ -215,29 +363,40 @@ const panels = (() => {
         b.setAttribute("aria-label", what);
         let timer = 0;
         const stop = () => { clearTimeout(timer); timer = 0; };
-        const step = (wait) => { input(id, { turn: by }); timer = setTimeout(() => step(110), wait); };
+        const run = (wait) => { step(by); timer = setTimeout(() => run(110), wait); };
         b.addEventListener("pointerdown", (ev) => {
           if (ev.button !== 0) return;
           b.setPointerCapture(ev.pointerId);
           stop();
-          step(450);
+          run(450);
         });
         for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, stop);
-        b.addEventListener("click", (ev) => { if (ev.detail === 0) input(id, { turn: by }); });
+        b.addEventListener("click", (ev) => { if (ev.detail === 0) step(by); });
         b.addEventListener("contextmenu", (ev) => ev.preventDefault());
         keys.append(b);
       }
       e.append(keys);
-      e.addEventListener("wheel", (ev) => {
-        ev.preventDefault();
-        wheel -= ev.deltaY;
-        const n = Math.trunc(wheel / 40);
-        if (n) { wheel -= n * 40; input(id, { turn: Math.max(-10, Math.min(10, n)) }); }
-      }, { passive: false });
+      onWheel(e, (n, target) => {
+        const place = placeOf(target);
+        if (place === null) step(Math.max(-10, Math.min(10, n)));
+        else input(id, { add: Math.sign(n) * place });
+      });
     }
     return {
       el: e,
-      show(s) { digits.textContent = typeof s.value === "number" ? fmtFreq(s.value) : "–"; },
+      show(s) {
+        if (typeof s.value !== "number") { digits.textContent = "–"; spans = []; return; }
+        const hz = String(Math.max(0, Math.round(s.value)));
+        const n = Math.max(8, hz.length);
+        if (spans.length !== n) layout(n);
+        const text = hz.padStart(n, "0");
+        spans.forEach((d, i) => {
+          if (d.textContent !== text[i]) d.textContent = text[i];
+          d.classList.toggle("lead", i < n - hz.length);
+        });
+        digits.setAttribute("aria-valuenow", hz);
+        digits.setAttribute("aria-valuetext", fmtFreq(s.value) + " Hz");
+      },
     };
   }
 
@@ -258,7 +417,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, frequency, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, display, led };
 
   // ---------------------------------------------------------- drawing
   function rights(maps) {

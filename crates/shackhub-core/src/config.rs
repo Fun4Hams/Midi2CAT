@@ -289,6 +289,8 @@ pub enum PanelControlType {
     Led,
     /// Bar meter.
     Meter,
+    /// Meter with a needle and a scale.
+    AnalogMeter,
     /// Frequency display.
     Frequency,
 }
@@ -296,7 +298,10 @@ pub enum PanelControlType {
 impl PanelControlType {
     /// Whether it can be operated, or only shows something.
     pub fn is_input(self) -> bool {
-        !matches!(self, Self::Display | Self::Led | Self::Meter)
+        !matches!(
+            self,
+            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter
+        )
     }
 
     /// Whether a mapping may read it as this kind of control.
@@ -306,7 +311,7 @@ impl PanelControlType {
             Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
             Self::Fader => matches!(c, Control::Absolute { .. }),
             Self::Frequency => matches!(c, Control::Relative { .. }),
-            Self::Display | Self::Led | Self::Meter => false,
+            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter => false,
         }
     }
 }
@@ -329,6 +334,9 @@ pub struct PanelControl {
     /// Shown after the number, e.g. `W`. `dBm` on a meter shows S units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// Meters: the scale is red from this value on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warn: Option<f64>,
     /// The values at the two ends of a knob, fader or meter (default 0..1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(f64, f64)>,

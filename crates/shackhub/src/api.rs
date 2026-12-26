@@ -818,8 +818,10 @@ enum PageInput {
     Press(bool),
     /// Position of a fader or knob, 0..1.
     Value(f64),
-    /// Steps of a knob or a digit.
+    /// Steps of a knob.
     Turn(i32),
+    /// One digit of a number: ±10, ±1000 …
+    Add(f64),
 }
 
 /// One connected page. Dropping it (however the connection ended) releases
@@ -872,6 +874,7 @@ impl PanelPage {
                     PageInput::Press(p) => PanelInput::Press(p),
                     PageInput::Value(v) => PanelInput::Value(v),
                     PageInput::Turn(n) => PanelInput::Turn(n.clamp(-50, 50)),
+                    PageInput::Add(x) => PanelInput::Add(x),
                 },
                 reply: reply.clone(),
             },
@@ -1311,6 +1314,10 @@ mod starter_tests {
                 true,
             ),
             (r#"{"t":"panel","panel":"p","control":"c","turn":-3}"#, true),
+            (
+                r#"{"t":"panel","panel":"p","control":"c","add":1000}"#,
+                true,
+            ),
             (r#"{"t":"panel","panel":"p","control":"c"}"#, false),
         ] {
             assert_eq!(

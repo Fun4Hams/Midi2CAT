@@ -446,7 +446,8 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
 - **Panels:** operate the radio in the browser: frequency, mode, PTT, volume,
   drive and meters, on a PC, tablet or phone. ShackHub shows a ready-made
   panel for your radio; with several radios, a button switches between them.
-  The mouse wheel or + and − tune. PTT transmits while you hold it, and lets go
+  Turn the mouse wheel over a digit, or swipe it up and down, to tune by that
+  digit; + and − use the step of the mode, or a digit you clicked. PTT transmits while you hold it, and lets go
   when you release it, leave the page or lose the connection. The controls
   need a login (**Settings → Accounts**), and PTT an account that may
   transmit. Own panels are written in the profile for now, see
