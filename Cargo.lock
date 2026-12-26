@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "shackhub"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "shackhub-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "regex",
  "rustfft",
