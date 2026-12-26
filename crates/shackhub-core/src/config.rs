@@ -66,6 +66,9 @@ pub struct Profile {
     /// the band maps show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iaru_region: Option<u8>,
+    /// Login for looking up callsigns at QRZ.com.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qrz: Option<Qrz>,
     /// Which radio is connected to which port of an antenna switch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub antenna_ports: BTreeMap<String, AntennaPort>,
@@ -86,6 +89,17 @@ pub struct Profile {
     /// not in the file.
     #[serde(skip)]
     pub builtin_panel: Option<String>,
+}
+
+/// `qrz: { username: DL1ABC, password: "…" }`. Name and locator need a
+/// subscription there.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Qrz {
+    pub username: String,
+    /// Never serialized: no page needs it.
+    #[serde(skip_serializing)]
+    pub password: String,
 }
 
 /// A stored frequency: `FT8 20 m: { freq: 14074000, mode: DIGU, filter: 3000 }`.
@@ -397,6 +411,8 @@ pub enum PanelControlType {
     Audio,
     /// Sends this browser's microphone to a radio.
     Microphone,
+    /// A form that logs QSOs to Wavelog.
+    LogQso,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -418,6 +434,7 @@ impl PanelControlType {
                 | Self::AntennaSwitch
                 | Self::Audio
                 | Self::Microphone
+                | Self::LogQso
         )
     }
 
@@ -437,7 +454,8 @@ impl PanelControlType {
             | Self::AnalogMeter
             | Self::AntennaSwitch
             | Self::Audio
-            | Self::Microphone => false,
+            | Self::Microphone
+            | Self::LogQso => false,
         }
     }
 }
@@ -632,11 +650,17 @@ pub enum Endpoint {
     /// in `shackhub_core::logger`. `listen` is one address or a list; the
     /// default takes N1MM's broadcasts (12060) and rotor commands (12040).
     /// `my_locator` (e.g. JN58td) gives `last.bearing` / `entry.bearing`.
+    /// `listen: off` receives nothing. With `send_to` (`host:port`), a panel's `log_qso` control can send
+    /// QSOs to a logging program there.
     Logger {
         #[serde(default = "default_logger_listen")]
         listen: Surfaces,
         #[serde(default)]
         my_locator: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        send_to: Option<String>,
+        #[serde(default, skip_serializing_if = "LogFormat::is_n1mm")]
+        send_as: LogFormat,
     },
     /// DX cluster or Reverse Beacon Network over telnet (read only). Its
     /// spots appear in the spectrum of web panels. Keys are listed in
@@ -692,7 +716,8 @@ pub enum Endpoint {
     /// Wavelog: sends the frequency and mode of radios to one or more
     /// Wavelog accounts (API tokens, v1 or v2) and tunes a radio when
     /// Wavelog asks for it (QSY). Which radio goes to which account can be
-    /// changed at runtime through `assign.<radio>` (a comma list).
+    /// changed at runtime through `assign.<radio>` (a comma list). QSOs from
+    /// a panel's `log_qso` control go to any of the accounts, see `qso.rs`.
     Wavelog {
         /// The Wavelog address, e.g. `https://log.example.org`
         /// (`/index.php` is added when missing).
@@ -902,6 +927,24 @@ fn default_cluster_commands() -> Vec<String> {
 
 fn default_spot_age() -> u32 {
     30
+}
+
+/// How a logging program wants its QSOs, always over UDP.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// N1MM Logger+'s "Log" command around an ADIF record.
+    #[default]
+    N1mm,
+    /// The ADIF record alone, as WSJT-X's "N1MM Logger+ Broadcasts":
+    /// Log4OM, HRD Logbook and others.
+    Adif,
+}
+
+impl LogFormat {
+    fn is_n1mm(&self) -> bool {
+        *self == Self::N1mm
+    }
 }
 
 fn default_logger_listen() -> Surfaces {

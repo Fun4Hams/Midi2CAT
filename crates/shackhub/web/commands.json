@@ -1083,6 +1083,30 @@
 "kinds": [
 "wavelog"
 ]
+},
+{
+"key": "qso.waiting",
+"desc": "Wavelog: QSOs not sent yet (read only)",
+"values": "number",
+"kinds": [
+"wavelog"
+]
+},
+{
+"key": "qso.problem",
+"desc": "Wavelog: why QSOs are waiting; empty when all is well (read only)",
+"values": "text",
+"kinds": [
+"wavelog"
+]
+},
+{
+"key": "qso.last",
+"desc": "Wavelog: the last QSO logged (read only)",
+"values": "text",
+"kinds": [
+"wavelog"
+]
 }
 ],
 "tci": [

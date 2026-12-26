@@ -32,6 +32,8 @@ mod mic;
 mod mqtt_client;
 mod opus;
 mod probe;
+mod qrz_client;
+mod qso_store;
 mod rigctld_client;
 mod rigctld_server;
 mod rotctld_client;

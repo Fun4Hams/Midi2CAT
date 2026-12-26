@@ -121,6 +121,18 @@
         <span id="region-msg" class="msg"></span>
         <p class="muted small">The band plan is a recommendation. What you may use is in the rules of your country.</p>
       </div>
+      <div class="card wide admin-only" id="qrz-card">
+        <h2>QRZ.com</h2>
+        <p class="muted small">Fills in name and locator when you log a QSO from a panel, also without Wavelog. QRZ.com gives most of this only to accounts with an XML subscription.</p>
+        <form id="qrz-form" class="form-grid" autocomplete="off">
+          <label>User name at QRZ.com
+            <input name="username" autocomplete="off" spellcheck="false" maxlength="60"></label>
+          <label>Password
+            <input name="password" type="password" autocomplete="new-password" maxlength="200"></label>
+          <div class="btns"><button class="primary">Save and test</button><button type="button" id="qrz-remove" class="danger">Remove</button></div>
+        </form>
+        <span id="qrz-msg" class="msg"></span>
+      </div>
       <div class="card wide admin-only" id="ports-card">
         <h2>Antenna switches and PTT</h2>
         <p class="muted small">Tell ShackHub which radio is connected to which port of your antenna switches. It then doesn't switch a port while its radio transmits, and doesn't key the radio while its port is switching, whether you use a panel, a controller, an automation or a program. A radio's own PTT (microphone, foot switch) can't be blocked from here, so keep the switch's own lockout.</p>

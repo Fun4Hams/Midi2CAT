@@ -123,6 +123,8 @@ pub enum EndpointCmd {
         key: String,
         value: Value,
     },
+    /// For a Wavelog endpoint, from a page's QSO form.
+    Wavelog(crate::wavelog_client::Ask),
 }
 
 /// Where MIDI for a surface goes.
@@ -251,7 +253,7 @@ impl Generation {
         }
     }
 
-    fn start(profile: &Profile, ev_tx: &UnboundedSender<Event>, hub: &Hub) -> Self {
+    fn start(profile: &Profile, path: &Path, ev_tx: &UnboundedSender<Event>, hub: &Hub) -> Self {
         hub.reset_status(
             profile
                 .surfaces
@@ -350,7 +352,9 @@ impl Generation {
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
-                Endpoint::Logger { listen, my_locator } => tokio::spawn(crate::logger_client::run(
+                Endpoint::Logger {
+                    listen, my_locator, ..
+                } => tokio::spawn(crate::logger_client::run(
                     name, listen.0, my_locator, rx, ev,
                 )),
                 Endpoint::DxCluster {
@@ -391,6 +395,7 @@ impl Generation {
                             cat_url,
                             qsy_secret,
                             insecure,
+                            qsos: crate::qso_store::Store::beside(path),
                         },
                         rx,
                         ev,
@@ -580,7 +585,12 @@ impl Ctx {
             if let Some(g) = self.gen.take() {
                 g.stop();
             }
-            self.gen = Some(Generation::start(&profile, &self.ev_tx, &self.hub));
+            self.gen = Some(Generation::start(
+                &profile,
+                &self.path,
+                &self.ev_tx,
+                &self.hub,
+            ));
         }
         self.hub.clear_panels();
         panel_status(&profile, &self.hub);
@@ -665,7 +675,7 @@ async fn serve(
         ));
     }
 
-    let gen = Generation::start(&profile, &ev_tx, &hub);
+    let gen = Generation::start(&profile, &path, &ev_tx, &hub);
     panel_status(&profile, &hub);
     let mut ctx = Ctx {
         mtime: mtime(&path),
@@ -938,6 +948,14 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
         }
         ApiRequest::GetProfile(reply) => {
             let _ = reply.send(shackhub_core::default_panel::profile_json(engine.profile()));
+            Vec::new()
+        }
+        ApiRequest::Wavelog { endpoint, ask } => {
+            // Without the endpoint the question is dropped, and with it the
+            // way back: that tells the page.
+            if let Some(tx) = ctx.gen.as_ref().and_then(|g| g.endpoints.get(&endpoint)) {
+                let _ = tx.send(EndpointCmd::Wavelog(ask));
+            }
             Vec::new()
         }
         ApiRequest::Reload(_) => unreachable!("handled in the loop"),

@@ -269,9 +269,11 @@ no connection to the broker commands are dropped, not sent later.
 
 ## Contest loggers (`kind: logger`)
 
-N1MM Logger+ / DXLog.net XML broadcasts over UDP, read only. `listen` is one
+N1MM Logger+ / DXLog.net XML broadcasts over UDP; its keys are read only. `listen` is one
 address or a list (default `0.0.0.0:12060` for the broadcasts and
-`0.0.0.0:12040` for N1MM Rotor). `my_locator` gives the bearings.
+`0.0.0.0:12040` for N1MM Rotor). `my_locator` gives the bearings. `send_to`
+(`host:port`) and `send_as` (`n1mm` or `adif`) let a panel's `log_qso` control
+send QSOs to the program.
 
 | Key | From | Notes |
 |---|---|---|
@@ -309,6 +311,9 @@ endpoint itself:
 | `account.<name>.ok` | the last update to that account worked |
 | `cat_url.<radio>` | the QSY address of the radio, to enter in Wavelog for v2 keys |
 | `qsy` | the last QSY request, e.g. `ftx1 14074000 USB` |
+| `qso.waiting` | QSOs not sent to Wavelog yet |
+| `qso.problem` | why QSOs are waiting, empty when all is well |
+| `qso.last` | the last QSO logged, e.g. `DL1ABC 20m SSB` |
 
 What is sent, per radio: `rx1.vfo.a.freq` as `frequency` and `rx1.mode` as
 `mode` (DIGU → PKTUSB, DIGL → PKTLSB, CWR → CW, SAM → AM, …). With `split`

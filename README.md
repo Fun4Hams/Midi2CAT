@@ -7,7 +7,7 @@ ShackHub (formerly Midi2CAT) is a standalone bridge between physical MIDI
 controllers, radios and the devices around them. It maps any MIDI input to any radio command (TCI, Hamlib rigctld,
 Kenwood/Thetis/Yaesu CAT and Icom CI-V over TCP or serial, Hamlib rotctld
 for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call,
-reports radios to Wavelog, and
+reports radios to Wavelog and logs QSOs there, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
@@ -288,8 +288,7 @@ HTTP, macro), except `step`. An automation can never transmit: keys such as
 ## Contest loggers (N1MM Logger+, DXLog.net)
 
 A `logger` endpoint listens for the UDP broadcasts of N1MM Logger+ (and
-DXLog.net, which sends the same format). It only reads; nothing is sent to
-the logger. It gives the radio state as the logger sees it (`radio1.freq`,
+DXLog.net, which sends the same format). It gives the radio state as the logger sees it (`radio1.freq`,
 `radio1.mode`, `radio1.running` for run or S&P, …), the call being entered
 (`entry.call`, `entry.grid`), the last logged QSO (`last.call`, `last.band`,
 …), the number of QSOs logged since the start (`qsos`) and, with your
@@ -312,6 +311,32 @@ computer running ShackHub with port 12060. For the rotor, point N1MM Rotor at
 port 12040. Several programs on one computer can listen to the same port.
 `examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
 and the call, QSO count and heading on its display.
+
+### Send QSOs to a logging program
+
+With `send_to`, the panel control **Log QSO** (see [Log a QSO](#log-a-qso))
+also sends QSOs to a logging program, beside Wavelog or without it. Each
+program has a checkbox in the form.
+
+```yaml
+endpoints:
+  n1mm:   { kind: logger, send_to: "192.168.1.20:2333" }
+  log4om: { kind: logger, listen: off, send_to: "192.168.1.21:2333", send_as: adif }
+```
+
+| Program | `send_as` | In the program |
+|---|---|---|
+| N1MM Logger+ | `n1mm` (default) | Configure Ports… → WSJT/JTDX Setup: enable the UDP settings, port 2333 |
+| Log4OM | `adif` | an inbound UDP connection of type ADIF, port 2333 |
+| HRD Logbook | `adif` | QSO Forwarding: receive WSJT-X QSOs, port 2333 |
+| DXLog.net | `adif` | Options → Broadcast → Receive broadcasts, with the same port; only for contests with the locator as the only exchange, and DXpedition logs |
+
+`listen: off` is for a program ShackHub only sends to. These programs do not
+confirm a QSO: ShackHub notices when no program listens on the port of a
+computer that is on, and then keeps the form filled in, but not when a program
+ignores the QSO or the computer is off. So check that the first one arrives.
+Letters such as ü become ue. This was built after the programs' descriptions
+and is not yet tested with the programs themselves.
 
 ## DX cluster spots
 
@@ -386,6 +411,8 @@ several Wavelog accounts at once:
   `assign.<radio>` (a comma list). The Overview shows each account as a
   button to switch it on or off; a controller button, an automation or MQTT can
   set it too.
+- **Logging.** The **Log QSO** control of a [web panel](#web-panels) puts a
+  QSO into Wavelog, see [below](#log-a-qso).
 
 ```yaml
 endpoints:
@@ -395,7 +422,7 @@ endpoints:
     kind: wavelog
     url: https://log.example.org          # /index.php is added
     accounts:
-      dl1abc: { token: wl2_xxxxxxxx }      # API v2 key (radio:write scope)
+      dl1abc: { token: wl2_xxxxxxxx }      # API v2 key (scopes: see below)
       club:   { token: 0123456789abcdef }  # API v1 key (read+write)
     radios:
       ftx1:   { accounts: [dl1abc], name: "FTX-1", power: "= {radio.ftx1.tx.power}" }
@@ -413,7 +440,8 @@ mappings:   # a button moves the FTX-1 between the two accounts
 Both Wavelog APIs work, chosen by the key: `wl2_…` keys use API v2 (token in
 the Authorization header), other keys API v1, like WaveLogGate. **Test
 connection** in the Devices tab checks every key: a v1 key needs read+write
-rights, a v2 key the `radio:write` scope.
+rights, a v2 key the `radio:write` scope. To log QSOs, a v2 key also needs
+`qso:write`, `station:read` and `lookup:read`; the test names what is missing.
 
 For QSY, Wavelog's page in your browser calls `<cat_url>/<Hz>/<mode>`, where
 `cat_url` is stored with each radio in Wavelog. ShackHub answers on
@@ -427,6 +455,40 @@ path. An HTTPS Wavelog page may not call plain `http://` on another
 computer; serve the QSY port through your reverse proxy with HTTPS (see
 below) in that case. A QSY never transmits: it only sets the frequency and
 the mode.
+
+### Log a QSO
+
+Add the control **Log QSO** to a panel and choose the radio it is for. The
+radio must be listed in the `wavelog` endpoint. You type the call and the
+reports; ShackHub adds frequency, band, mode, power and the time in UTC.
+
+- **While you type the call**, ShackHub asks Wavelog for the name, locator and
+  country, and shows whether you worked the station before. When you leave the
+  field, Wavelog also asks its callbook: HamQTH, or QRZ.com and others if you
+  set them up in Wavelog's `config.php` (`$config['callbook'] = 'qrz';` with
+  `qrz_username` and `qrz_password`).
+- **Station location** lists all locations of all your Wavelog accounts. The
+  browser remembers your choice for each radio.
+- **Mode** is taken from the radio. For a data mode the radio does not say
+  which one it is, so choose FT8, RTTY and so on yourself.
+- **Time:** the QSO begins when you type the call and ends when you log it.
+- **When Wavelog cannot be reached**, the QSO waits in ShackHub, also over a
+  restart, and is sent as soon as Wavelog answers again. The button
+  **waiting** shows these QSOs, with the reason, to try again or delete. They
+  are kept in a file next to the profile, `<profile name>.qsos.json`.
+- **Open Wavelog** opens Wavelog's own entry page in a new tab with the call
+  filled in.
+
+ShackHub can also ask QRZ.com itself, for what Wavelog does not know or when you
+log without Wavelog. Enter your login under **Settings → QRZ.com**, or as
+`qrz: { username: DL1ABC, password: "…" }` in the profile. QRZ.com gives most
+data only to accounts with an XML subscription. For a call such as
+`EA8/DL1ABC/P` only the name is filled in.
+
+Other logging programs, such as N1MM Logger+ and Log4OM, can get the QSO too,
+see [Send QSOs to a logging program](#send-qsos-to-a-logging-program).
+
+Logging needs the role operator or admin.
 
 ### Switching something over HTTP
 
@@ -658,6 +720,7 @@ changes until you press **Save**.
 - **Antenna switch:** radios against antennas, for any number of both; a click
   connects. An antenna goes to one radio at a time. Add the switch under
   **Devices** first, see [Antenna switches](#antenna-switches).
+- **Log QSO:** logs a contact in Wavelog, N1MM Logger+, Log4OM and others, see [Log a QSO](#log-a-qso).
 
 ### Receive audio
 

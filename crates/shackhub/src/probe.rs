@@ -45,8 +45,10 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
-        Endpoint::Logger { listen, .. } => logger_udp(&listen.0),
         Endpoint::DxCluster { address, .. } => dx_cluster(address).await,
+        Endpoint::Logger {
+            listen, send_to, ..
+        } => logger_udp(&listen.0, send_to.as_deref()).await,
         Endpoint::RigctldServer { listen, .. } => rigctld_server(listen).await,
         Endpoint::Wavelog {
             url,
@@ -280,7 +282,18 @@ async fn wavelog(
                     })
                     .unwrap_or_default();
                 if scopes.iter().any(|s| s == "radio:write") {
-                    Ok(format!("{name} (v2)"))
+                    let missing: Vec<&str> = ["qso:write", "station:read", "lookup:read"]
+                        .into_iter()
+                        .filter(|r| !scopes.iter().any(|s| s == r))
+                        .collect();
+                    if missing.is_empty() {
+                        Ok(format!("{name} (v2)"))
+                    } else {
+                        Ok(format!(
+                            "{name} (v2; to log QSOs it also needs {})",
+                            missing.join(", ")
+                        ))
+                    }
                 } else {
                     Err(format!(
                         "account {name}: the token lacks the radio:write scope"
@@ -324,8 +337,18 @@ async fn dx_cluster(address: &str) -> Result<ProbeResult, String> {
     ))
 }
 
-/// A logger only sends: check that its UDP ports can be opened.
-fn logger_udp(listen: &[String]) -> Result<ProbeResult, String> {
+/// UDP only: check that the ports to listen on can be opened, and that the
+/// address for QSOs is known. No test QSO: it would end up in the log.
+async fn logger_udp(listen: &[String], send_to: Option<&str>) -> Result<ProbeResult, String> {
+    if let Some(to) = send_to {
+        let _known = tokio::net::lookup_host(to)
+            .await
+            .map_err(|e| format!("'{to}' does not work as address:port to send QSOs to: {e}"))?;
+        if listen == ["off"] {
+            let says = format!("ready to send QSOs to {to}; log one to see if it arrives");
+            return Ok(ok(says, None));
+        }
+    }
     if listen.is_empty() {
         return Err("no UDP address to listen on".into());
     }

@@ -447,6 +447,9 @@ AG_KEYS = [
     ('account.<name>.ok', 'Wavelog: the last update to this account worked (read only)', 'true/false', ['wavelog']),
     ('cat_url.<radio>', 'Wavelog: the QSY address of this radio, to enter in Wavelog for v2 keys (read only)', 'URL', ['wavelog']),
     ('qsy', 'Wavelog: the last QSY request from Wavelog (read only)', 'e.g. ftx1 14074000 USB', ['wavelog']),
+    ('qso.waiting', 'Wavelog: QSOs not sent yet (read only)', 'number', ['wavelog']),
+    ('qso.problem', 'Wavelog: why QSOs are waiting; empty when all is well (read only)', 'text', ['wavelog']),
+    ('qso.last', 'Wavelog: the last QSO logged (read only)', 'text', ['wavelog']),
 ]
 
 
