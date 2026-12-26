@@ -443,6 +443,14 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
 
 - **Overview:** connections of surfaces and endpoints, the radio's
   frequency, mode and TX state, recent messages.
+- **Panels:** operate the radio in the browser: frequency, mode, PTT, volume,
+  drive and meters, on a PC, tablet or phone. ShackHub shows a ready-made
+  panel for your radio; with several radios, a button switches between them.
+  The mouse wheel or + and − tune. PTT transmits while you hold it, and lets go
+  when you release it, leave the page or lose the connection. The controls
+  need a login (**Settings → Accounts**), and PTT an account that may
+  transmit. Own panels are written in the profile for now, see
+  [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
 - **Devices:** your controllers and radios, each with its connection state
   and, when it is not connected, the reason (for example the MIDI ports that
   were found, or the host address to set on an X-Touch in Xctl mode).

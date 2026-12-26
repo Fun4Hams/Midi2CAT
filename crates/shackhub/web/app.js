@@ -29,6 +29,7 @@ function showTab(name) {
   if (name === "commands") renderCommands();
   if (name === "devices") loadDevicePorts();
   if (name === "settings") { loadServer(); loadUsers(); }
+  panels.shown(name === "panels");
 }
 
 // ---------------------------------------------------------------- api
@@ -61,6 +62,7 @@ async function checkLogin() {
   } else who.classList.add("hidden");
   if (r.data.auth && !r.data.user) { showLogin(); return false; }
   $("#login").classList.add("hidden");
+  panels.update();
   return true;
 }
 function showLogin() {
@@ -95,6 +97,7 @@ function connect() {
   ws.onopen = () => setConn(true);
   ws.onclose = () => {
     setConn(false);
+    panels.offline();
     // A login that ended (logout elsewhere, password changed) closes it too.
     setTimeout(async () => { if (await checkLogin()) connect(); }, 1500);
   };
@@ -122,6 +125,13 @@ function onEvent(ev) {
       (ev.logs || []).forEach((l) => (typeof l === "string" ? miniLog(l) : miniLog(l.text, l.at)));
       renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices();
       renderSelector();
+      panels.hello(ev.panels || {});
+      break;
+    case "panel":
+      panels.show(ev.panel, ev.control, ev.show);
+      break;
+    case "refused":
+      panels.refused(ev.control, ev.message);
       break;
     case "state":
       app.state.set(ev.key, ev.value);
@@ -173,6 +183,7 @@ async function refreshProfile() {
   if (s.ok) { app.status = s.data; renderStatus(); }
   renderDevices();
   renderSelector();
+  panels.update();
 }
 
 // ---------------------------------------------------------------- overview

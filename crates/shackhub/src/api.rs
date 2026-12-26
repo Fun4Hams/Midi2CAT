@@ -117,6 +117,10 @@ pub async fn serve(
             get(|| async { static_file("text/javascript", APP_JS) }),
         )
         .route(
+            "/panels.js",
+            get(|| async { static_file("text/javascript", PANELS_JS) }),
+        )
+        .route(
             "/style.css",
             get(|| async { static_file("text/css", STYLE_CSS) }),
         )
@@ -277,6 +281,7 @@ async fn put_server(State(api): State<Api>, Json(body): Json<ServerBody>) -> imp
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
+const PANELS_JS: &str = include_str!("../web/panels.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Command reference, built by tools/build_catalog.py.
 const COMMANDS_JSON: &str = include_str!("../web/commands.json");
