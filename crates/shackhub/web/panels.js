@@ -98,7 +98,7 @@ const panels = (() => {
   }
   const input = (control, what) => send({ t: "panel", panel: name, control, ...what });
   function letGo() {
-    for (const release of [...held.values()]) release();
+    for (const release of [...held.values(), ...down.values()]) release();
     down.clear();
   }
   const onScreen = () => visible && !document.hidden;
@@ -134,6 +134,22 @@ const panels = (() => {
     }, { passive: false });
   }
 
+  // Keys that turn a control up and down; `repeat`: again while held.
+  function stepKeys(c, ctx, turn, repeat = true) {
+    // Never for transmitting: only a button lets go of it with the key.
+    if (!ctx.enabled || ctx.tx) return [];
+    return [[c.key_up, 1], [c.key_down, -1]].filter(([k]) => k).map(([k, by]) => {
+      let timer = 0;
+      const run = (wait) => { turn(by); if (repeat) timer = setTimeout(() => run(110), wait); };
+      return { name: k.toLowerCase(), press: () => run(450), release: () => clearTimeout(timer) };
+    });
+  }
+  const KEY_SIGNS = { arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", pageup: "PgUp", pagedown: "PgDn" };
+  function keyTag(c) {
+    const keys = [c.hotkey, c.key_down, c.key_up].filter(Boolean).map((k) => KEY_SIGNS[k.toLowerCase()] ?? k);
+    return keys.length ? [el("kbd", "pc-key", keys.join(" "))] : [];
+  }
+
   // ---------------------------------------------------------- controls
   function button(id, c, ctx) {
     const e = el("button", "pc pc-button");
@@ -165,10 +181,10 @@ const panels = (() => {
       e.addEventListener("click", (ev) => { if (ev.detail === 0 && !ctx.tx) { press(); release(); } });
     }
     e.addEventListener("contextmenu", (ev) => ev.preventDefault());
-    if (c.hotkey) e.append(el("kbd", "pc-key", c.hotkey));
+    e.append(...keyTag(c));
     return {
       el: e,
-      hotkey: ctx.enabled && c.hotkey ? { name: c.hotkey.toLowerCase(), press, release } : null,
+      hotkeys: ctx.enabled && c.hotkey ? [{ name: c.hotkey.toLowerCase(), press, release }] : [],
       show(s) {
         // A button with a state has it in its color; on/off need no words.
         const plain = typeof s.value === "boolean" && /^(on|off|true|false)$/i.test(s.text ?? "");
@@ -254,7 +270,8 @@ const panels = (() => {
         if (n) { ev.preventDefault(); turn(n); }
       });
     }
-    return { el: e, show(s) { last = s; if (!drag && !hold) fromBridge(); } };
+    head.append(...keyTag(c));
+    return { el: e, hotkeys: stepKeys(c, ctx, turn), show(s) { last = s; if (!drag && !hold) fromBridge(); } };
   }
 
   const warnOf = (c) => c.warn ?? (c.unit === "dBm" ? -73 : Infinity);
@@ -446,8 +463,10 @@ const panels = (() => {
         else input(id, { add: Math.sign(n) * place });
       });
     }
+    e.append(...keyTag(c));
     return {
       el: e,
+      hotkeys: works ? stepKeys(c, ctx, step) : [],
       show(s) {
         if (typeof s.value !== "number") { digits.textContent = "–"; spans = []; return; }
         const hz = String(Math.max(0, Math.round(s.value)));
@@ -472,6 +491,15 @@ const panels = (() => {
     const e = el("div", "pc pc-selector");
     const label = el("span", "pc-label", c.label ?? id);
     const choose = (i) => input(id, { choose: list[i] });
+    // Keys go round. Quick presses count on before the radio has answered.
+    let now = -1, ahead = -1, timer = 0;
+    const hotkeys = list.length ? stepKeys(c, ctx, (by) => {
+      const from = ahead >= 0 ? ahead : now;
+      ahead = from < 0 ? (by > 0 ? 0 : list.length - 1) : (from + by + list.length) % list.length;
+      clearTimeout(timer);
+      timer = setTimeout(() => { ahead = -1; }, 700);
+      choose(ahead);
+    }, false) : [];
     e.setAttribute("role", "group");
     e.setAttribute("aria-label", c.label ?? id);
     if (longest * 9 + 10 > (w * ctx.cell) / per) {
@@ -479,11 +507,15 @@ const panels = (() => {
       pick.setAttribute("aria-label", c.label ?? id);
       names.forEach((n, i) => { const o = el("option", "", n); o.value = i; pick.append(o); });
       pick.disabled = !ctx.enabled;
-      let now = -1;
-      pick.addEventListener("change", () => { const i = pick.selectedIndex; pick.selectedIndex = now; choose(i); });
+      // Chosen with the mouse, the list must not keep the keyboard: the
+      // panel's keys (PTT) would do nothing.
+      let mouse = false;
+      pick.addEventListener("pointerdown", () => { mouse = true; });
+      pick.addEventListener("keydown", () => { mouse = false; });
+      pick.addEventListener("change", () => { const i = pick.selectedIndex; pick.selectedIndex = now; choose(i); if (mouse) pick.blur(); });
       e.classList.add("listed");
-      e.append(label, pick);
-      return { el: e, show(s) { now = s.choice ?? -1; pick.selectedIndex = now; } };
+      e.append(label, pick, ...keyTag(c));
+      return { el: e, hotkeys, show(s) { now = s.choice ?? -1; pick.selectedIndex = now; } };
     }
     const box = el("div", "pc-choices");
     box.style.setProperty("--per", per);
@@ -497,10 +529,12 @@ const panels = (() => {
     });
     e.title = c.label ?? id;
     if (w - per * 0.7 >= 1) e.append(label);
-    e.append(box);
+    e.append(box, ...keyTag(c));
     return {
       el: e,
+      hotkeys,
       show(s) {
+        now = s.choice ?? -1;
         all.forEach((b, i) => { b.classList.toggle("on", i === s.choice); b.setAttribute("aria-pressed", i === s.choice); });
       },
     };
@@ -1126,8 +1160,8 @@ const panels = (() => {
   const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
-  // A control can have a key of its own (`hotkey`). It works while the panel
-  // is on screen and nothing is being typed, and is held like a button.
+  // Controls can have keys of their own (`hotkey`, `key_up`, `key_down`).
+  // They work while the panel is on screen and nothing is being typed.
   const down = new Map(); // physical key -> function that lets go
   window.addEventListener("keydown", (ev) => {
     if (ev.ctrlKey || ev.altKey || ev.metaKey) { // the release may never arrive
@@ -1138,7 +1172,7 @@ const panels = (() => {
     if (ev.defaultPrevented || !onScreen() || !online || editor) return;
     if (ev.target.closest?.("input, select, textarea, [contenteditable]")) return;
     const name = ev.key === " " ? "space" : ev.key.toLowerCase();
-    const k = [...views.values()].map((v) => v.hotkey).find((h) => h?.name === name);
+    const k = [...views.values()].flatMap((v) => v.hotkeys || []).find((h) => h.name === name);
     if (!k) return;
     ev.preventDefault();
     if (ev.repeat || down.has(ev.code)) return;

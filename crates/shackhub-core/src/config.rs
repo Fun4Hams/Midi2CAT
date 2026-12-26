@@ -470,6 +470,12 @@ pub struct PanelControl {
     /// browsers call it, in lower case: `space`, `f1`, `a`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// Frequency, knobs, faders and selectors: the keys that turn it up (or
+    /// to the next choice) and down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_up: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_down: Option<String>,
     /// Antenna switches: the radios.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<SwitchRow>,
@@ -1605,10 +1611,25 @@ impl Profile {
                 if !p.names.is_empty() && p.names.len() != p.choices.len() {
                     errors.push(format!("{label}: `names` needs one name for each choice"));
                 }
-                if let Some(k) = &p.hotkey {
-                    if !matches!(p.kind, PanelControlType::Button | PanelControlType::Switch) {
-                        errors.push(format!("{label}: only buttons and switches have a hotkey"));
-                    }
+                if p.hotkey.is_some()
+                    && !matches!(p.kind, PanelControlType::Button | PanelControlType::Switch)
+                {
+                    errors.push(format!("{label}: only buttons and switches have a hotkey"));
+                }
+                if (p.key_up.is_some() || p.key_down.is_some())
+                    && !matches!(
+                        p.kind,
+                        PanelControlType::Frequency
+                            | PanelControlType::Knob
+                            | PanelControlType::Fader
+                            | PanelControlType::Selector
+                    )
+                {
+                    errors.push(format!(
+                        "{label}: only frequency, knob, fader and selector have key_up and key_down"
+                    ));
+                }
+                for k in [&p.hotkey, &p.key_up, &p.key_down].into_iter().flatten() {
                     if let Some(other) = keys.insert(k.to_lowercase(), c) {
                         errors.push(format!("{label}: hotkey {k} already belongs to '{other}'"));
                     }

@@ -552,6 +552,11 @@ feedback:
             bad("a: { type: button, at: [0, 0], hotkey: F1 }, b: { type: button, at: [1, 0], hotkey: f1 }")
                 .contains("already belongs to 'a'")
         );
+        assert!(bad("a: { type: button, at: [0, 0], key_up: a }").contains("only frequency"));
+        assert!(
+            bad("a: { type: knob, at: [0, 0], key_up: a, key_down: b }, b: { type: button, at: [1, 0], hotkey: b }")
+                .contains("already belongs to 'a'")
+        );
     }
 
     #[test]

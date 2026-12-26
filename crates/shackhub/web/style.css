@@ -262,7 +262,7 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc.locked { cursor: not-allowed; }
 .pc.locked .pc-track { cursor: not-allowed; opacity: .55; }
 .pc-button.locked:not(.on) { opacity: .6; }
-.pc-frequency { flex-direction: row; align-items: center; justify-content: space-between; }
+.pc-frequency { position: relative; flex-direction: row; align-items: center; justify-content: space-between; }
 .pc-digits { flex: 1; min-width: 0; color: var(--c); --n: 10; font: 600 clamp(16px, calc(118cqw / var(--n)), 84px)/1 var(--mono); white-space: nowrap; }
 .pc-digits span, .pc-digits em { display: inline-block; font-style: normal; border-radius: .12em; padding: .22em 0; }
 .pc-digits em { opacity: .5; }
@@ -358,6 +358,10 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-memories .bad { color: var(--bad); }
 .pc-button { position: relative; }
 .pc-key { display: none; position: absolute; right: 6px; top: 6px; font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.pc-head .pc-key { position: static; order: 1; margin-left: 10px; }
+.pc-head:has(.pc-key) .pc-value { margin-left: auto; }
+.pc-frequency .pc-key { right: 66px; }
+.pc-selector .pc-key { position: static; align-self: center; }
 .pc-button.on .pc-key { color: #fff; border-color: rgba(255, 255, 255, .5); }
 @media (hover: hover) { .pc-key { display: block; } }
 .pc-display { align-items: center; }
