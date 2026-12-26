@@ -666,6 +666,18 @@ const panelEditor = (() => {
       s.append(l);
     }
 
+    if (c.type === "audio" || c.type === "microphone") {
+      const pick = el("select");
+      for (const [v, t] of [["", "Automatic"], ["opus", "Opus, little data"], ["full", "Uncompressed"]]) {
+        const o = el("option", "", t);
+        o.value = v;
+        pick.append(o);
+      }
+      pick.value = c.codec || "";
+      pick.addEventListener("change", () => edit("codec", () => setOr(c, "codec", pick.value || undefined)));
+      s.append(field("Sound", pick, "Automatic: Opus over the network if the browser has it, uncompressed on this computer"));
+    }
+
     if (c.type === "spectrum") {
       const m = el("input");
       m.type = "checkbox";

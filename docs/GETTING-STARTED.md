@@ -118,7 +118,7 @@ it.
 
 - [README](../README.md): several radios, sync, formulas, band
   automations, loggers, Wavelog, HTTP and smart-home switches, accounts,
-  HTTPS.
+  remote access with HTTPS.
 - [COMMANDS.md](COMMANDS.md): every key, and how to add your own commands.
 - [CONTROLLERS.md](CONTROLLERS.md): controllers and their profiles.
 - [examples/](../examples): complete profiles to start from.

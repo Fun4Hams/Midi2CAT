@@ -68,8 +68,6 @@ those are not tested on hardware yet. Reports welcome.
 
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
-- 1.2: Opus audio, which needs far less bandwidth, for remote operation, and
-  HTTPS, which phones and tablets need to use their microphone.
 - Later: Rhai scripts (`script:` in a profile only logs a note today).
 
 Radio drivers are not ShackHub's focus: for a
@@ -525,10 +523,15 @@ allowed. The accounts are stored in the profile with Argon2 password hashes
 lasts 12 hours after the last use; a password change or removal ends the
 account's other sessions.
 
-### HTTPS with a reverse proxy
+### Remote access and HTTPS
 
-ShackHub itself speaks plain HTTP. For HTTPS, put a reverse proxy in front;
-the page uses relative addresses only, so it also works on a subpath. nginx:
+ShackHub itself speaks plain HTTP. Over HTTPS browsers also allow the
+microphone on phones and tablets, use Opus for audio and keep the screen on.
+Add accounts first: whoever reaches the page can otherwise operate the radio.
+Never forward ShackHub's port 8737 to the internet.
+
+**With a reverse proxy** and a certificate of your own. The page uses relative
+addresses only, so it also works on a subpath. nginx:
 
 ```nginx
 location /shackhub/ {
@@ -536,7 +539,7 @@ location /shackhub/ {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;   # the live updates use a WebSocket
     proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;        # with the port, if it is not 443
     proxy_read_timeout 1h;
 }
 ```
@@ -544,6 +547,32 @@ location /shackhub/ {
 Caddy: `handle_path /shackhub/* { reverse_proxy 127.0.0.1:8737 }`. Keep
 ShackHub on `127.0.0.1` then, so only the proxy reaches it, and add accounts:
 the proxy makes the UI reachable from wherever the proxy is.
+
+If the page loads but stays *offline* at the top right, the proxy does not pass
+on the WebSocket (`Upgrade`) or the `Host` header.
+
+**Without a proxy of your own**, Tailscale does it: a private network between your own devices. No port has to
+be opened, and the certificate comes with it:
+
+1. Install [Tailscale](https://tailscale.com/download) on the ShackHub computer
+   and on the phone, tablet or laptop, with the same account.
+2. On the ShackHub computer, run
+
+   ```sh
+   tailscale serve --bg 8737
+   ```
+
+   The first time it may ask you to allow HTTPS for your network. It then
+   shows the address, `https://<computer>.<network>.ts.net`, and still works
+   after a restart. ShackHub can stay on *This computer only*.
+   If a Mac does not know the command, use
+   `/Applications/Tailscale.app/Contents/MacOS/Tailscale` instead of
+   `tailscale`.
+3. Open that address on the other device and log in.
+
+`tailscale serve status` shows what is served, `tailscale serve reset` ends
+all of it. Do not use `tailscale funnel`: that opens the page to the whole
+internet.
 
 ## Web panels
 
@@ -589,7 +618,7 @@ changes until you press **Save**.
 - **Selector:** band, mode, radio or anything else with several choices.
   Choosing a band returns to the frequency and mode you last used on it.
 - **Spectrum** with waterfall, for radios connected over TCI (such as
-  Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads the
+  Thetis): click a signal to tune, the slider zooms. ShackHub reads the
   signal only while a page shows it, at the sample rate set in the SDR
   software.
 - **Receive audio:** press **Listen** to hear the radio in the browser, see
@@ -645,13 +674,24 @@ Talk into the microphone of the computer you have the panel open on. The
 
 - Browsers allow the microphone only on the computer ShackHub runs on
   (`http://localhost:8737`), or over HTTPS. ShackHub has no HTTPS of its own
-  yet, so phones and tablets need a reverse proxy that adds it.
+  yet; [Remote access and HTTPS](#remote-access-and-https) shows two ways to
+  add it. On a phone, add the control to the phone layout in the editor.
 - The account needs the TX right. One page at a time can have its microphone on
   for a radio.
 - If the page, the network or the microphone drops out while you talk, PTT is
   released after at most two seconds.
 - Your microphone is not used when another page or program (WSJT-X, MQTT)
   keys the radio.
+
+### Audio over a slow connection
+
+Over [HTTPS](#remote-access-and-https), audio is compressed with Opus in both directions: about 26 kbit/s
+instead of 390 (receive) and 770 (transmit). This needs Chrome or Edge 94,
+Firefox 130 (not on Android) or Safari 26, or newer; others get the
+uncompressed sound. Without HTTPS browsers offer no Opus. On the ShackHub
+computer itself the sound stays uncompressed. To choose yourself, set **Sound**
+of the **Receive audio** or **Microphone** control in the panel editor to *Opus*
+or *Uncompressed*.
 
 ### Antenna switches
 

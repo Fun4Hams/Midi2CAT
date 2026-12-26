@@ -679,12 +679,13 @@ const panels = (() => {
     const head = el("div", "pc-head"), value = el("span", "pc-value"), says = el("p", "pc-empty", "Waiting for the radio's signal");
     const zoomed = el("span", "pc-says"), tools = el("span", "pc-zoom");
     const box = el("div", "pc-scope"), line = el("canvas"), fall = el("canvas"), band = el("i"), needle = el("b"), marks = el("div", "pc-ticks");
-    const out = el("button", "small", "−"), into = el("button", "small", "+");
-    for (const [b, t, n] of [[out, "Show more", 1], [into, "Show less, but larger", -1]]) {
-      b.type = "button"; b.title = t; b.setAttribute("aria-label", t);
-      b.addEventListener("click", () => zoom(n));
-    }
-    tools.append(zoomed, out, into);
+    // Left: everything the radio sends, right: 2 kHz.
+    const slide = el("input");
+    Object.assign(slide, { type: "range", min: 0, max: 100, step: 1, title: "Zoom" });
+    slide.setAttribute("aria-label", "Zoom");
+    slide.addEventListener("input", () => zoom(Number(slide.value)));
+    slide.addEventListener("dblclick", () => { slide.value = 0; zoom(0); });
+    tools.append(zoomed, el("span", "pc-says", "Zoom"), slide);
     head.append(el("span", "pc-label", c.label ?? id), value, tools);
     box.append(line, fall, band, needle, says);
     e.append(head, box, marks);
@@ -694,10 +695,10 @@ const panels = (() => {
     let at, view = null, full = null, smooth = null, floor = null, top = null, hover = null, colors = null, from = "", center;
 
     const span = () => zooms[id] ?? 0;
-    function zoom(n) {
-      const all = full ? full[1] - full[0] : 192000, now = span() || all;
-      const next = n < 0 ? now / 2 : now * 2;
-      zooms[id] = next >= all ? 0 : Math.max(2000, next);
+    const NEAR = 2000;
+    function zoom(v) {
+      const all = full ? full[1] - full[0] : 192000;
+      zooms[id] = v <= 0 || all <= NEAR ? 0 : all * (NEAR / all) ** (v / 100);
       center = at;
       ask();
     }
@@ -747,8 +748,9 @@ const panels = (() => {
         marks.append(t);
       }
       zoomed.textContent = `${+(w / 1000).toFixed(1)} kHz`;
-      into.disabled = w <= 2000;
-      out.disabled = !!full && w >= full[1] - full[0];
+      const all = full ? full[1] - full[0] : w;
+      slide.disabled = all <= NEAR;
+      if (document.activeElement !== slide) slide.value = span() && all > NEAR ? Math.round(100 * Math.log(all / span()) / Math.log(all / NEAR)) : 0;
     }
     const fits = (cv, w, h) => { if (cv.width === w && cv.height === h) return false; cv.width = w; cv.height = h; return true; };
     function row(data) {
@@ -865,12 +867,22 @@ const panels = (() => {
   // while you look at something else. AudioWorklet would need HTTPS, so
   // short buffers are lined up one after the other.
   const players = new Map(); // control -> player
+  // Opus takes a tenth of the bandwidth. Browsers have it only over HTTPS;
+  // on this computer itself there is no need to compress.
+  const here = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const OPUS = { codec: "opus", sampleRate: 48000, numberOfChannels: 1 };
+  async function opus(what, codec) {
+    if (codec === "full" || (here && codec !== "opus")) return false;
+    const can = !!window[what] && await window[what].isConfigSupported({ ...OPUS, bitrate: 24000 }).then((r) => !!r.supported, () => false);
+    if (!can && codec === "opus") problem("This browser has no Opus here, so the sound is uncompressed. " + (isSecureContext ? "A newer browser may have it" : "It needs HTTPS"));
+    return can;
+  }
   const WAITING = "Waiting for the radio's sound";
   const loudness = {
     get(id) { try { return Number(localStorage.getItem("shackhub.audio." + name + "." + id) ?? 50); } catch { return 50; } },
     set(id, v) { try { localStorage.setItem("shackhub.audio." + name + "." + id, v); } catch { /* private mode */ } },
   };
-  function player(id, source, changed) {
+  function player(id, source, codec, changed) {
     // Has to happen in the click, or the browser stays silent.
     const Context = window.AudioContext || window.webkitAudioContext;
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* only on Apple's */ }
@@ -882,8 +894,27 @@ const panels = (() => {
     let end = 0, lead = 0.12, calm = 0, slow = 0, phase = 0, last = 0;
     // The radio's clock is never quite this computer's: play a touch faster
     // or slower, so that the delay stays the same.
-    function play(data) {
-      const rate = new DataView(data).getUint32(0, true), s = new Int16Array(data, 4), sr = ctx.sampleRate;
+    let decoder = null, stamp = 0;
+    function unpack(data) {
+      const rate = new DataView(data).getUint32(0, true);
+      if (rate) return play(rate, Float32Array.from(new Int16Array(data, 4), (v) => v / 32768));
+      if (decoder?.state !== "configured") {
+        decoder = new AudioDecoder({
+          output(a) {
+            const s = new Float32Array(a.numberOfFrames);
+            a.copyTo(s, { planeIndex: 0, format: "f32-planar" });
+            a.close();
+            if (!over) play(a.sampleRate || OPUS.sampleRate, s);
+          },
+          error() { decoder = null; },
+        });
+        decoder.configure(OPUS);
+      }
+      decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: stamp, data: new Uint8Array(data, 4) }));
+      stamp += 20000;
+    }
+    function play(rate, s) {
+      const sr = ctx.sampleRate;
       if (ctx.state !== "running") { end = 0; return; }
       const now = ctx.currentTime;
       let ahead = end - now;
@@ -902,7 +933,7 @@ const panels = (() => {
       // `phase` counts from the last sample of the packet before.
       for (; phase < s.length; phase += step) {
         const i = Math.floor(phase), a = i ? s[i - 1] : last;
-        out[n++] = (a + (s[i] - a) * (phase - i)) / 32768;
+        out[n++] = a + (s[i] - a) * (phase - i);
       }
       phase -= s.length;
       last = s[s.length - 1];
@@ -914,7 +945,7 @@ const panels = (() => {
       src.start(end);
       end = Math.round((end + n / sr) * sr) / sr;
     }
-    function connect() {
+    async function connect() {
       clearTimeout(timer);
       if (over) return;
       if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; }
@@ -923,9 +954,11 @@ const panels = (() => {
       if (!to) return tell("Choose which radio this plays");
       const url = new URL(to, document.baseURI);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      if (await opus("AudioDecoder", codec)) url.searchParams.set("codec", "opus");
+      if (over || path !== to || ws) return;
       ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
-      ws.onmessage = (e) => { if (typeof e.data === "string") tell(e.data); else play(e.data); };
+      ws.onmessage = (e) => { if (typeof e.data === "string") tell(e.data); else unpack(e.data); };
       // Keep the reason if there was one.
       ws.onclose = () => { tell(p.why || "No connection to ShackHub"); timer = setTimeout(connect, 1500); };
     }
@@ -934,7 +967,7 @@ const panels = (() => {
       // 50 % is as the radio sends it; the ear wants a curve.
       volume(v, mute) { gain.gain.setTargetAtTime(mute ? 0 : (v / 50) ** 2, ctx.currentTime, 0.015); },
       check() { if (source() !== path) connect(); },
-      stop() { over = true; clearTimeout(timer); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } ctx.close(); players.delete(id); },
+      stop() { over = true; clearTimeout(timer); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } if (decoder?.state === "configured") decoder.close(); ctx.close(); players.delete(id); },
     };
     players.set(id, p);
     connect();
@@ -972,7 +1005,7 @@ const panels = (() => {
       if (editor) return;
       const p = players.get(id);
       // The control may have been drawn anew by the time it changes.
-      if (p) p.stop(); else player(id, source, (why) => views.get(id)?.changed?.(why));
+      if (p) p.stop(); else player(id, source, c.codec, (why) => views.get(id)?.changed?.(why));
       draw();
     });
     vol.addEventListener("input", () => { loudness.set(id, vol.value); draw(); });
@@ -990,28 +1023,34 @@ const panels = (() => {
   // that it is on air; in between go signs of life.
   let mic = null;
   const CUT = `registerProcessor("cut", class extends AudioWorkletProcessor {
-    constructor() { super(); this.part = new Float32Array(Math.round(sampleRate / 50)); this.n = 0; }
+    constructor() { super(); this.part = new Float32Array(960); this.n = this.phase = this.last = 0; }
     process([[one]]) {
-      const len = one ? one.length : 128;
+      const len = one ? one.length : 128, step = sampleRate / 48000;
       for (let i = 0; i < len; i++) {
-        this.part[this.n++] = one ? one[i] : 0;
-        if (this.n === this.part.length) { this.port.postMessage(this.part.slice()); this.n = 0; }
+        const v = one ? one[i] : 0;
+        for (; this.phase < 1; this.phase += step) {
+          this.part[this.n++] = step === 1 ? v : this.last + (v - this.last) * this.phase;
+          if (this.n === 960) { this.port.postMessage(this.part.slice()); this.n = 0; }
+        }
+        this.phase--;
+        this.last = v;
       }
       return true;
     }
-  })`;
+  })`; // 20 ms at 48 kHz, whatever the microphone has
   const NO_MIC = {
     NotAllowedError: "The browser may not use the microphone. Allow it for this page, and in the computer's privacy settings",
     NotFoundError: "This device has no microphone",
     NotReadableError: "The microphone can't be opened. Does another program use it?",
   };
-  async function microphoneOn(id, radio, changed) {
+  async function microphoneOn(id, radio, codec, changed) {
     if (!navigator.mediaDevices?.getUserMedia) {
       return problem("Browsers allow the microphone only over HTTPS, or on the computer ShackHub runs on (http://localhost)");
     }
     const Context = window.AudioContext || window.webkitAudioContext;
     const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain();
-    let stream = null, quiet = 0, over = false;
+    let stream = null, heard = false, quiet = 0, over = false, encoder = null, stamp = 0;
+    let slow = 0;
     const m = mic = {
       id, radio: radio(), on: false, live: false, level: 0,
       volume(v) { gain.gain.value = (v / 50) ** 2; },
@@ -1019,15 +1058,17 @@ const panels = (() => {
         const to = radio();
         if (to === m.radio) return;
         Object.assign(m, { radio: to, on: false, live: false });
-        if (!stream) return;
+        if (!heard) return;
         if (to) send({ t: "mic", radio: to }); else m.stop();
       },
       stop(why) {
         if (over) return;
         over = true;
         mic = null;
-        if (stream) send({ t: "mic" });
+        if (heard) send({ t: "mic" });
+        clearTimeout(slow);
         stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+        if (encoder?.state === "configured") encoder.close();
         ctx.close();
         if (why) problem(why);
         changed();
@@ -1041,29 +1082,61 @@ const panels = (() => {
       if (over) return got.getTracks().forEach((t) => t.stop());
       stream = got;
       stream.getTracks().forEach((t) => { t.onended = () => m.stop("The microphone is gone"); });
+      // The question for the permission, or the start of the microphone, can
+      // put the audio on hold.
+      const wake = () => { if (!over && ctx.state !== "running") ctx.resume().catch(() => {}); };
+      ctx.onstatechange = wake;
+      wake();
+      slow = setTimeout(() => m.stop("The microphone delivers no sound. Try another one, or allow it in the computer's privacy settings"), 8000);
       const url = URL.createObjectURL(new Blob([CUT], { type: "text/javascript" }));
       await ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
       if (over) return;
+      // Each message stands for itself, so a new transmission may start with
+      // a fresh encoder.
+      const post = (rate, bytes) => {
+        const b = new Uint8Array(4 + bytes.byteLength);
+        new DataView(b.buffer).setUint32(0, rate, true);
+        b.set(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), 4);
+        // A slow network: a gap is better than a late release of PTT.
+        if (m.live && app.ws?.readyState === 1 && app.ws.bufferedAmount < 30000) app.ws.send(b);
+      };
+      const small = await opus("AudioEncoder", codec);
+      if (over) return;
+      const compress = () => {
+        const e = new AudioEncoder({
+          output(c) { if (e !== encoder) return; const b = new Uint8Array(c.byteLength); c.copyTo(b); post(0, b); },
+          error() { if (e === encoder) encoder = null; },
+        });
+        e.configure({ ...OPUS, bitrate: 24000 });
+        return e;
+      };
       const cut = new AudioWorkletNode(ctx, "cut", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
       ctx.createMediaStreamSource(stream).connect(gain).connect(cut);
       cut.port.onmessage = ({ data }) => {
         if (over) return;
+        // Only now is it really on: before, ShackHub would miss the sound
+        // and switch it off again.
+        if (!heard) {
+          heard = true;
+          clearTimeout(slow);
+          if (m.radio) send({ t: "mic", radio: m.radio });
+        }
         let top = 0;
         for (const v of data) top = Math.max(top, Math.abs(v));
         m.level = Math.max(top, m.level * 0.9);
         const ws = app.ws;
+        if (!m.live && encoder) { if (encoder.state === "configured") encoder.close(); encoder = null; }
         if (ws?.readyState === 1 && m.live) {
-          // A slow network: a gap is better than a late release of PTT.
-          if (ws.bufferedAmount < 30000) {
-            const b = new DataView(new ArrayBuffer(4 + 2 * data.length));
-            b.setUint32(0, ctx.sampleRate, true);
-            data.forEach((v, i) => b.setInt16(4 + 2 * i, Math.max(-1, Math.min(1, v)) * 32767, true));
-            ws.send(b.buffer);
-          }
+          if (small) {
+            encoder ||= compress();
+            const a = new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: data.length, numberOfChannels: 1, timestamp: stamp, data });
+            stamp += 20000;
+            encoder.encode(a);
+            a.close();
+          } else post(48000, Int16Array.from(data, (v) => Math.max(-1, Math.min(1, v)) * 32767));
         } else if (ws?.readyState === 1 && m.on && ++quiet % 10 === 0) ws.send(new ArrayBuffer(0));
         changed(true);
       };
-      send({ t: "mic", radio: m.radio });
     } catch (e) {
       m.stop(NO_MIC[e.name] || "The microphone does not work: " + e.message);
     }
@@ -1092,9 +1165,9 @@ const panels = (() => {
       m?.volume(Number(vol.value));
       e.classList.toggle("on", !!m?.on);
       e.classList.toggle("live", !!m?.live);
-      b.textContent = m ? "Turn off" : "Turn on";
+      b.textContent = !m ? "Turn on" : m.on ? "Turn off" : "Cancel";
       b.setAttribute("aria-pressed", !!m);
-      info.textContent = !m ? "" : m.live ? "On air" : m.on ? "Ready" : "…";
+      info.textContent = !m ? "" : m.live ? "On air" : m.on ? "Ready" : "Starting…";
     }
     b.addEventListener("click", () => {
       if (editor) return;
@@ -1102,7 +1175,7 @@ const panels = (() => {
       if (m) return m.stop();
       mic?.stop();
       if (!radio()) return problem("Choose the radio for this microphone");
-      microphoneOn(id, radio, (l) => views.get(id)?.changed?.(l));
+      microphoneOn(id, radio, c.codec, (l) => views.get(id)?.changed?.(l));
     });
     vol.addEventListener("input", () => { loudness.set("mic." + id, vol.value); draw(); });
     draw();
@@ -1605,6 +1678,7 @@ const panels = (() => {
       if (!mic || m.radio !== mic.radio) return;
       if (!m.on) return mic.stop(m.message);
       Object.assign(mic, { on: true, live: m.live });
+      if (m.message) problem(m.message);
       views.get(mic.id)?.changed?.();
     },
     refused(control, message) {

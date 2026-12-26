@@ -7,6 +7,7 @@
 //! key the radio (CAT proxy, MQTT, the API) keep the audio they bring. When
 //! the page or its sound goes away on air, PTT is released.
 
+use crate::opus::Reader;
 use shackhub_core::audio::{TxBuffer, TxRequest};
 use shackhub_core::config::{Endpoint, Profile};
 use shackhub_core::engine::Effect;
@@ -20,6 +21,10 @@ use tokio::sync::mpsc::UnboundedSender;
 const SILENCE_MS: f64 = 1500.0;
 /// How long a radio may still report "not transmitting" after PTT.
 const KEYED_GRACE_MS: f64 = 1500.0;
+
+/// So long after PTT the radio must have asked for sound.
+const NOT_TAKEN_MS: f64 = 1000.0;
+const NOT_TAKEN: &str = "The radio transmits, but takes no sound from ShackHub. Does its software support transmit audio over TCI, and does no other program use it?";
 
 /// Who pressed PTT.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +80,9 @@ struct LineState {
     live: bool,
     closed: bool,
     sound: TxBuffer,
+    reader: Reader,
+    /// Whether the radio took anything since PTT.
+    taken: bool,
 }
 
 impl std::fmt::Debug for Line {
@@ -87,6 +95,7 @@ impl Line {
     /// The next sample; silence unless on air.
     pub fn fill(&self, rate: u32, count: usize, mut put: impl FnMut(f32)) {
         let mut l = self.0.lock().unwrap();
+        l.taken = true;
         for _ in 0..count {
             put(if l.live { l.sound.next(rate) } else { 0.0 });
         }
@@ -95,6 +104,7 @@ impl Line {
     /// The frame for a TCI radio's request.
     pub fn answer(&self, r: &TxRequest) -> Vec<u8> {
         let mut l = self.0.lock().unwrap();
+        l.taken = true;
         if l.live {
             r.answer(&mut l.sound)
         } else {
@@ -109,8 +119,10 @@ impl Line {
     fn live(&self, on: bool) {
         let mut l = self.0.lock().unwrap();
         l.live = on;
+        l.taken = false;
         // Nothing said before may go on air.
         l.sound = TxBuffer::default();
+        l.reader = Reader::default();
     }
 
     fn close(&self) {
@@ -129,6 +141,8 @@ struct Mic {
     live: Option<f64>,
     /// Whether the radio transmits, no matter why.
     tx: bool,
+    /// Told that the radio takes no sound.
+    warned: bool,
 }
 
 impl Mic {
@@ -188,6 +202,7 @@ impl Mics {
             heard: now,
             live: None,
             tx: state.get(&ptt(radio)).is_some_and(|v| v.as_bool()),
+            warned: false,
         };
         m.tell(radio, true, "");
         let line = m.line.clone();
@@ -229,10 +244,10 @@ impl Mics {
     /// Sound from a page; an empty packet is a sign of life.
     pub fn sound(&mut self, client: u64, packet: &[u8], now: f64) {
         for m in self.0.values_mut().filter(|m| m.client == client) {
-            let mut l = m.line.0.lock().unwrap();
+            let l = &mut *m.line.0.lock().unwrap();
             // On air only sound counts: without it the radio would transmit
             // nothing.
-            if m.live.is_none() || (l.live && l.sound.push(packet)) {
+            if m.live.is_none() || (l.live && l.reader.read(packet, &mut l.sound)) {
                 m.heard = now;
             }
         }
@@ -275,6 +290,7 @@ impl Mics {
                 continue;
             }
             m.live = Some(now);
+            m.warned = false;
             m.heard = now;
             m.line.live(true);
             m.tell(endpoint, true, "");
@@ -296,7 +312,13 @@ impl Mics {
                     m.tx = false;
                     m.tell(radio, true, "");
                 }
-                Some(_) => {}
+                Some(since) => {
+                    let taken = m.line.0.lock().unwrap().taken;
+                    if !taken && !m.warned && now - since > NOT_TAKEN_MS {
+                        m.warned = true;
+                        m.tell(radio, true, NOT_TAKEN);
+                    }
+                }
                 None => m.tx = tx,
             }
         }
@@ -414,6 +436,29 @@ mod tests {
         // Then another program transmits.
         m.tick(&state(true), 1700.0);
         assert!(m.keying(&set("a", true), By::Page(1), 1800.0).is_empty());
+    }
+
+    #[test]
+    fn tells_when_the_radio_takes_no_sound() {
+        let (mut m, line, mut got) = armed(false);
+        m.keying(&set("a", true), By::Page(1), 0.0);
+        m.sound(1, &sound(), 900.0);
+        m.tick(&state(true), 900.0);
+        got.try_recv().unwrap();
+        got.try_recv().unwrap();
+        assert!(got.try_recv().is_err());
+        m.tick(&state(true), 1100.0);
+        m.tick(&state(true), 1200.0);
+        assert!(got.try_recv().unwrap().contains("takes no sound"));
+        assert!(got.try_recv().is_err());
+        m.keying(&set("a", false), By::Page(1), 1300.0);
+        m.keying(&set("a", true), By::Page(1), 1400.0);
+        heard(&line);
+        got.try_recv().unwrap();
+        got.try_recv().unwrap();
+        m.sound(1, &sound(), 2500.0);
+        m.tick(&state(true), 2500.0);
+        assert!(got.try_recv().is_err());
     }
 
     #[test]
