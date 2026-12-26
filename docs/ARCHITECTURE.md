@@ -284,6 +284,14 @@ selector, or a selector of its own (`var.panel_radio`) with a button to
 switch. The first `kind: web` surface in the profile replaces it.
 `/api/profile` lists it apart from the file's content, as `builtin_panel`.
 
+The panel editor (`web/panel-editor.js`) works on one panel at a time: its
+surface plus the mappings and feedback rules that belong to it alone. A rule
+shared with another surface stays as it is. Editing the built-in panel
+starts from `GET /api/panel-template` and saves it as a panel of your own.
+`GET`, `PUT` and `DELETE /api/panels/{name}` read, save and remove a panel
+(admins only). `PUT` also takes the state the edit started from (`was`), and
+refuses to save if the panel changed in the file meanwhile.
+
 ### 3.7 MQTT bridge (state ↔ MQTT)
 
 An `mqtt` endpoint with a `bridge` section mirrors the state store to MQTT
@@ -528,7 +536,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   `turn` in steps, or `add` to change by an exact amount) and `{"t":"alive"}` every second while it holds something;
   it gets `{"t":"panel", …, "show":{…}}` and, if refused, `{"t":"refused", …}`.
 - Profile edits from the UI are text edits that keep comments and layout
-  (`shackhub-core/src/profile_edit.rs`); the old file is kept as `.bak`.
+  (`shackhub-core/src/profile_edit.rs`, `panel_edit.rs`); the old file is kept as `.bak`.
 - Reload: on save, and when the file changes on disk. The engine is rebuilt
   with the current state; surfaces and endpoints restart only when their
   settings changed.

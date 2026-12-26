@@ -47,6 +47,7 @@ use axum::{Json, Router};
 use shackhub_core::config::{Endpoint, Feedback, Mapping, Profile, Role, Surface, User};
 use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
+use shackhub_core::panel_edit::{self, PanelDoc};
 use shackhub_core::profile_edit;
 use shackhub_core::state::Value;
 use std::collections::BTreeMap;
@@ -121,6 +122,10 @@ pub async fn serve(
             get(|| async { static_file("text/javascript", PANELS_JS) }),
         )
         .route(
+            "/panel-editor.js",
+            get(|| async { static_file("text/javascript", PANEL_EDITOR_JS) }),
+        )
+        .route(
             "/style.css",
             get(|| async { static_file("text/css", STYLE_CSS) }),
         )
@@ -151,6 +156,11 @@ pub async fn serve(
         .route(
             "/api/surfaces/{name}",
             axum::routing::put(put_surface).delete(delete_surface),
+        )
+        .route("/api/panel-template", get(panel_template))
+        .route(
+            "/api/panels/{name}",
+            get(get_panel).put(put_panel).delete(delete_panel),
         )
         .route(
             "/api/endpoints/{name}",
@@ -282,6 +292,7 @@ async fn put_server(State(api): State<Api>, Json(body): Json<ServerBody>) -> imp
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const PANELS_JS: &str = include_str!("../web/panels.js");
+const PANEL_EDITOR_JS: &str = include_str!("../web/panel-editor.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Command reference, built by tools/build_catalog.py.
 const COMMANDS_JSON: &str = include_str!("../web/commands.json");
@@ -526,6 +537,55 @@ async fn put_surface(
 
 async fn delete_surface(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
     outcome(delete_entry(&api, "surfaces", &name).await)
+}
+
+/// The ready-made panel, to start an own one from; null without a radio.
+async fn panel_template(State(api): State<Api>) -> impl IntoResponse {
+    let r = api
+        .read_profile()
+        .and_then(|t| Profile::from_yaml(&t).map_err(|e| e.to_string()));
+    match r {
+        Ok(p) => Json(serde_json::json!(panel_edit::template(&p))).into_response(),
+        Err(e) => outcome(Err(e)).into_response(),
+    }
+}
+
+/// A panel with its mappings and feedback, as they are in the file.
+async fn get_panel(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    match api.read_profile().and_then(|t| panel_edit::read(&t, &name)) {
+        Ok(Some(p)) => Json(p).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => outcome(Err(e)).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PutPanel {
+    panel: PanelDoc,
+    /// What the editor started from.
+    was: Option<PanelDoc>,
+}
+
+async fn put_panel(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<PutPanel>,
+) -> impl IntoResponse {
+    let r = async {
+        let new = panel_edit::write(&api.read_profile()?, &name, &body.panel, body.was.as_ref())?;
+        api.save_and_reload(&new).await
+    }
+    .await;
+    outcome(r)
+}
+
+async fn delete_panel(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    let r = async {
+        let new = panel_edit::remove(&api.read_profile()?, &name)?;
+        api.save_and_reload(&new).await
+    }
+    .await;
+    outcome(r)
 }
 
 async fn put_endpoint(

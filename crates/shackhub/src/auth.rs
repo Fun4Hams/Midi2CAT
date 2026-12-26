@@ -272,6 +272,11 @@ mod tests {
         assert_eq!(needed_role(&post, "/api/mappings/Tune"), Role::Operator);
         assert_eq!(needed_role(&post, "/api/mappings"), Role::Admin);
         assert_eq!(needed_role(&put, "/api/endpoints/x"), Role::Admin);
+        assert_eq!(needed_role(&put, "/api/panels/shack"), Role::Admin);
+        assert_eq!(
+            needed_role(&Method::DELETE, "/api/panels/shack"),
+            Role::Admin
+        );
         assert_eq!(needed_role(&get, "/api/users"), Role::Admin);
         assert_eq!(needed_role(&put, "/api/server"), Role::Admin);
         assert!(Role::Admin > Role::Operator && Role::Operator > Role::Viewer);

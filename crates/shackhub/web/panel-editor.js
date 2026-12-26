@@ -1,0 +1,611 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Panel editor: arrange controls on the grid of a web panel and choose what
+// they do. Works on a copy (`doc`) and saves panel, mappings and feedback in
+// one step. Mappings it does not understand are kept as they are.
+"use strict";
+
+const panelEditor = (() => {
+  let doc = null; // { surface, mappings, feedback, selectors }
+  let was = null; // what the file said when editing began, null = new panel
+  let name = "";
+  let selected = null;
+  let undo = [], changing = "";
+  let live = ""; // panel whose values are shown meanwhile
+  let views = new Map(); // control -> { box, view }
+
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const button = (text, run, cls = "") => {
+    const b = el("button", cls, text);
+    b.type = "button";
+    b.addEventListener("click", run);
+    return b;
+  };
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const free = (base, taken) => {
+    let n = base, i = 2;
+    while (taken.includes(n)) n = `${base}_${i++}`;
+    return n;
+  };
+  const cols = () => doc.surface.grid?.columns ?? 12;
+  const controls = () => (doc.surface.controls ||= {});
+  const mapOf = (id) => doc.mappings.filter((m) => m.input.control === id);
+  const showOf = (id) => doc.feedback.filter((f) => f.output.control === id);
+
+  // ---------------------------------------------------------- the radio
+  function radios() {
+    const p = app.profile || {}, off = new Set(p.disabled || []);
+    return Object.keys(p.endpoints || {}).filter((n) => RADIO_KINDS.includes(p.endpoints[n].kind) && !off.has(n));
+  }
+  // The selector that switches radios: of the profile, or one the panel brings.
+  function radioSelector() {
+    const all = { ...(app.profile?.selectors || {}), ...(doc.selectors || {}) };
+    const kinds = radios();
+    if (all.radio?.length > 1) return "radio";
+    return Object.keys(all).find((s) => all[s].length > 1 && all[s].every((x) => kinds.includes(x)));
+  }
+  function radio() {
+    const s = radioSelector();
+    return "radio." + (s ? "$" + s : radios()[0] || "radio");
+  }
+  const logVolume = () => {
+    const e = app.profile?.endpoints || {};
+    return radios().length > 0 && radios().every((r) => e[r].kind === "tci");
+  };
+
+  // ---------------------------------------------------------- the palette
+  // map: [control, action], show: { key | text, output extras }
+  function palette() {
+    const R = radio();
+    const curve = logVolume() ? { log: { range_db: 60 } } : undefined;
+    const button = { kind: "button" };
+    const mode = `${R}.rx1.mode`, freq = `${R}.rx1.vfo.a.freq`;
+    const ready = [
+      ["Frequency", { type: "frequency", size: [6, 2] }, [{ kind: "relative" }, { step: { key: freq, mode_key: mode, base: { default: 100, CW: 10, AM: 1000, FM: 2500 }, snap: true } }], { key: freq }],
+      ["PTT (hold)", { type: "button", size: [2, 2], label: "PTT", color: "#d92d2d" }, [button, { set: { key: `${R}.tx.ptt`, value: "{pressed}" } }], { key: `${R}.tx.ptt` }],
+      ["Tune (on/off)", { type: "button", size: [2, 1], label: "TUNE", color: "#d92d2d" }, [button, { toggle: `${R}.tx.tune` }], { key: `${R}.tx.tune` }],
+      ["Mode, next", { type: "button", size: [2, 2], label: "Mode" }, [button, { cycle: { key: mode, values: ["LSB", "USB", "CWU", "AM", "DIGU"] } }], { key: mode }],
+      ["One mode", { type: "button", size: [1, 1], label: "USB" }, [button, { set: { key: mode, value: "USB" } }], { text: "", led: { on_when: `${mode} == USB` } }],
+      ["Go to frequency", { type: "button", size: [2, 1], label: "40 m" }, [button, { set: { key: freq, value: "7100000" } }], { text: "", led: { on_when: `${R}.rx1.band == 40m` } }],
+      ["Volume", { type: "fader", size: [6, 1], label: "Volume" }, [{ kind: "absolute", curve }, { set: { key: `${R}.volume` } }], { key: `${R}.volume`, fader: curve && { curve } }],
+      ["Drive", { type: "fader", size: [6, 1], label: "Drive", unit: "%", range: [0, 100] }, [{ kind: "absolute", range: [0, 100] }, { set: { key: `${R}.tx.drive` } }], { key: `${R}.tx.drive` }],
+      ["S meter", { type: "analog_meter", size: [4, 3], label: "S", unit: "dBm", range: [-127, -33], warn: -73 }, null, { key: `${R}.rx1.meter.s` }],
+      ["Power meter", { type: "analog_meter", size: [4, 3], label: "Power", unit: "W", range: [0, 100] }, null, { key: `${R}.tx.meter.power` }],
+      ["SWR", { type: "meter", size: [3, 1], label: "SWR", range: [1, 3], warn: 2 }, null, { key: `${R}.tx.meter.swr` }],
+      ["Band", { type: "display", size: [2, 1], label: "Band" }, null, { key: `${R}.rx1.band` }],
+    ];
+    if (radioSelector() || radios().length > 1) {
+      ready.push(["Next radio", { type: "button", size: [2, 1], label: "Radio" }, [button, { select: { name: "", to: "next" } }], { key: "" }]);
+    }
+    const plain = [
+      ["Button", { type: "button", size: [2, 1], label: "Button" }],
+      ["Switch", { type: "switch", size: [2, 1], label: "Switch" }],
+      ["Knob", { type: "knob", size: [2, 2], label: "Knob" }],
+      ["Fader", { type: "fader", size: [4, 1], label: "Fader" }],
+      ["Display", { type: "display", size: [2, 1], label: "Display" }],
+      ["LED", { type: "led", size: [2, 1], label: "LED" }],
+      ["Bar meter", { type: "meter", size: [3, 1], label: "Meter" }],
+      ["Analog meter", { type: "analog_meter", size: [4, 3], label: "Meter" }],
+    ];
+    return { ready, plain };
+  }
+
+  // ---------------------------------------------------------- changes
+  // Changes with the same `what` in a row (typing, dragging) undo together.
+  function change(what, run) {
+    if (what !== changing) {
+      undo.push(JSON.stringify([doc, selected]));
+      if (undo.length > 100) undo.shift();
+    }
+    changing = what;
+    run();
+    bar();
+  }
+  function back() {
+    if (!undo.length) return;
+    [doc, selected] = JSON.parse(undo.pop());
+    changing = "";
+    drawAll();
+  }
+  const overlaps = (id, [x, y], [w, h]) => Object.entries(controls()).some(([o, c]) => {
+    const [cw, ch] = c.size || [1, 1];
+    return o !== id && x < c.at[0] + cw && c.at[0] < x + w && y < c.at[1] + ch && c.at[1] < y + h;
+  });
+  function room(size) {
+    for (let y = 0; ; y++) for (let x = 0; x + size[0] <= cols(); x++) if (!overlaps(null, [x, y], size)) return [x, y];
+  }
+  const input = (id) => ({ surface: name, control: id });
+  function setMap(id, control, action) {
+    doc.mappings = doc.mappings.filter((m) => m.input.control !== id);
+    if (action) doc.mappings.push({ name: `${name} ${id}`, input: input(id), control: copy(control), action });
+  }
+  function setShow(id, show) {
+    doc.feedback = doc.feedback.filter((f) => f.output.control !== id);
+    if (!show) return;
+    const { key, text, ...more } = copy(show);
+    doc.feedback.push({ ...(text !== undefined ? { text } : { key }), output: { ...input(id), ...more } });
+  }
+  function insert([title, c, map, show]) {
+    change("add" + Date.now(), () => {
+      c = copy(c);
+      c.size[0] = Math.min(c.size[0], cols());
+      const id = free(slug(c.label || title) || "control", Object.keys(controls()));
+      controls()[id] = { ...c, at: room(c.size) };
+      if (map) {
+        map = copy(map);
+        if (map[1].select) {
+          let s = radioSelector();
+          if (!s) {
+            s = free("radio", Object.keys(app.profile?.selectors || {}));
+            (doc.selectors ||= {})[s] = radios();
+          }
+          map[1].select.name = s;
+          show = { key: "var." + s };
+        }
+        setMap(id, map[0], map[1]);
+      }
+      if (show) setShow(id, show);
+      selected = id;
+    });
+    drawAll();
+    views.get(selected).box.scrollIntoView({ block: "nearest" });
+  }
+  function removeControl(id) {
+    change("remove" + id, () => {
+      delete controls()[id];
+      setMap(id);
+      setShow(id);
+      selected = null;
+    });
+    drawAll();
+  }
+  function duplicate(id) {
+    change("copy" + Date.now(), () => {
+      const c = copy(controls()[id]), n = free(id.replace(/_\d+$/, ""), Object.keys(controls()));
+      controls()[n] = { ...c, at: room(c.size || [1, 1]) };
+      for (const m of mapOf(id)) doc.mappings.push({ ...copy(m), name: `${name} ${n}`, input: { ...copy(m.input), control: n } });
+      for (const f of showOf(id)) { const g = copy(f); g.output.control = n; doc.feedback.push(g); }
+      selected = n;
+    });
+    drawAll();
+  }
+
+  // ---------------------------------------------------------- the grid
+  function place(id) {
+    const { box } = views.get(id), c = controls()[id], [x, y] = c.at, [w, h] = c.size || [1, 1];
+    box.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
+  }
+  function drawControl(id) {
+    const c = controls()[id];
+    const box = views.get(id)?.box ?? el("div", "pe-box");
+    box.textContent = "";
+    const view = panels.build(id, c, mapOf(id), showOf(id));
+    view.el.inert = true;
+    if (c.color) view.el.style.setProperty("--c", c.color);
+    view.show(panels.last(live, id));
+    const grip = el("span", "pe-grip");
+    box.append(view.el, grip);
+    box.dataset.edit = id;
+    box.classList.toggle("selected", id === selected);
+    if (!views.has(id)) {
+      box.tabIndex = 0;
+      box.setAttribute("aria-label", c.label || id);
+      drag(box, id);
+    }
+    views.set(id, { box, view });
+    place(id);
+    return box;
+  }
+  function drawGrid() {
+    const grid = $("#panel");
+    grid.textContent = "";
+    views = new Map();
+    grid.style.setProperty("--cols", cols());
+    grid.classList.add("editing");
+    for (const id of Object.keys(controls())) grid.append(drawControl(id));
+    const end = el("div", "pe-end"); // room to drag into
+    end.style.gridRow = bottom() + 3;
+    end.style.gridColumn = "1";
+    grid.append(end);
+  }
+  const bottom = () => Math.max(0, ...Object.values(controls()).map((c) => c.at[1] + (c.size?.[1] ?? 1)));
+
+  function moveTo(id, at, size, what) {
+    const c = controls()[id];
+    size = [Math.max(1, Math.min(cols(), size[0])), Math.max(1, Math.min(20, size[1]))];
+    at = [Math.max(0, Math.min(cols() - size[0], at[0])), Math.max(0, Math.min(99, at[1]))];
+    if (overlaps(id, at, size)) return false;
+    if (String([at, size]) === String([c.at, c.size || [1, 1]])) return true;
+    change(what, () => { c.at = at; c.size = size; });
+    place(id);
+    return true;
+  }
+  function drag(box, id) {
+    let from = null;
+    const cell = () => {
+      const g = $("#panel"), s = getComputedStyle(g), gap = parseFloat(s.columnGap) || 0;
+      return [(g.clientWidth + gap) / cols(), parseFloat(s.gridAutoRows) + gap];
+    };
+    box.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      if (selected !== id) select(id);
+      const c = controls()[id];
+      from = { x: ev.clientX, y: ev.clientY, at: c.at, size: c.size || [1, 1], resize: ev.target.classList.contains("pe-grip"), what: "drag" + Date.now() };
+      box.setPointerCapture(ev.pointerId);
+    });
+    box.addEventListener("pointermove", (ev) => {
+      if (!from) return;
+      const [cw, ch] = cell();
+      const dx = Math.round((ev.clientX - from.x) / cw), dy = Math.round((ev.clientY - from.y) / ch);
+      const plus = ([a, b]) => [a + dx, b + dy];
+      const ok = from.resize
+        ? moveTo(id, from.at, [Math.min(plus(from.size)[0], cols() - from.at[0]), plus(from.size)[1]], from.what)
+        : moveTo(id, plus(from.at), from.size, from.what);
+      box.classList.toggle("blocked", !ok);
+    });
+    for (const t of ["pointerup", "pointercancel"]) {
+      box.addEventListener(t, () => {
+        if (!from) return;
+        from = null;
+        box.classList.remove("blocked");
+        $("#panel .pe-end").style.gridRow = bottom() + 3;
+      });
+    }
+    box.addEventListener("focus", () => { if (selected !== id) select(id); });
+    box.addEventListener("keydown", (ev) => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      const c = controls()[id], size = c.size || [1, 1];
+      if (d) {
+        ev.preventDefault();
+        if (ev.shiftKey) moveTo(id, c.at, [Math.min(size[0] + d[0], cols() - c.at[0]), size[1] + d[1]], "keys" + id);
+        else moveTo(id, [c.at[0] + d[0], c.at[1] + d[1]], size, "keys" + id);
+      } else if (ev.key === "Delete") { ev.preventDefault(); removeControl(id); }
+    });
+  }
+  function select(id) {
+    if (selected !== null) views.get(selected)?.box.classList.remove("selected");
+    selected = id;
+    changing = "";
+    if (id !== null) views.get(id).box.classList.add("selected");
+    sheet();
+  }
+
+  // ---------------------------------------------------------- the side sheet
+  const DOES = {
+    hold: "On while held", toggle: "Switch on / off", set: "Set a value", cycle: "Next of a list",
+    select: "Switch radios", value: "Set by position", step: "Turn up / down", own: "Written in the profile",
+  };
+  const POSSIBLE = {
+    button: ["hold", "toggle", "set", "cycle", "select"], switch: ["toggle"], fader: ["value"],
+    knob: ["value", "step"], frequency: ["step"],
+  };
+  function doing(id) {
+    const maps = mapOf(id);
+    if (!maps.length) return "";
+    const a = maps[0].action, kind = maps[0].control.kind;
+    if (maps.length > 1 || Object.keys(a).length !== 1) return "own";
+    if (a.set) return kind === "absolute" ? (a.set.value === undefined ? "value" : "own") : a.set.value === "{pressed}" ? "hold" : "set";
+    return ["toggle", "cycle", "select", "step"].find((k) => a[k] !== undefined) || "own";
+  }
+  function setDoing(id, does) {
+    const old = mapOf(id)[0], key = keyOf(id) || "";
+    const button = { kind: "button" };
+    const [control, action] = {
+      hold: [button, { set: { key, value: "{pressed}" } }],
+      toggle: [button, { toggle: key }],
+      set: [button, { set: { key, value: "1" } }],
+      cycle: [button, { cycle: { key, values: [] } }],
+      select: [button, { select: { name: radioSelector() || "radio", to: "next" } }],
+      value: [{ kind: "absolute", ...(controls()[id].range ? { range: controls()[id].range } : {}) }, { set: { key } }],
+      step: [{ kind: "relative" }, { step: { key, base: 1 } }],
+    }[does] || [];
+    setMap(id, control, action);
+    if (action && old?.when) mapOf(id)[0].when = old.when;
+    if (does === "select") setShow(id, { key: "var." + (radioSelector() || "radio") });
+  }
+  function keyOf(id) {
+    const a = mapOf(id)[0]?.action;
+    if (!a) return undefined;
+    return typeof a.toggle === "string" ? a.toggle : (a.set || a.cycle || a.step)?.key;
+  }
+  function setKey(id, key) {
+    const old = keyOf(id), a = mapOf(id)[0].action;
+    if (a.toggle !== undefined) a.toggle = key; else (a.set || a.cycle || a.step).key = key;
+    // The control shows what it changes, unless told otherwise.
+    const f = showOf(id);
+    if (!f.length) setShow(id, { key });
+    else if (f.length === 1 && f[0].key === old) f[0].key = key;
+  }
+  function field(label, make, hint) {
+    const l = el("label", "", label);
+    l.append(make);
+    if (hint) l.append(el("small", "muted", hint));
+    return l;
+  }
+  function text(value, on, { list, ...attrs } = {}) {
+    const i = el("input");
+    Object.assign(i, attrs); // the type first: it decides which values fit
+    i.value = value ?? "";
+    if (list) i.setAttribute("list", list);
+    i.addEventListener("input", () => on(i.value));
+    return i;
+  }
+  // Draw the sheet again once the focus has moved on, and keep it there.
+  function resheet() {
+    setTimeout(() => {
+      const all = () => [...$("#panel-sheet").querySelectorAll("input, select, button")];
+      const i = all().indexOf(document.activeElement);
+      if (doc) sheet();
+      if (i >= 0) all()[i]?.focus();
+    });
+  }
+  function sheet() {
+    const s = $("#panel-sheet");
+    s.textContent = "";
+    if (selected === null || !controls()[selected]) { drawPalette(s); return; }
+    const id = selected, c = controls()[id];
+    const edit = (what, run) => change(`${what} ${id}`, () => { run(); drawControl(id); });
+    const setOr = (o, k, v) => { if (v === undefined || v === "") delete o[k]; else o[k] = v; };
+    const head = el("div", "pe-head");
+    head.append(el("b", "", c.type.replace("_", " ")), button("Done", () => select(null)));
+    s.append(head);
+    s.append(field("Label", text(c.label, (v) => edit("label", () => setOr(c, "label", v)))));
+
+    const color = text(/^#[0-9a-f]{6}$/i.test(c.color || "") ? c.color : "#f0a330", (v) => edit("color", () => { c.color = v; }), { type: "color" });
+    const colors = field("Color", color);
+    if (c.color) colors.append(button("Default color", () => { edit("nocolor", () => { delete c.color; }); sheet(); }, "small"));
+    s.append(colors);
+
+    if (POSSIBLE[c.type]) {
+      const does = doing(id);
+      const pick = el("select");
+      const list = [...POSSIBLE[c.type]];
+      if (!radioSelector() && does !== "select") list.splice(list.indexOf("select") >>> 0, 1);
+      for (const [v, t] of [["", "Nothing yet"], ...list.map((d) => [d, DOES[d]]), ...(does === "own" ? [["own", DOES.own]] : [])]) {
+        const o = el("option", "", t);
+        o.value = v;
+        pick.append(o);
+      }
+      pick.value = does;
+      pick.addEventListener("change", () => { edit("does", () => setDoing(id, pick.value)); sheet(); });
+      s.append(field("When used", pick, does === "own" ? "This mapping has more than the editor shows. It stays as it is; change it in the Profile tab." : ""));
+      const a = mapOf(id)[0]?.action, m = mapOf(id)[0];
+      if (!["", "own", "select"].includes(does)) {
+        const k = text(keyOf(id), (v) => edit("key", () => { setKey(id, v.trim()); }), { list: "key-list", placeholder: "radio.….volume", spellcheck: false });
+        k.addEventListener("change", resheet);
+        s.append(field("What it changes", k, "A key from the State or Commands tab"));
+      }
+      if (does === "set") s.append(field("Value", text(a.set.value, (v) => edit("value", () => { a.set.value = v.trim(); }), { spellcheck: false })));
+      if (does === "cycle") s.append(field("Values", text(a.cycle.values.join(", "), (v) => edit("values", () => { a.cycle.values = v.split(",").map((x) => x.trim()).filter(Boolean); }), { spellcheck: false }), "In order, with commas"));
+      if (does === "step" && typeof a.step.base !== "object") s.append(field("Step", text(a.step.base, (v) => edit("step", () => { a.step.base = Number(v) || 1; }), { type: "number", step: "any" })));
+      if (does === "value") {
+        const sel = el("select");
+        for (const [v, t] of [["linear", "Even"], ["log", "Volume (even for the ear)"]]) { const o = el("option", "", t); o.value = v; sel.append(o); }
+        const log = m.control.curve && m.control.curve !== "linear";
+        sel.value = log ? "log" : "linear";
+        sel.addEventListener("change", () => edit("curve", () => {
+          const f = showOf(id)[0];
+          if (sel.value === "log") {
+            m.control.curve = { log: { range_db: 60 } };
+            if (f) f.output.fader = { ...(f.output.fader || {}), curve: m.control.curve };
+          } else {
+            delete m.control.curve;
+            if (f?.output.fader) { delete f.output.fader.curve; if (!Object.keys(f.output.fader).length) delete f.output.fader; }
+          }
+        }));
+        s.append(field("Scale", sel));
+      }
+    }
+
+    const shows = showOf(id), f = shows[0];
+    if (shows.length > 1 || f?.when) {
+      s.append(el("p", "note", "What it shows is set by rules in the Profile tab. They stay as they are."));
+    } else {
+      const now = f ? f.key ?? f.text ?? "" : "";
+      const set = (v) => edit("shows", () => {
+        const more = { ...(f?.output || {}) };
+        delete more.surface; delete more.control;
+        const lit = !!more.led?.on_when;
+        const tpl = v.includes("{") || (v === "" && lit);
+        setShow(id, v === "" && !lit ? null : { ...(tpl ? { text: v } : { key: v.trim() }), ...more });
+      });
+      // Refreshing the sheet on leaving the field keeps `f` up to date.
+      const i = text(now, set, { list: "key-list", spellcheck: false, placeholder: c.type === "display" ? "key, or text with {key}" : "key" });
+      i.addEventListener("change", resheet);
+      s.append(field(c.type === "led" ? "On while" : "What it shows", i, c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ""));
+      if (["led", "button"].includes(c.type)) {
+        const lit = text(f?.output.led?.on_when, (v) => edit("lit", () => {
+          let g = showOf(id)[0];
+          if (!g) { setShow(id, { text: "" }); g = showOf(id)[0]; }
+          if (v.trim()) g.output.led = { ...(g.output.led || {}), on_when: v.trim() };
+          else { delete g.output.led; if (g.key === undefined && g.text === "") setShow(id, null); }
+        }), { spellcheck: false, placeholder: "radio.….rx1.band == 40m" });
+        lit.addEventListener("change", resheet);
+        s.append(field("Lit when (optional)", lit));
+      }
+    }
+
+    if (["fader", "knob", "meter", "analog_meter"].includes(c.type) && doing(id) !== "own") {
+      const row = el("div", "pe-row");
+      const range = c.range || [0, 1];
+      const setRange = (n, v) => edit("range", () => {
+        const r = [...(c.range || [0, 1])];
+        if (v === "" || isNaN(v)) return;
+        r[n] = Number(v);
+        const plain = r[0] === 0 && r[1] === 1;
+        setOr(c, "range", plain ? undefined : r);
+        const m = mapOf(id)[0];
+        if (m?.control.kind === "absolute") setOr(m.control, "range", plain ? undefined : r);
+      });
+      row.append(field("From", text(range[0], (v) => setRange(0, v), { type: "number", step: "any" })),
+        field("To", text(range[1], (v) => setRange(1, v), { type: "number", step: "any" })),
+        field("Unit", text(c.unit, (v) => edit("unit", () => setOr(c, "unit", v.trim())), { placeholder: "W" })));
+      if (c.type.endsWith("meter")) row.append(field("Red from", text(c.warn, (v) => edit("warn", () => setOr(c, "warn", v === "" ? undefined : Number(v))), { type: "number", step: "any" })));
+      s.append(row);
+    }
+    const foot = el("div", "actions");
+    foot.append(button("Duplicate", () => duplicate(id)), button("Remove", () => removeControl(id), "danger"));
+    s.append(foot);
+  }
+  function drawPalette(s) {
+    const { ready, plain } = palette();
+    s.append(el("b", "", "Add a control"));
+    for (const [title, list] of [["Ready to use", radios().length ? ready : []], ["Empty, you choose what it does", plain]]) {
+      if (!list.length) continue;
+      s.append(el("p", "note", title));
+      const box = el("div", "pe-palette");
+      for (const item of list) box.append(button(item[0], () => insert(item)));
+      s.append(box);
+    }
+    s.append(el("p", "note", "Drag a control to move it, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes."));
+  }
+
+  // ---------------------------------------------------------- the toolbar
+  function bar() {
+    const b = $("#panel-names");
+    const active = document.activeElement?.dataset?.bar;
+    if (b.dataset.editing && active === "title") { $("#panel-undo").disabled = !undo.length; return; }
+    b.textContent = "";
+    b.dataset.editing = "1";
+    b.classList.remove("hidden");
+    const title = text(doc.surface.title, (v) => change("title", () => { if (v) doc.surface.title = v; else delete doc.surface.title; }), { placeholder: "Name of the panel" });
+    title.dataset.bar = "title";
+    title.setAttribute("aria-label", "Name of the panel");
+    const undoB = button("Undo", back);
+    undoB.id = "panel-undo";
+    undoB.disabled = !undo.length;
+    b.append(title, button("Save", save, "primary"), undoB, button("Cancel", () => close()));
+    if (was) {
+      const del = button("Delete panel", () => {
+        if (del.dataset.sure) { remove(); return; }
+        del.dataset.sure = "1";
+        del.textContent = "Really delete?";
+        setTimeout(() => { delete del.dataset.sure; del.textContent = "Delete panel"; }, 4000);
+      }, "danger");
+      b.append(del);
+    }
+    const msg = el("span", "msg");
+    msg.id = "panel-msg";
+    b.append(msg);
+  }
+  const say = (ok, t) => setMsg($("#panel-msg"), ok, t);
+
+  function drawAll() {
+    if (selected !== null && !controls()[selected]) selected = null;
+    if (document.activeElement?.dataset?.bar) document.activeElement.blur();
+    bar();
+    drawGrid();
+    sheet();
+  }
+  function begin(n, d, from, values = n) {
+    name = n;
+    live = values;
+    doc = d;
+    was = from;
+    selected = null;
+    undo = [];
+    changing = "";
+    panels.edit({ show(panel, control, s) { if (panel === live) views.get(control)?.view.show(s); } });
+    $("#tab-panels").classList.add("editing");
+    drawAll();
+  }
+  function close(show) {
+    doc = null;
+    views.clear();
+    delete $("#panel-names").dataset.editing;
+    $("#panel").classList.remove("editing");
+    $("#panel-sheet").textContent = "";
+    $("#tab-panels").classList.remove("editing");
+    panels.editDone(show);
+  }
+
+  // ---------------------------------------------------------- load and save
+  const taken = () => [...Object.keys(app.profile?.surfaces || {}), ...Object.keys(app.profile?.endpoints || {})];
+  // The ready-made panel under a name of its own.
+  async function fromTemplate(n, title) {
+    const r = await api("GET", "/api/panel-template");
+    if (!r.ok || !r.data) return null;
+    const d = r.data;
+    d.surface.title = title;
+    for (const m of d.mappings) { m.input.surface = n; m.name = `${n} ${m.input.control}`; }
+    for (const f of d.feedback) f.output.surface = n;
+    // A selector the panel brings along gets a plain name.
+    const own = Object.keys(d.selectors || {})[0];
+    if (!own) return d;
+    const s = free("radio", Object.keys(app.profile?.selectors || {}));
+    const swap = (x) => typeof x === "string" ? x.replaceAll("$" + own, "$" + s).replaceAll("var." + own, "var." + s)
+      : Array.isArray(x) ? x.map(swap)
+        : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, swap(v)])) : x;
+    const out = swap(d);
+    out.selectors = { [s]: d.selectors[own] };
+    for (const m of out.mappings) if (m.action.select?.name === own) m.action.select.name = s;
+    return out;
+  }
+  const EMPTY = (title) => ({ surface: { kind: "web", title, grid: { columns: 12 }, controls: {} }, mappings: [], feedback: [] });
+
+  async function open(n, builtin) {
+    if (doc) return;
+    if (builtin) {
+      const own = free("transceiver", taken());
+      const d = await fromTemplate(own, "Transceiver");
+      if (d) begin(own, d, null, n);
+      return;
+    }
+    const r = await api("GET", "/api/panels/" + encodeURIComponent(n));
+    if (!r.ok) { toast("down", "Cannot edit this panel", r.data?.message || "It is not in the profile file."); return; }
+    begin(n, r.data, copy(r.data));
+  }
+  function create() {
+    if (doc) return;
+    const b = $("#panel-names");
+    if ($("#panel-new")) { $("#panel-new").remove(); return; }
+    const box = el("span", "panel-tools");
+    box.id = "panel-new";
+    const count = panels.names().length;
+    const start = async (ready) => {
+      const title = ready ? "Transceiver" : `Panel ${count + 1}`;
+      const n = free(ready ? "transceiver" : slug(title), taken());
+      const d = ready ? await fromTemplate(n, title) : EMPTY(title);
+      if (d) begin(n, d, null);
+    };
+    if (radios().length) box.append(button("Start from the transceiver panel", () => start(true)));
+    box.append(button("Start empty", () => start(false)));
+    b.append(box);
+  }
+  function problem() {
+    for (const [id, c] of Object.entries(controls())) {
+      const what = `“${c.label || id}”`, does = doing(id), bad = (t) => { select(id); return `${what}: ${t}`; };
+      if (!["", "own", "select"].includes(does) && !keyOf(id)) return bad("choose what it changes");
+      if (does === "cycle" && !mapOf(id)[0].action.cycle.values.length) return bad("list the values");
+      if (c.range && c.range[0] === c.range[1]) return bad("From and To must differ");
+    }
+    return "";
+  }
+  async function save() {
+    const p = problem();
+    if (p) { say(false, p); return; }
+    // Rules that show nothing are only leftovers of the form.
+    doc.feedback = doc.feedback.filter((f) => f.key || f.text || f.output.led);
+    const n = name;
+    const r = await api("PUT", "/api/panels/" + encodeURIComponent(n), { panel: doc, was });
+    if (!r.ok) { say(false, r.data?.message || String(r.data)); return; }
+    await refreshProfile();
+    close(n);
+    toast("up", "Panel saved");
+  }
+  async function remove() {
+    const r = await api("DELETE", "/api/panels/" + encodeURIComponent(name));
+    if (!r.ok) { say(false, r.data?.message || String(r.data)); return; }
+    await refreshProfile();
+    close();
+    toast("up", "Panel deleted");
+  }
+  window.addEventListener("beforeunload", (ev) => { if (doc && undo.length) ev.preventDefault(); });
+
+  return { open, create };
+})();

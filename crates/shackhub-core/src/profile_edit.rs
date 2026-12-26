@@ -51,7 +51,7 @@ fn item_yaml(v: &Json, order: &[&str], indent: &str) -> String {
 }
 
 /// Drop nulls and the defaults that only add noise.
-fn clean(v: Json) -> Json {
+pub(crate) fn clean(v: Json) -> Json {
     let accel_default =
         serde_json::to_value(crate::encoder::AccelerationConfig::default()).unwrap_or(Json::Null);
     clean_inner(v, &accel_default)
@@ -97,7 +97,7 @@ fn clean_inner(v: Json, accel_default: &Json) -> Json {
     }
 }
 
-fn flow(v: &Json) -> String {
+pub(crate) fn flow(v: &Json) -> String {
     match v {
         Json::Object(map) if map.is_empty() => "{}".into(),
         Json::Object(map) => {
@@ -117,7 +117,7 @@ fn flow(v: &Json) -> String {
 }
 
 /// A string as a YAML scalar: plain when that is unambiguous, else quoted.
-fn scalar(s: &str) -> String {
+pub(crate) fn scalar(s: &str) -> String {
     let plain = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ' '))
@@ -168,6 +168,17 @@ pub fn insert_feedback(text: &str, f: &Feedback) -> Result<String, String> {
 }
 
 fn insert_item(text: &str, section: &str, item: impl Fn(&str) -> String) -> Result<String, String> {
+    let s = insert_item_text(text, section, item)?;
+    Profile::from_yaml(&s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+/// The same without checking the result.
+pub(crate) fn insert_item_text(
+    text: &str,
+    section: &str,
+    item: impl Fn(&str) -> String,
+) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String>;
     match section_block(&lines, section) {
@@ -212,8 +223,41 @@ fn insert_item(text: &str, section: &str, item: impl Fn(&str) -> String) -> Resu
     }
     let mut s = out.join("\n");
     s.push('\n');
-    Profile::from_yaml(&s).map_err(|e| e.to_string())?;
     Ok(s)
+}
+
+/// Whether a line can be part of a section's body.
+pub(crate) fn is_section_item(line: &str) -> bool {
+    !is_top_level(line)
+}
+
+/// Line ranges of the items of a block list section, and their indent.
+/// Blank lines and comments before the next item are not part of one.
+pub(crate) fn section_items(lines: &[&str], section: &str) -> Option<(Vec<(usize, usize)>, usize)> {
+    let (start, end) = section_block(lines, section)?;
+    let indent_of = |l: &str| l.len() - l.trim_start().len();
+    let indent = lines[start..end]
+        .iter()
+        .find(|l| l.trim_start().starts_with("- "))
+        .map(|l| indent_of(l))?;
+    let firsts: Vec<usize> = (start..end)
+        .filter(|&i| indent_of(lines[i]) == indent && lines[i].trim_start().starts_with("- "))
+        .collect();
+    let ranges = firsts
+        .iter()
+        .enumerate()
+        .map(|(n, &first)| {
+            let mut last = firsts.get(n + 1).copied().unwrap_or(end);
+            while last > first + 1 && {
+                let t = lines[last - 1].trim_start();
+                t.is_empty() || t.starts_with('#')
+            } {
+                last -= 1;
+            }
+            (first, last)
+        })
+        .collect();
+    Some((ranges, indent))
 }
 
 /// Line range `[first, last)` and indent of the entry `name:` in a map
@@ -259,11 +303,23 @@ pub fn upsert_map_entry(
     value: &Json,
 ) -> Result<String, String> {
     let value = clean(value.clone());
+    let new = put_map_entry(text, section, name, |indent| {
+        vec![format!("{indent}{}: {}", scalar(name), flow(&value))]
+    })?;
+    finish(new.lines().map(String::from).collect())
+}
+
+/// The same with the entry's lines given, and without checking the result.
+pub(crate) fn put_map_entry(
+    text: &str,
+    section: &str,
+    name: &str,
+    entry: impl Fn(&str) -> Vec<String>,
+) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
-    let entry = |indent: &str| format!("{indent}{}: {}", scalar(name), flow(&value));
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     if let Some((first, last, indent)) = map_entry_range(&lines, section, name) {
-        out.splice(first..last, [entry(&" ".repeat(indent))]);
+        out.splice(first..last, entry(&" ".repeat(indent)));
     } else if let Some((start, end)) = section_block(&lines, section) {
         let key_line = lines[start - 1].trim_end();
         if key_line != format!("{section}:") {
@@ -283,14 +339,15 @@ pub fn upsert_map_entry(
         while at > start && lines[at - 1].trim().is_empty() {
             at -= 1;
         }
-        out.insert(at, entry(&indent));
+        out.splice(at..at, entry(&indent));
     } else {
         // Put a new section before `mappings:` when there is one.
         let at = lines
             .iter()
             .position(|l| l.trim_end() == "mappings:" || l.starts_with("mappings: "))
             .unwrap_or(lines.len());
-        let mut block = vec![format!("{section}:"), entry("  ")];
+        let mut block = vec![format!("{section}:")];
+        block.extend(entry("  "));
         if at < lines.len() {
             block.push(String::new());
         } else if out.last().is_some_and(|l| !l.trim().is_empty()) {
@@ -298,18 +355,28 @@ pub fn upsert_map_entry(
         }
         out.splice(at..at, block);
     }
-    finish(out)
+    Ok(out.join("\n") + "\n")
 }
 
 /// Remove the entry `name` of a map section. Fails (by parsing) when
 /// mappings or feedback still use it.
 pub fn remove_map_entry(text: &str, section: &str, name: &str) -> Result<String, String> {
+    let new = remove_map_entry_text(text, section, name)?;
+    finish(new.lines().map(String::from).collect())
+}
+
+/// The same without checking the result.
+pub(crate) fn remove_map_entry_text(
+    text: &str,
+    section: &str,
+    name: &str,
+) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     let (first, last, _) = map_entry_range(&lines, section, name)
         .ok_or_else(|| format!("no {section} entry named '{name}'"))?;
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     out.drain(first..last);
-    finish(out)
+    Ok(out.join("\n") + "\n")
 }
 
 /// Line range `[first, last)` and indent of the mapping called `name`.
@@ -353,7 +420,7 @@ fn mapping_range(lines: &[&str], name: &str) -> Result<(usize, usize, usize), St
     Ok((first, last, indent))
 }
 
-fn finish(out: Vec<String>) -> Result<String, String> {
+pub(crate) fn finish(out: Vec<String>) -> Result<String, String> {
     let mut s = out.join("\n");
     s.push('\n');
     Profile::from_yaml(&s).map_err(|e| e.to_string())?;
@@ -495,27 +562,9 @@ pub fn replace_mapping_and_feedback(
 /// Replace the feedback rule number `index` (from 0, in file order).
 fn replace_feedback(text: &str, index: usize, f: &Feedback) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
-    let (start, end) = section_block(&lines, "feedback").ok_or("no feedback list")?;
-    let indent = lines[start..end]
-        .iter()
-        .find(|l| l.trim_start().starts_with("- "))
-        .map(|l| l.len() - l.trim_start().len())
-        .ok_or("feedback is not a block list")?;
-    let items: Vec<usize> = (start..end)
-        .filter(|&i| {
-            let l = lines[i];
-            l.len() - l.trim_start().len() == indent && l.trim_start().starts_with("- ")
-        })
-        .collect();
-    let first = *items.get(index).ok_or("feedback item not found")?;
-    let mut last = items.get(index + 1).copied().unwrap_or(end);
-    // Keep blank lines and comments that come before the next item.
-    while last > first + 1 && {
-        let t = lines[last - 1].trim_start();
-        t.is_empty() || t.starts_with('#')
-    } {
-        last -= 1;
-    }
+    let (items, indent) =
+        section_items(&lines, "feedback").ok_or("feedback is not a block list")?;
+    let (first, last) = *items.get(index).ok_or("feedback item not found")?;
     let mut out: Vec<String> = lines[..first].iter().map(|s| s.to_string()).collect();
     out.extend(
         feedback_yaml(f, &" ".repeat(indent))

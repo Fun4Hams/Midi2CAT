@@ -12,6 +12,7 @@ const panels = (() => {
   let visible = false;
   let online = false;
   let noteTimer = 0;
+  let editor = null; // the panel editor, while it uses the grid
   const views = new Map(); // control -> { el, show(s) }
   const held = new Map(); // control -> function that lets go
 
@@ -28,16 +29,19 @@ const panels = (() => {
     const off = new Set(p.disabled || []);
     const out = {};
     for (const [n, s] of Object.entries(p.surfaces || {})) {
-      if (s.kind === "web" && !off.has(n)) out[n] = { surface: s, mappings: p.mappings || [] };
+      if (s.kind === "web" && !off.has(n)) out[n] = { surface: s, mappings: p.mappings || [], feedback: p.feedback || [] };
     }
     const own = p.builtin_panel;
-    if (own) out[own.name] = { surface: own.surface, mappings: own.mappings, builtin: true };
+    if (own) out[own.name] = { surface: own.surface, mappings: own.mappings, feedback: [], builtin: true };
     return out;
   }
   function mapped(panel, control) {
     const of = (v, x) => (Array.isArray(v) ? v.includes(x) : v === x);
     return panel.mappings.filter((m) => of(m.input.surface, name) && m.input.control === control);
   }
+  // A button with its own condition for the light, e.g. lit while on 40 m.
+  const hasLight = (panel, control) => (panel.feedback || []).some((f) =>
+    f.output.control === control && f.output.led && f.output.led.on_when);
   const transmits = (maps) => /\.tx\.(ptt|tune)"/.test(JSON.stringify(maps.map((m) => m.action ?? m)));
 
   // ---------------------------------------------------------- to the bridge
@@ -118,7 +122,7 @@ const panels = (() => {
         // A button with a state has it in its color; on/off need no words.
         const plain = typeof s.value === "boolean" && /^(on|off|true|false)$/i.test(s.text ?? "");
         text.textContent = s.text === undefined || plain ? "" : s.text;
-        e.classList.toggle("on", !!s.on && (typeof s.value === "boolean" || c.type === "switch"));
+        e.classList.toggle("on", !!s.on && (ctx.light || typeof s.value === "boolean" || c.type === "switch"));
         e.classList.toggle("blink", !!s.blink);
       },
     };
@@ -452,28 +456,42 @@ const panels = (() => {
     v.show(s);
   }
   function draw() {
+    if (editor) return;
     const list = all();
     const names = Object.keys(list);
     if (!list[name]) { letGo(); name = names[0] ?? null; }
     const me = app.me || {};
-    const key = JSON.stringify([name, list[name], names, me.auth, me.role, me.tx]);
+    const key = JSON.stringify([name, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, names, me.auth, me.role, me.tx]);
     if (key === drawn) { for (const id of views.keys()) apply(id); return; }
     letGo();
     drawn = key;
     views.clear();
     const bar = $("#panel-names");
     bar.textContent = "";
-    bar.classList.toggle("hidden", names.length < 2);
-    for (const n of names) {
+    const admin = me.role === "admin";
+    bar.classList.toggle("hidden", names.length < 2 && !admin);
+    if (names.length > 1) for (const n of names) {
       const b = el("button", n === name ? "primary" : "", list[n].surface.title || n);
       b.addEventListener("click", () => { letGo(); name = n; draw(); });
       bar.append(b);
+    }
+    if (admin) {
+      const tools = el("span", "panel-tools");
+      if (name) {
+        const b = el("button", "", "Edit");
+        b.addEventListener("click", () => panelEditor.open(name, !!list[name].builtin));
+        tools.append(b);
+      }
+      const b = el("button", "", "New panel");
+      b.addEventListener("click", () => panelEditor.create());
+      tools.append(b);
+      bar.append(tools);
     }
     const box = $("#panel");
     box.textContent = "";
     note();
     if (!name) {
-      const e = el("p", "muted", "There is no radio yet. Once one is set up, its panel appears here. ");
+      const e = el("p", "muted", "There is no radio yet. Once one is set up, a panel for it appears here. ");
       const a = el("a", "admin-only", "Add a radio in Devices");
       a.href = "#devices";
       e.append(a);
@@ -485,7 +503,7 @@ const panels = (() => {
     box.style.setProperty("--cols", panel.surface.grid?.columns ?? 12);
     for (const [id, c] of Object.entries(panel.surface.controls || {})) {
       const maps = mapped(panel, id);
-      const ctx = { maps, ...rights(maps) };
+      const ctx = { maps, light: hasLight(panel, id), ...rights(maps) };
       const v = KINDS[c.type](id, c, ctx);
       v.color = c.color;
       const [x, y] = c.at, [w, h] = c.size || [1, 1];
@@ -507,9 +525,11 @@ const panels = (() => {
     update() { if (online) draw(); },
     show(panel, control, s) {
       (shows[panel] ||= {})[control] = s;
-      if (panel === name) apply(control);
+      if (editor) editor.show(panel, control, s);
+      else if (panel === name) apply(control);
     },
     refused(control, message) {
+      if (editor) return;
       const n = $("#panel-note");
       n.textContent = message;
       n.classList.add("bad");
@@ -520,6 +540,15 @@ const panels = (() => {
     // Without a connection nothing on the panel is true any more. The
     // bridge has let go of everything by itself.
     offline() { online = false; letGo(); $("#panel").classList.add("offline"); },
+    // For the editor: draw a control that does nothing, and take over the grid.
+    build(id, c, maps, feedback) {
+      return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), enabled: true });
+    },
+    last: (panel, control) => (shows[panel] || {})[control] || {},
+    names: () => Object.keys(all()),
+    edit(e) { letGo(); editor = e; drawn = ""; views.clear(); clearTimeout(noteTimer); $("#panel-note").classList.add("hidden"); },
+    editDone(show) { editor = null; if (show) name = show; draw(); },
+    select(n) { if (!editor) { name = n; draw(); } },
     shown(on) { if (visible && !on) letGo(); visible = on; },
   };
 })();

@@ -1700,14 +1700,16 @@ $("#tab-devices").addEventListener("click", async (e) => {
     return;
   }
   if (b.dataset.act === "edit") {
-    if (app.profile.surfaces?.[name]?.kind === "web") { // laid out in the profile for now
-      await showTab("profile");
-      if (!profText.value) loadProfileText();
+    if (app.profile.surfaces?.[name]?.kind === "web") {
+      showTab("panels");
+      panels.select(name);
+      panelEditor.open(name);
     } else if (kind === "surface") openSurfaceForm(name, app.profile.surfaces[name]);
     else openRadioForm(name, app.profile.endpoints[name]);
   } else if (b.dataset.act === "remove") {
     if (!confirm(`Remove “${name}” from the profile? A copy of the old file is kept as .yaml.bak.`)) return;
-    const r = await api("DELETE", `/api/${kind === "surface" ? "surfaces" : "endpoints"}/${encodeURIComponent(name)}`);
+    const web = app.profile.surfaces?.[name]?.kind === "web"; // with its mappings
+    const r = await api("DELETE", `/api/${web ? "panels" : kind === "surface" ? "surfaces" : "endpoints"}/${encodeURIComponent(name)}`);
     setMsg($("#dev-msg"), r.ok && r.data.ok, r.data?.message || "not removed");
     if (r.ok) refreshProfile();
   }
