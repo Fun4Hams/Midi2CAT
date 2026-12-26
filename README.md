@@ -585,8 +585,9 @@ changes until you press **Save**.
 - **Frequency:** turn the mouse wheel over a digit, or swipe it up and down, to
   tune by that digit. + and − use the step of the mode, or a digit you
   clicked.
-- **Step size:** 10 Hz to 10 kHz for + and − on the same panel; **Auto** goes
-  back to the step of the mode. The choices can be changed in the editor. A jog
+- **Step size:** 10 Hz to 10 kHz for + and − and for clicks in the spectrum on
+  the same panel; **Auto** goes back to the step of the mode, and in the
+  spectrum to what the zoom allows. The choices can be changed in the editor. A jog
   wheel follows it too if you tick that in its mapping.
 - **Selector:** band, mode, radio or anything else with several choices.
   Choosing a band returns to the frequency and mode you last used on it.
