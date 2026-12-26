@@ -5,8 +5,10 @@
 //! number (or name) of an antenna. What is behind the key does not matter:
 //! an Antenna Genius port, or a variable that an automation sends on over
 //! MQTT or HTTP. Two rules hold whatever the hardware does: an antenna goes
-//! to one radio at a time, and nothing is switched under a transmitter.
+//! to one radio at a time, and nothing is switched under a transmitter (the
+//! latter wherever the change comes from, see `antenna_lock.rs`).
 
+use crate::antenna_lock::same;
 use crate::config::{PanelControl, SwitchRow};
 use crate::engine::{Effect, Engine};
 use crate::expr::resolve_vars;
@@ -14,10 +16,6 @@ use crate::state::Value;
 
 /// A slow switch still reports the old antenna right after a change.
 const SETTLE_MS: f64 = 1500.0;
-
-fn same(a: &str, b: &str) -> bool {
-    a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y)) if x == y)
-}
 
 /// The antenna a row has now: as reported, or as last asked for.
 fn connected(e: &Engine, row: &SwitchRow, now: f64) -> Option<String> {
@@ -78,7 +76,11 @@ pub fn switch(
             e.correct(&key, Value::Text(x));
         }
     }
-    Ok(e.set_external(&key, value, now))
+    let fx = e.set_external(&key, value, now);
+    match e.take_refusal() {
+        Some(why) => Err(why),
+        None => Ok(fx),
+    }
 }
 
 #[cfg(test)]
@@ -145,7 +147,7 @@ surfaces:
         assert_eq!(go(&mut e, true, "0:2", 6000.0), no("SDR is transmitting"));
         assert_eq!(go(&mut e, true, "0:", 6000.0), no("SDR is transmitting"));
         e.handle_state("radio.sdr.tx.ptt", Value::Bool(false), 7000.0);
-        assert_eq!(go(&mut e, true, "0:", 7000.0), ok("radio.ag.port.a.ant=0"));
+        assert_eq!(go(&mut e, true, "0:", 7200.0), ok("radio.ag.port.a.ant=0"));
         // Back to what was asked for before somebody turned the knob.
         let mut e = Engine::new(
             Profile::from_yaml(&P.replace("ant2 }", "ant2, shows: var.box }")).unwrap(),

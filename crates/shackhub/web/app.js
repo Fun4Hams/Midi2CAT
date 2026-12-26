@@ -28,7 +28,7 @@ function showTab(name) {
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
   if (name === "devices") loadDevicePorts();
-  if (name === "settings") { loadServer(); loadUsers(); $("#region").value = app.profile?.iaru_region || 1; }
+  if (name === "settings") { loadServer(); loadUsers(); fromProfile(); }
   panels.shown(name === "panels");
 }
 
@@ -123,7 +123,7 @@ function onEvent(ev) {
       app.profile = ev.profile;
       $("#log-mini").innerHTML = "";
       (ev.logs || []).forEach((l) => (typeof l === "string" ? miniLog(l) : miniLog(l.text, l.at)));
-      renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices();
+      renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices(); fromProfile();
       renderSelector();
       panels.hello(ev.panels || {});
       break;
@@ -1976,6 +1976,52 @@ $("#region").addEventListener("change", async () => {
   setMsg($("#region-msg"), r.ok && r.data.ok, r.ok && r.data.ok ? "Saved" : r.data.message || r.data);
   refreshProfile();
 });
+
+// The settings that are in the profile, once it is here.
+function fromProfile() {
+  $("#region").value = app.profile?.iaru_region || 1;
+  drawPorts();
+}
+// Antenna switch ports and their radios: those of the profile, and those on
+// panels, which are changed there.
+function drawPorts() {
+  const p = app.profile || {}, eps = p.endpoints || {}, body = $("#ports-body");
+  const own = Object.entries(p.antenna_ports || {});
+  const radios = Object.keys(eps).filter((n) => RADIO_KINDS.includes(eps[n].kind));
+  const choices = [...radios, ...Object.keys(p.selectors || {}).filter((s) => p.selectors[s].every((x) => radios.includes(x))).map((s) => "$" + s)];
+  const genius = Object.keys(eps).filter((n) => eps[n].kind === "antenna_genius")
+    .flatMap((g) => ["a", "b"].map((x) => [`radio.${g}.port.${x}.ant`, `Antenna Genius ${g}, port ${x.toUpperCase()}`]));
+  const line = (name, r, buttons) => `<div class="dev"><span class="dot up"></span><div><b>${esc(name)}</b> <span class="muted">${esc(r.radio)} · <code>${esc(r.key)}</code>${r.shows ? ` · reports on <code>${esc(r.shows)}</code>` : ""}</span></div><div class="dev-actions">${buttons}</div></div>`;
+  const panelRows = Object.entries(p.surfaces || {}).filter(([, s]) => s.kind === "web").flatMap(([n, s]) =>
+    Object.values(s.controls || {}).flatMap((c) => (c.rows || []).filter((r) => r.radio).map((r) => line(r.name, r, `<span class="muted small">on panel ${esc(s.title || n)}</span>`))));
+  body.innerHTML = `${own.length || panelRows.length ? `<div class="dev-list">${own.map(([n, r]) => line(n, r, `<button data-port-edit="${esc(n)}">Edit</button><button data-port-del="${esc(n)}">Remove</button>`)).join("")}${panelRows.join("")}</div>` : ""}
+    ${choices.length ? `<form id="port-form" class="form-grid" autocomplete="off">
+      <label>Port <input name="name" required placeholder="e.g. 4x4 port 1"></label>
+      <label>Radio <select name="radio">${choices.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
+      <label>Switched by <input name="key" required list="port-keys" placeholder="e.g. var.antenna_1" spellcheck="false"></label>
+      <label>Reports its antenna on <input name="shows" list="key-list" placeholder="optional" spellcheck="false"></label>
+      <datalist id="port-keys">${genius.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join("")}</datalist>
+      <div class="actions"><button type="submit" class="primary">Save port</button></div>
+    </form>` : `<p class="muted">Add a radio in Devices first.</p>`}`;
+  const done = async (r) => {
+    const ok = r.ok && r.data.ok;
+    setMsg($("#ports-msg"), ok, ok ? "Saved" : r.data.message || r.data);
+    if (ok) { await refreshProfile(); drawPorts(); }
+  };
+  const url = (n) => "/api/antenna-ports/" + encodeURIComponent(n);
+  const f = $("#port-form");
+  f?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const shows = f.shows.value.trim();
+    done(await api("PUT", url(f.name.value.trim()), { radio: f.radio.value, key: f.key.value.trim(), ...(shows ? { shows } : {}) }));
+  });
+  body.querySelectorAll("[data-port-edit]").forEach((b) => b.addEventListener("click", () => {
+    const [n, r] = own.find(([x]) => x === b.dataset.portEdit);
+    f.name.value = n; f.radio.value = r.radio; f.key.value = r.key; f.shows.value = r.shows || "";
+    f.key.focus();
+  }));
+  body.querySelectorAll("[data-port-del]").forEach((b) => b.addEventListener("click", async () => done(await api("DELETE", url(b.dataset.portDel)))));
+}
 
 async function saveServer() {
   const addr = $("#srv-addr").value.trim();

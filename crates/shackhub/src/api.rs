@@ -62,7 +62,8 @@ pub enum ApiRequest {
     SetState {
         key: String,
         value: Value,
-        reply: oneshot::Sender<()>,
+        /// The error says why the safety rules refused it.
+        reply: oneshot::Sender<Result<(), String>>,
     },
     Trigger {
         name: String,
@@ -161,6 +162,10 @@ pub async fn serve(
         .route("/api/host", get(host_address))
         .route("/api/server", get(get_server).put(put_server))
         .route("/api/region", axum::routing::put(put_region))
+        .route(
+            "/api/antenna-ports/{name}",
+            axum::routing::put(put_antenna_port).delete(delete_antenna_port),
+        )
         .route(
             "/api/memories/{name}",
             axum::routing::put(put_memory).delete(delete_memory),
@@ -649,6 +654,37 @@ async fn put_selector(
     outcome(put_entry(&api, "selectors", &name, body).await)
 }
 
+/// Which radio is connected to a port of an antenna switch, e.g.
+/// `{"radio": "sdr", "key": "var.antenna_1"}`.
+async fn put_antenna_port(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let r = async {
+        not_transmitting(&api).await?;
+        // A name for people, like that of a memory.
+        if name.trim().is_empty() || name.len() > 60 || name.contains(char::is_control) {
+            return Err("the port needs a name of at most 60 characters".to_string());
+        }
+        let text = api.read_profile()?;
+        let new = profile_edit::upsert_map_entry(&text, "antenna_ports", &name, &body)?;
+        api.save_and_reload(&new).await
+    };
+    outcome(r.await)
+}
+
+async fn delete_antenna_port(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    let r = async {
+        not_transmitting(&api).await?;
+        delete_entry(&api, "antenna_ports", &name).await
+    };
+    outcome(r.await)
+}
+
 async fn put_region(State(api): State<Api>, Json(region): Json<u8>) -> impl IntoResponse {
     let r = async {
         let new = profile_edit::set_iaru_region(&api.read_profile()?, region)?;
@@ -1114,15 +1150,22 @@ async fn set_state(
     Extension(who): Extension<Who>,
     Path(key): Path<String>,
     Json(body): Json<serde_json::Value>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<Response, StatusCode> {
     let value = json_to_value(&body).ok_or(StatusCode::BAD_REQUEST)?;
     // Letting go of PTT is always allowed; keying needs the TX right.
     if shackhub_core::engine::is_tx_key(&key) && value.as_bool() && !who.tx {
         return Err(StatusCode::FORBIDDEN);
     }
-    api.ask(|reply| ApiRequest::SetState { key, value, reply })
+    let done = api
+        .ask(|reply| ApiRequest::SetState { key, value, reply })
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(match done {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => {
+            let ok = false;
+            (StatusCode::CONFLICT, Json(Outcome { ok, message })).into_response()
+        }
+    })
 }
 
 #[derive(serde::Deserialize)]

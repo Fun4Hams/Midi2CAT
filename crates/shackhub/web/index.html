@@ -121,6 +121,12 @@
         <span id="region-msg" class="msg"></span>
         <p class="muted small">The band plan is a recommendation. What you may use is in the rules of your country.</p>
       </div>
+      <div class="card wide admin-only" id="ports-card">
+        <h2>Antenna switches and PTT</h2>
+        <p class="muted small">Tell ShackHub which radio is connected to which port of your antenna switches. It then doesn't switch a port while its radio transmits, and doesn't key the radio while its port is switching, whether you use a panel, a controller, an automation or a program. A radio's own PTT (microphone, foot switch) can't be blocked from here, so keep the switch's own lockout.</p>
+        <div id="ports-body"></div>
+        <span id="ports-msg" class="msg"></span>
+      </div>
       <div class="card wide hidden" id="users-card">
         <h2>Accounts</h2>
         <div id="users-body"></div>

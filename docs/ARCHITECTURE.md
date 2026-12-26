@@ -331,8 +331,9 @@ switch reports it (default: `key`), `radio` is the endpoint or `$selector`
 that must not be transmitting. `off` is the value for no antenna,
 `shared: true` lets several radios use one antenna. The page sends
 `"choose": "<row>:<antenna>"`; the rules are checked in the bridge, for all
-pages. They hold for the panel only: other mappings that set the same keys
-are not checked.
+pages. That an antenna goes to one radio only holds for the panel: other
+mappings that set the same keys are not checked. The lock against PTT holds
+everywhere, see [Safety](#5-safety).
 
 A profile with a radio but no web panel gets a built-in transceiver panel
 (`shackhub-core/src/default_panel.rs`): frequency, band, mode, PTT, meters, volume
@@ -521,6 +522,34 @@ feedback:
 
   The timeout only releases transmissions the bridge itself started, not
   one started with the radio's own PTT. *(Implemented.)*
+- Antenna switches (`shackhub-core/src/antenna_lock.rs`): the profile says which
+  port of a switch belongs to which radio:
+
+  ```yaml
+  antenna_ports:
+    4x4 port 1: { radio: sdr, key: var.antenna_1, shows: mqtt.shack.shack.antenna.1.state }
+    8x2 port A: { radio: ftx1, key: radio.genius.port.a.ant }   # Antenna Genius
+  safety:
+    antenna_settle_ms: 500   # no PTT for this long after switching (default)
+  ```
+
+  Rows with a `radio` on a panel's `antenna_switch` count as well. The rules
+  hold for every source, because the engine checks every key it sets:
+  - A port is not switched while its radio transmits (PTT or TUNE, also when
+    keyed at the radio itself) and 100 ms after. Somebody who asks for it is
+    refused; an automation or sync rule waits until the radio is quiet.
+  - The radio is not keyed for `antenna_settle_ms` after its port was
+    switched, by ShackHub or at the box. With `shows` (built in for an Antenna
+    Genius) not before the switch reports the new antenna either. If it does
+    not within 5 s, the lock ends and the position it reports counts.
+  - When a switch reports another antenna while a radio transmits that
+    ShackHub keyed, PTT is released.
+  - `radio.<name>.tx.locked` is on while the radio may not be keyed. The CAT
+    proxy then answers PTT with an error.
+
+  ShackHub cannot hold back a radio's own PTT, `raw` commands, or messages that an
+  automation or button sends to a switch without setting the port's key. The
+  switch's own lockout stays necessary. *(Implemented.)*
 - On loss of a MIDI device while PTT is held, the bridge releases PTT.
 - Releasing a momentary button ends exactly what it keyed, also when SHIFT was
   let go first or a selector points to another radio by then.

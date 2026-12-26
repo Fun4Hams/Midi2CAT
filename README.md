@@ -473,7 +473,10 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   antennas, for any number of both; a click connects. An antenna goes to one
   radio at a time, and nothing is switched while that radio transmits. It
   works with an Antenna Genius, or over MQTT or HTTP with any other switch:
-  `examples/antenna-switch-mqtt.yaml` is a 4x4 one. Add them all from the
+  `examples/antenna-switch-mqtt.yaml` is a 4x4 one. The radio isn't keyed
+  either while its antenna is being switched. For switches you work from a
+  controller or an automation, name the ports and their radios under
+  **Settings → Antenna switches and PTT**. Add them all from the
   editor's list.
   Buttons can have a key on the keyboard, for example the space bar for PTT:
   it works while the panel is on screen and you are not typing in a field.

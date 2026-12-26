@@ -66,6 +66,9 @@ pub struct Profile {
     /// the band maps show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iaru_region: Option<u8>,
+    /// Which radio is connected to which port of an antenna switch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub antenna_ports: BTreeMap<String, AntennaPort>,
     /// Memories: name → frequency, mode and filter. They work with every
     /// radio: `radio.x.rx1.memory` is the one in use, setting it recalls one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -258,6 +261,24 @@ pub struct Safety {
     /// transmits, whichever control, topic or program asks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interlock: bool,
+    /// How long a radio is not keyed after its antenna was switched
+    /// (`antenna_ports`), for the relays. 500 ms when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antenna_settle_ms: Option<u32>,
+}
+
+/// A port of an antenna switch and the radio connected to it, see
+/// `antenna_lock.rs`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AntennaPort {
+    /// An endpoint or `$selector`.
+    pub radio: String,
+    /// The key that switches the port.
+    pub key: String,
+    /// Where the switch reports the antenna it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1516,13 +1537,32 @@ impl Profile {
                 errors.push(format!("{row}: {} would transmit", r.key));
             }
             if let Some(radio) = &r.radio {
-                let known = match radio.strip_prefix('$') {
-                    Some(s) => self.selectors.contains_key(s),
-                    None => self.endpoints.contains_key(radio),
-                };
-                if !known {
+                if !self.has_radio(radio) {
                     errors.push(format!("{row}: there is no radio '{radio}'"));
                 }
+            }
+        }
+    }
+
+    /// Whether this endpoint or `$selector` exists.
+    fn has_radio(&self, radio: &str) -> bool {
+        match radio.strip_prefix('$') {
+            Some(s) => self.selectors.contains_key(s),
+            None => self.endpoints.contains_key(radio),
+        }
+    }
+
+    fn check_antenna_ports(&self, errors: &mut Vec<String>) {
+        for (name, p) in &self.antenna_ports {
+            let label = format!("antenna port '{name}'");
+            if p.key.trim().is_empty() {
+                errors.push(format!("{label} needs the key that switches it"));
+            }
+            if crate::engine::is_tx_key(&p.key) {
+                errors.push(format!("{label}: {} would transmit", p.key));
+            }
+            if !self.has_radio(&p.radio) {
+                errors.push(format!("{label}: there is no radio '{}'", p.radio));
             }
         }
     }
@@ -1533,6 +1573,7 @@ impl Profile {
         if self.iaru_region.is_some_and(|r| !(1..=3).contains(&r)) {
             errors.push("iaru_region must be 1, 2 or 3".into());
         }
+        self.check_antenna_ports(&mut errors);
         errors.extend(self.memories.iter().filter_map(|(n, m)| m.check(n).err()));
         for (i, m) in self.mappings.iter().enumerate() {
             let label = m
