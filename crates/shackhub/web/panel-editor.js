@@ -167,16 +167,53 @@ const panelEditor = (() => {
     });
     drawAll();
   }
-  function duplicate(id) {
+  // A control with what it does and shows, to put it elsewhere.
+  const take = (id) => copy({ id, control: controls()[id], mappings: mapOf(id), feedback: showOf(id),
+    selectors: { ...(app.profile?.selectors || {}), ...(doc.selectors || {}) } });
+  function put(t) {
     change("copy" + Date.now(), () => {
-      const c = copy(controls()[id]), n = free(id.replace(/_\d+$/, ""), Object.keys(controls()));
-      controls()[n] = { ...c, at: room(c.size || [1, 1]) };
-      for (const m of mapOf(id)) doc.mappings.push({ ...copy(m), name: `${name} ${n}`, input: { ...copy(m.input), control: n } });
-      for (const f of showOf(id)) { const g = copy(f); g.output.control = n; doc.feedback.push(g); }
+      const c = copy(t.control), n = free(t.id.replace(/_\d+$/, ""), Object.keys(controls()));
+      c.size = [Math.min(c.size?.[0] ?? 1, cols()), c.size?.[1] ?? 1];
+      controls()[n] = { ...c, at: room(c.size) };
+      for (const m of copy(t.mappings)) doc.mappings.push({ ...m, name: `${name} ${n}`, input: { ...m.input, ...input(n) } });
+      for (const f of copy(t.feedback)) doc.feedback.push({ ...f, output: { ...f.output, ...input(n) } });
+      // From a panel whose radio switch was never saved.
+      const uses = JSON.stringify([t.mappings, t.feedback]);
+      const known = { ...(app.profile?.selectors || {}), ...(doc.selectors || {}) };
+      for (const [s, list] of Object.entries(t.selectors)) {
+        if (!known[s] && (uses.includes("$" + s) || uses.includes("var." + s))) (doc.selectors ||= {})[s] = list;
+      }
       selected = n;
     });
     drawAll();
+    views.get(selected).box.focus();
   }
+  const duplicate = (id) => put(take(id));
+
+  // Ctrl or Cmd with C, X, V and Z. The copied control is kept in the
+  // browser, so it can be pasted into another panel too.
+  const CLIP = "shackhub-control";
+  function shortcut(ev) {
+    if (!doc || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+    if (!$("#tab-panels").classList.contains("active")) return;
+    // Text fields and selected text keep their own copy and paste.
+    if (ev.target.closest?.("input, select, textarea")) return;
+    const key = ev.key.toLowerCase();
+    if ("cx".includes(key) && (selected === null || String(getSelection()))) return;
+    if (key === "c" || key === "x") {
+      localStorage.setItem(CLIP, JSON.stringify(take(selected)));
+      if (key === "x") removeControl(selected);
+    } else if (key === "v") {
+      const t = localStorage.getItem(CLIP);
+      if (!t) return;
+      put(JSON.parse(t));
+    } else if (key === "z") {
+      back();
+      views.get(selected)?.box.focus();
+    } else return;
+    ev.preventDefault();
+  }
+  document.addEventListener("keydown", shortcut);
 
   // ---------------------------------------------------------- live values
   // The bridge says what the controls show, also those not saved yet.
@@ -616,7 +653,7 @@ const panelEditor = (() => {
       for (const item of list) box.append(button(item[0], () => insert(item)));
       s.append(box);
     }
-    s.append(el("p", "note", "Drag a control to move it, also onto another one to take its place, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes."));
+    s.append(el("p", "note", "Drag a control to move it, also onto another one to take its place, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes, Ctrl or ⌘ with C, X, V and Z copy, cut, paste and undo."));
   }
 
   // ---------------------------------------------------------- the toolbar
