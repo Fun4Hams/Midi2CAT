@@ -292,7 +292,11 @@ is what was chosen (`set` needs no `value` then):
 
 `select: { name: radio, to: "{value}" }` switches a selector of the profile.
 `hotkey: space` (or `f1`, `a`, …) lets a key on the keyboard work a button or
-switch, held like the button itself.
+switch, held like the button itself. A frequency, knob, fader or selector has
+two: `key_up` and `key_down` (`arrowup`, `pagedown`, `+`, …). They repeat while
+held; a selector goes to the next or previous choice and round at the end.
+They do nothing on a control that keys the transmitter. Each key belongs to
+one control of a panel.
 
 Setting `radio.<name>.rx1.band` (e.g. `20m`), from a panel or any other
 control, tunes to the frequency and mode last used on that band since

@@ -576,10 +576,11 @@ changes until you press **Save**.
 **The controls:**
 
 - **Buttons, switches, knobs, faders, displays, LEDs, meters** (bar or
-  needle) for any key. A button can have a key on the keyboard, for example
-  the space bar for PTT; it works while the panel is on screen and you are not
-  typing in a field. A fader goes to where you click or tap, or drag its
+  needle) for any key. A fader goes to where you click or tap, or drag its
   handle.
+- **Keys on the keyboard:** a button can have one, for example the space bar
+  for PTT. Frequency, knobs, faders and selectors have two, for up and down.
+  They work while the panel is on screen and you are not typing in a field.
 - **Frequency:** turn the mouse wheel over a digit, or swipe it up and down, to
   tune by that digit. + and − use the step of the mode, or a digit you
   clicked.

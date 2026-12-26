@@ -704,17 +704,25 @@ const panelEditor = (() => {
       }
     }
 
-    if (["button", "switch"].includes(c.type)) {
-      const k = text(c.hotkey, () => {}, { placeholder: "Press a key", readOnly: true });
+    const keyField = (title, prop, help) => {
+      const k = text(c[prop], () => {}, { placeholder: "Press a key", readOnly: true });
       k.addEventListener("keydown", (ev) => {
         if (["Tab", "Shift", "Control", "Alt", "Meta", "AltGraph"].includes(ev.key) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
         ev.preventDefault();
         const key = ["Backspace", "Delete", "Escape"].includes(ev.key) ? "" : ev.key === " " ? "space" : ev.key.toLowerCase();
         k.value = key;
-        edit("hotkey", () => setOr(c, "hotkey", key));
+        edit(prop, () => setOr(c, prop, key));
       });
+      s.append(field(title, k, help));
+    };
+    if (["button", "switch"].includes(c.type)) {
       const tx = /\.tx\.(ptt|tune)"/.test(JSON.stringify(mapOf(id)));
-      s.append(field("Key on the keyboard", k, "Click here and press it; Delete clears it." + (tx ? " It transmits like the button, from anywhere on the panel." : "")));
+      keyField("Key on the keyboard", "hotkey", "Click here and press it; Delete clears it." + (tx ? " It transmits like the button, from anywhere on the panel." : ""));
+    }
+    if (STEPPED.includes(c.type)) {
+      const list = c.type === "selector";
+      keyField(list ? "Key for the next choice" : "Key for up", "key_up", "Click here and press it; Delete clears it.");
+      keyField(list ? "Key for the previous choice" : "Key for down", "key_down", list ? "" : "Hold a key to keep going.");
     }
 
     const shows = showOf(id), f = shows[0];
@@ -984,6 +992,8 @@ const panelEditor = (() => {
     box.append(button("Start empty", () => start(false)));
     b.append(box);
   }
+  const STEPPED = ["frequency", "knob", "fader", "selector"]; // have keys for up and down
+  const keysOf = (c) => [c.hotkey, c.key_up, c.key_down].filter(Boolean).map((k) => k.toLowerCase());
   function problem() {
     for (const [id, c] of Object.entries(controls())) {
       const what = `“${c.label || id}”`, does = doing(id), bad = (t) => { select(id); return `${what}: ${t}`; };
@@ -996,7 +1006,9 @@ const panelEditor = (() => {
         if (c.rows.some((r) => !r.key)) return bad("each radio needs a key that takes the antenna");
         if (new Set(c.rows.map((r) => r.key)).size < c.rows.length) return bad("each radio needs its own key");
       }
-      if (c.hotkey && Object.entries(controls()).some(([o, x]) => o !== id && x.hotkey === c.hotkey)) return bad(`the key ${c.hotkey} is used twice`);
+      const mine = keysOf(c), others = Object.entries(controls()).filter(([o]) => o !== id).flatMap(([, x]) => keysOf(x));
+      const again = mine.find((k, i) => mine.indexOf(k) !== i || others.includes(k));
+      if (again) return bad(`the key ${again} is used twice`);
       if (does === "cycle" && !mapOf(id)[0].action.cycle.values.length) return bad("list the values");
       if (["meter", "analog_meter", "display", "led"].includes(c.type) && !showOf(id).some((f) => f.key || f.text || f.output.led?.on_when)) return bad("choose what it shows");
       if (POSSIBLE[c.type] && does === "" && !showOf(id).length) return bad("choose what it does");
