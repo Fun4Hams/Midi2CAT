@@ -618,7 +618,7 @@ changes until you press **Save**.
 - **Selector:** band, mode, radio or anything else with several choices.
   Choosing a band returns to the frequency and mode you last used on it.
 - **Spectrum** with waterfall, for radios connected over TCI (such as
-  Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads the
+  Thetis): click a signal to tune, the slider zooms. ShackHub reads the
   signal only while a page shows it, at the sample rate set in the SDR
   software.
 - **Receive audio:** press **Listen** to hear the radio in the browser, see
@@ -689,8 +689,9 @@ Over [HTTPS](#remote-access-and-https), audio is compressed with Opus in both di
 instead of 390 (receive) and 770 (transmit). This needs Chrome or Edge 94,
 Firefox 130 (not on Android) or Safari 26, or newer; others get the
 uncompressed sound. Without HTTPS browsers offer no Opus. On the ShackHub
-computer itself the sound stays uncompressed; add `?opus` to the address
-(`http://localhost:8737/?opus`) to hear the difference.
+computer itself the sound stays uncompressed. To choose yourself, set **Sound**
+of the **Receive audio** or **Microphone** control in the panel editor to *Opus*
+or *Uncompressed*.
 
 ### Antenna switches
 

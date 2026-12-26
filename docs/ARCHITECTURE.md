@@ -386,7 +386,8 @@ Both kinds of audio can be Opus (`shackhub/src/opus.rs`, mono, 20 ms,
 24 kbit/s): `/api/audio/…?codec=opus`, and for the microphone whatever the page
 sends. An Opus message has a zero where the others have the sample rate. Pages
 use the browser's WebCodecs if there is one, which needs a secure context, and
-uncompressed sound on the bridge's own computer. The bridge encodes with
+uncompressed sound on the bridge's own computer; `codec: opus` or
+`codec: full` on the control decides instead. The bridge encodes with
 `ropus`, a Rust port of the reference codec that needs no C compiler.
 
 An `antenna_switch` needs no mapping or feedback (`antenna_switch.rs`).

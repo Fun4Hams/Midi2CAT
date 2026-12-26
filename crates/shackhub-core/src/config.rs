@@ -506,6 +506,20 @@ pub struct PanelControl {
     /// Spectrum: the radio sends the frequencies the wrong way round.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirror: bool,
+    /// Audio and microphone: how the sound travels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<SoundCodec>,
+}
+
+/// How sound travels between a page and ShackHub. Without a choice it is
+/// Opus, but uncompressed on this computer itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundCodec {
+    /// Little data; browsers without it get uncompressed sound.
+    Opus,
+    /// Uncompressed.
+    Full,
 }
 
 /// One radio port of an antenna switch.

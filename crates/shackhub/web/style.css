@@ -300,7 +300,7 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-spectrum .pc-head { align-items: center; padding: 0 4px; }
 .pc-spectrum .pc-value { flex: 1; font-weight: 400; color: var(--muted); }
 .pc-zoom { display: flex; gap: 6px; align-items: center; }
-.pc-zoom button { min-width: 34px; padding: 4px 8px; }
+.pc-zoom input { width: 150px; max-width: 32vw; margin: 0; accent-color: var(--c); }
 .pc-scope { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 7px; background: #05070d; }
 .pc-scope canvas { display: block; width: 100%; min-height: 0; flex: 3 1 0; }
 .pc-scope canvas:first-child { flex-grow: 2; color: var(--c); }
