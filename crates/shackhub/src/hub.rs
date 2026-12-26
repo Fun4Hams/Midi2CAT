@@ -34,6 +34,8 @@ pub type Panels = BTreeMap<String, BTreeMap<String, serde_json::Value>>;
 #[derive(Clone)]
 pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
+    /// Where radios are tuned to, for the spectrum: key and Hz.
+    tuned: broadcast::Sender<(String, f64)>,
     status: Arc<Mutex<BTreeMap<String, Status>>>,
     /// The last messages, for clients that connect later.
     /// Recent log lines with the time they were logged (ms since the epoch).
@@ -53,6 +55,7 @@ impl Hub {
         let (tx, _) = broadcast::channel(4096);
         Self {
             tx,
+            tuned: broadcast::channel(256).0,
             status: Arc::default(),
             recent: Arc::default(),
             panels: Arc::default(),
@@ -61,6 +64,11 @@ impl Hub {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> {
         self.tx.subscribe()
+    }
+
+    /// The `dds` and `vfo.a.freq` keys as they change.
+    pub fn tuned(&self) -> broadcast::Sender<(String, f64)> {
+        self.tuned.clone()
     }
 
     pub fn listening(&self) -> bool {
@@ -91,6 +99,11 @@ impl Hub {
     }
 
     pub fn state(&self, key: &str, value: &Value) {
+        if let (Value::Number(hz), true) =
+            (value, key.ends_with(".dds") || key.ends_with(".vfo.a.freq"))
+        {
+            let _ = self.tuned.send((key.to_string(), *hz));
+        }
         if self.listening() {
             self.send(json!({ "t": "state", "key": key, "value": value }));
         }

@@ -37,6 +37,7 @@ use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
 use crate::opus::Compressor;
 use crate::runtime::{Event, PanelMessage};
+use crate::spectrum_stream::Tuned;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -1355,7 +1356,12 @@ async fn spectrum_session(
             return;
         }
     };
-    let mut watching = crate::spectrum_stream::watch(&api.streams, &url, receiver);
+    let mut watching = crate::spectrum_stream::watch(
+        &api.streams,
+        &url,
+        receiver,
+        Tuned::new(&api.hub, &endpoint, receiver),
+    );
     watching.says.mark_changed();
     let mut view: Option<SpectrumView> = None;
     let mut check = tokio::time::interval(std::time::Duration::from_secs(2));
