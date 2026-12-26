@@ -90,8 +90,10 @@ pub enum PanelInput {
     Press(bool),
     /// Position of a fader or knob, 0..1.
     Value(f64),
-    /// Steps of a knob or a digit, positive = up.
+    /// Steps of a knob, positive = up.
     Turn(i32),
+    /// Change the value by exactly this much, e.g. one digit of a frequency.
+    Add(f64),
 }
 
 /// What the matched control delivered.
@@ -102,6 +104,7 @@ struct Hit {
     pressed: Option<bool>,
     /// Steps, from a control that needs no decoding.
     ticks: Option<i32>,
+    add: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -109,6 +112,8 @@ struct Ctx {
     pressed: bool,
     value: Option<f64>,
     ticks: i32,
+    /// `step`: change by this instead of ticks × step size.
+    add: Option<f64>,
     now: f64,
 }
 
@@ -379,6 +384,13 @@ impl Engine {
                     ticks: Some(n),
                     ..Default::default()
                 },
+                (Control::Relative { .. }, PanelInput::Add(x)) if x.is_finite() && x != 0.0 => {
+                    Hit {
+                        ticks: Some(if x > 0.0 { 1 } else { -1 }),
+                        add: Some(x),
+                        ..Default::default()
+                    }
+                }
                 _ => continue,
             };
             self.run_hit(idx, hit, now, &mut fx);
@@ -504,6 +516,32 @@ impl Engine {
 
     /// Bridge outputs and safety bookkeeping for a changed key, then
     /// feedback.
+    /// Transmitting ended: power and SWR go back to rest. Most radios are
+    /// only asked for them while transmitting, so the last reading would stay
+    /// on every display. An answer still on its way is held back like an echo.
+    fn rest_tx_meters(&mut self, tx_key: &str, now: f64, fx: &mut Vec<Effect>) {
+        let Some(tx) = tx_key.strip_suffix("ptt").or(tx_key.strip_suffix("tune")) else {
+            return;
+        };
+        let on = |k: &str| {
+            self.state
+                .get(&format!("{tx}{k}"))
+                .is_some_and(Value::as_bool)
+        };
+        if on("ptt") || on("tune") {
+            return;
+        }
+        for (meter, rest) in [("power", 0.0), ("power_peak", 0.0), ("swr", 1.0)] {
+            let k = format!("{tx}meter.{meter}");
+            if self.state.get(&k).is_some() {
+                self.local_set_ms.insert(k.clone(), now);
+                if self.state.set(&k, Value::Number(rest)) {
+                    self.state_changed(&k, now, fx);
+                }
+            }
+        }
+    }
+
     fn state_changed(&mut self, key: &str, now: f64, fx: &mut Vec<Effect>) {
         if let Some(name) = key
             .strip_prefix("var.")
@@ -520,6 +558,7 @@ impl Engine {
         }
         if is_tx_key(key) && !self.state.get(key).is_some_and(Value::as_bool) {
             self.keyed_since.remove(key);
+            self.rest_tx_meters(key, now, fx);
         }
         if let Some(v) = self.state.get(key) {
             for b in self.bridges.iter_mut() {
@@ -586,6 +625,7 @@ impl Engine {
                 pressed: value.as_bool(),
                 value: value.as_f64(),
                 ticks: 1,
+                add: None,
                 now,
             };
             // `step` is refused by the profile check, so no mapping state
@@ -685,6 +725,7 @@ impl Engine {
             pressed,
             value: Some(if pressed { 1.0 } else { 0.0 }),
             ticks: 1,
+            add: None,
             now,
         };
         self.run_action(idx, &action, ctx, &mut fx);
@@ -970,6 +1011,7 @@ impl Engine {
                 let ctx = Ctx {
                     pressed: true,
                     ticks,
+                    add: hit.add,
                     now,
                     ..Default::default()
                 };
@@ -1130,7 +1172,13 @@ impl Engine {
                 };
                 let step = range.step_at(level);
                 let mut new = cur + ctx.ticks as f64 * step;
-                if *do_snap {
+                if let Some(x) = ctx.add {
+                    new = cur + x;
+                    // Borrowing past the first digit: there is nothing below.
+                    if new < 0.0 && cur >= 0.0 {
+                        return;
+                    }
+                } else if *do_snap {
                     // A grid coarser than the current step would round slow
                     // turns back to where they started; snap to the step then.
                     new = snap(new, range.grid().min(step));
@@ -2987,5 +3035,27 @@ automations:
         .unwrap_err()
         .to_string();
         assert!(err.contains("transmit"), "{err}");
+    }
+
+    #[test]
+    fn meters_rest_after_transmitting() {
+        let mut e = engine();
+        let (ptt, pwr, swr) = (
+            "radio.sdr.tx.ptt",
+            "radio.sdr.tx.meter.power",
+            "radio.sdr.tx.meter.swr",
+        );
+        e.handle_state(ptt, Value::Bool(true), 0.0);
+        e.handle_state(pwr, Value::Number(64.0), 100.0);
+        e.handle_state(swr, Value::Number(1.4), 100.0);
+        e.handle_state(ptt, Value::Bool(false), 1000.0);
+        assert_eq!(e.state.get(pwr), Some(&Value::Number(0.0)));
+        assert_eq!(e.state.get(swr), Some(&Value::Number(1.0)));
+        // A late answer does not bring it back, the next transmission does.
+        e.handle_state(pwr, Value::Number(64.0), 1050.0);
+        assert_eq!(e.state.get(pwr), Some(&Value::Number(0.0)));
+        e.handle_state(ptt, Value::Bool(true), 5000.0);
+        e.handle_state(pwr, Value::Number(50.0), 5100.0);
+        assert_eq!(e.state.get(pwr), Some(&Value::Number(50.0)));
     }
 }

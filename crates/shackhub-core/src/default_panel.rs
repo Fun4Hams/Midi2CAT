@@ -16,14 +16,14 @@ surfaces:
     kind: web
     title: Transceiver
     controls:
-      freq:   { type: frequency, at: [0, 0], size: [7, 2] }
-      mode:   { type: button, at: [7, 0], size: [2, 2], label: Mode }
-      ptt:    { type: button, at: [9, 0], size: [3, 4], label: PTT, color: "#d92d2d" }
-      smeter: { type: meter, at: [0, 2], size: [9, 1], label: S, unit: dBm, range: [-127, -33] }
-      power:  { type: meter, at: [0, 3], size: [6, 1], label: Power, unit: W, range: [0, 100] }
-      swr:    { type: meter, at: [6, 3], size: [3, 1], label: SWR, range: [1, 3] }
-      volume: { type: fader, at: [0, 4], size: [12, 1], label: Volume }
-      drive:  { type: fader, at: [0, 5], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
+      freq:   { type: frequency, at: [0, 0], size: [9, 2] }
+      mode:   { type: button, at: [9, 0], size: [3, 2], label: Mode }
+      smeter: { type: analog_meter, at: [0, 2], size: [5, 3], label: S, unit: dBm, range: [-127, -33], warn: -73 }
+      power:  { type: analog_meter, at: [5, 2], size: [4, 3], label: Power, unit: W, range: [0, 100] }
+      ptt:    { type: button, at: [9, 2], size: [3, 3], label: PTT, color: "#d92d2d" }
+      volume: { type: fader, at: [0, 5], size: [9, 1], label: Volume }
+      swr:    { type: meter, at: [9, 5], size: [3, 1], label: SWR, range: [1, 3], warn: 2 }
+      drive:  { type: fader, at: [0, 6], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
 mappings:
   - input: { surface: "@P", control: freq }
     control: { kind: relative }
@@ -62,7 +62,7 @@ surfaces:
   "@P":
     kind: web
     controls:
-      radio: { type: button, at: [9, 4], size: [3, 2], label: Radio }
+      radio: { type: button, at: [9, 6], size: [3, 1], label: Radio }
 mappings:
   - input: { surface: "@P", control: radio }
     control: { kind: button }
@@ -149,10 +149,8 @@ pub fn add(profile: &mut Profile) {
             {
                 controls.extend(more.clone());
                 // Room for the button.
-                for fader in ["volume", "drive"] {
-                    if let Some(c) = controls.get_mut(fader) {
-                        c.size.0 = 9;
-                    }
+                if let Some(c) = controls.get_mut("drive") {
+                    c.size.0 = 9;
                 }
             }
             panel.mappings.extend(button.mappings);
@@ -215,6 +213,28 @@ mod tests {
         assert_eq!(v["mappings"], serde_json::json!([]));
         assert_eq!(v["builtin_panel"]["name"], "transceiver");
         assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_digit_tunes_by_its_place() {
+        use crate::engine::{Effect, Engine, PanelInput};
+        use crate::state::Value;
+        let mut e = Engine::new(with("endpoints: { sdr: { kind: tci, url: \"ws://x\" } }"));
+        let key = "radio.sdr.rx1.vfo.a.freq";
+        e.handle_state(key, Value::Number(7_074_003.0), 0.0);
+        let mut add = |hz: f64, now: f64| {
+            let fx = e.handle_panel("transceiver", "freq", PanelInput::Add(hz), now);
+            fx.iter().find_map(|f| match f {
+                Effect::Set { value, .. } => value.as_f64(),
+                _ => None,
+            })
+        };
+        // Exactly: no snapping to the mode's step.
+        assert_eq!(add(1000.0, 1000.0), Some(7_075_003.0));
+        assert_eq!(add(-1.0, 2000.0), Some(7_075_002.0));
+        assert_eq!(add(10_000_000.0, 3000.0), Some(17_075_002.0));
+        // Nothing below zero.
+        assert_eq!(add(-100_000_000.0, 4000.0), None);
     }
 
     #[test]

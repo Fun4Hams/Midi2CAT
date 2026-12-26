@@ -270,10 +270,12 @@ feedback:
 ```
 
 Types: `button`, `switch`, `knob`, `fader`, `frequency` (can be operated),
-`display`, `led`, `meter` (show only). Feedback sends the value and its text;
+`display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
-S units. Changing a panel does not restart any connection.
+S units, and `warn: 2` makes the scale red from there on (S9 by default for
+dBm). A `frequency` with a `step` action also tunes digit by digit, past
+`base` and `snap`; `min` and `max` still count. Changing a panel does not restart any connection.
 
 A profile with a radio but no web panel gets a built-in transceiver panel
 (`shackhub-core/src/default_panel.rs`): frequency, mode, PTT, meters, volume
@@ -523,7 +525,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   messages, status and profile changes. MIDI-learn runs in the browser on
   these events. Web panels use it both ways: the page sends
   `{"t":"panel","panel":"shack","control":"ptt","press":true}` (or `value` 0..1,
-  or `turn` in steps) and `{"t":"alive"}` every second while it holds something;
+  `turn` in steps, or `add` to change by an exact amount) and `{"t":"alive"}` every second while it holds something;
   it gets `{"t":"panel", …, "show":{…}}` and, if refused, `{"t":"refused", …}`.
 - Profile edits from the UI are text edits that keep comments and layout
   (`shackhub-core/src/profile_edit.rs`); the old file is kept as `.bak`.
