@@ -73,6 +73,7 @@ const panelEditor = (() => {
     const mode = `${R}.rx1.mode`, freq = `${R}.rx1.vfo.a.freq`;
     const ready = [
       ["Frequency", { type: "frequency", size: [6, 2] }, [{ kind: "relative" }, { step: { key: freq, mode_key: mode, base: { default: 100, CW: 10, AM: 1000, FM: 2500 }, snap: true } }], { key: freq }],
+      ["Step size", { type: "selector", size: [6, 1], label: "Step", choices: ["0", "10", "100", "500", "1000", "10000"], names: ["Auto", "10 Hz", "100 Hz", "500 Hz", "1 kHz", "10 kHz"] }, [choice, { set: { key: STEP_KEY } }], { key: STEP_KEY }],
       ["PTT (hold)", { type: "button", size: [2, 2], label: "PTT", color: "#d92d2d" }, [button, { set: { key: `${R}.tx.ptt`, value: "{pressed}" } }], { key: `${R}.tx.ptt` }],
       ["Tune (on/off)", { type: "button", size: [2, 1], label: "TUNE", color: "#d92d2d" }, [button, { toggle: `${R}.tx.tune` }], { key: `${R}.tx.tune` }],
       ["Bands", { type: "selector", size: [12, 1], label: "Band", choices: ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"], names: ["160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"] }, [choice, { set: { key: `${R}.rx1.band` } }], { key: `${R}.rx1.band` }],
@@ -191,6 +192,17 @@ const panelEditor = (() => {
     const { key, text, ...more } = copy(show);
     doc.feedback.push({ ...(text !== undefined ? { text } : { key }), output: { ...input(id), ...more } });
   }
+  // The frequency display of a panel uses the step chosen on it.
+  const setsStep = (m) => m.action?.set?.key === STEP_KEY || m.action?.cycle?.key === STEP_KEY;
+  const tunes = (m) => /\.vfo\.\w+\.freq$/.test(m.action?.step?.key || "") ? [m.action.step] : [];
+  function followStep() {
+    if (!doc.mappings.some(setsStep)) return;
+    for (const s of doc.mappings.flatMap(tunes)) s.min_from ??= STEP_KEY;
+  }
+  function unfollowStep() {
+    if (doc.mappings.some(setsStep)) return;
+    for (const s of doc.mappings.flatMap(tunes)) if (s.min_from === STEP_KEY) delete s.min_from;
+  }
   function insert([title, c, map, show]) {
     change("add" + Date.now(), () => {
       c = copy(c);
@@ -209,6 +221,7 @@ const panelEditor = (() => {
           show = { key: "var." + s };
         }
         setMap(id, map[0], map[1]);
+        followStep();
       }
       if (show) setShow(id, show);
       selected = id;
@@ -221,8 +234,10 @@ const panelEditor = (() => {
       if (screen) { delete spots()[id]; selected = null; return; }
       delete controls()[id];
       for (const l of Object.values(doc.surface.layouts || {})) delete l.controls?.[id];
+      const step = mapOf(id).some(setsStep);
       setMap(id);
       setShow(id);
+      if (step) unfollowStep();
       selected = null;
     });
     drawAll();
@@ -236,6 +251,7 @@ const panelEditor = (() => {
       c.size ||= [1, 1];
       settle(n, c);
       for (const m of copy(t.mappings)) doc.mappings.push({ ...m, name: `${name} ${n}`, input: { ...m.input, ...input(n) } });
+      followStep();
       for (const f of copy(t.feedback)) doc.feedback.push({ ...f, output: { ...f.output, ...input(n) } });
       // From a panel whose radio switch was never saved.
       const uses = JSON.stringify([t.mappings, t.feedback]);
