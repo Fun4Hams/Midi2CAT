@@ -382,6 +382,12 @@ u32, then 16 bit samples; otherwise empty ones as a sign of life. The rules
 - What was said before PTT is not transmitted. The bridge keeps 80 ms in
   hand, up to 300 ms on a bad network.
 
+The page shapes the sound before it sends it (`shaper` in `web/panels.js`): the
+browser's noise reduction, level, low cut, three bands, compressor and limiter,
+all WebAudio. The settings are in the browser's storage, as they belong to the
+microphone and not to the panel. A test recording stays in the page, and ends
+when PTT is pressed.
+
 Both kinds of audio can be Opus (`shackhub/src/opus.rs`, mono, 20 ms,
 24 kbit/s): `/api/audio/…?codec=opus`, and for the microphone whatever the page
 sends. An Opus message has a zero where the others have the sample rate. Pages

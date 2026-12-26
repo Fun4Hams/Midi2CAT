@@ -314,12 +314,25 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-sound { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .pc-sound button { flex: none; min-width: 66px; padding: 5px 10px; }
 .pc-sound input { flex: 1; min-width: 0; width: 0; accent-color: var(--c); }
-.pc-audio.on button { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.pc-audio.on button:first-child { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
 .pc-gain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.pc-gain input { flex: none; width: 100%; margin: 0; }
+.pc-gain input { flex: none; width: 100%; margin: 0; padding: 0; }
 .pc-gain i { height: 4px; width: 0; border-radius: 2px; background: var(--ok, #3fb950); }
 .pc-gain i.over { background: var(--bad); }
-.pc-mic.live button { background: var(--bad); border-color: var(--bad); }
+.pc-sound .pc-setup { min-width: 0; padding: 5px 8px; }
+dialog.voice { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: var(--panel); color: var(--text); }
+dialog.voice::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.voice h2 { margin: 0 0 12px; font-size: 16px; }
+.voice-rows { display: grid; gap: 12px; }
+.voice-rows label { display: grid; grid-template-columns: 120px 1fr 54px; gap: 10px; align-items: center; }
+.voice-rows label > :last-child { text-align: right; white-space: nowrap; }
+.voice-rows input[type=range] { width: 100%; margin: 0; padding: 0; accent-color: var(--accent); }
+.voice-rows input[type=checkbox] { justify-self: start; }
+.voice-rows select { min-width: 0; width: 100%; }
+dialog.voice p { min-height: 20px; margin: 14px 0; }
+.voice-foot { display: flex; gap: 8px; }
+.voice-foot button:last-child { margin-left: auto; }
+.pc-mic.live button:first-child { background: var(--bad); border-color: var(--bad); }
 .pc-mic.live .pc-value { color: var(--bad); }
 .pc-memories { justify-content: flex-start; gap: 6px; padding: 8px 10px; }
 .pc-memories .pc-head { align-items: center; padding: 0 4px; }
