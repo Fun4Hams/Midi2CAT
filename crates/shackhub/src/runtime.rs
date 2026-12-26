@@ -2,6 +2,7 @@
 //! The bridge service: wires MIDI surfaces and endpoints to the engine.
 
 use crate::hub::Hub;
+use crate::mic::{By, Mics, Route};
 use anyhow::{Context, Result};
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use shackhub_core::config::{Endpoint, Profile, Surface};
@@ -55,6 +56,25 @@ pub enum Event {
 
 /// From a page that shows a web panel. `client` is its connection.
 pub enum PanelMessage {
+    /// Switch the page's microphone on for a radio, or off. `may`: whether
+    /// the account may transmit.
+    Mic {
+        client: u64,
+        may: bool,
+        radio: Option<String>,
+        reply: UnboundedSender<String>,
+    },
+    /// Sound from the page's microphone.
+    Sound {
+        client: u64,
+        may: bool,
+        packet: axum::body::Bytes,
+    },
+    /// The sound device behind a microphone failed.
+    MicFailed {
+        line: crate::mic::Line,
+        why: String,
+    },
     Input {
         client: u64,
         rights: Rights,
@@ -80,6 +100,8 @@ pub enum EndpointCmd {
         value: Value,
     },
     Raw(String),
+    /// The PTT that follows is for this microphone.
+    Talk(crate::mic::Line),
     Publish {
         topic: String,
         payload: String,
@@ -304,6 +326,7 @@ impl Generation {
                     poll_ms,
                     commands,
                     audio: _,
+                    audio_out: _,
                 } => tokio::spawn(crate::rigctld_client::run(
                     name, address, poll_ms, commands, rx, ev,
                 )),
@@ -314,6 +337,7 @@ impl Generation {
                     poll_ms,
                     commands,
                     audio: _,
+                    audio_out: _,
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
@@ -394,6 +418,7 @@ impl Generation {
                     max_power_w,
                     poll_ms,
                     audio: _,
+                    audio_out: _,
                 } => tokio::spawn(crate::icom_client::run(
                     name,
                     crate::icom_client::IcomSettings {
@@ -476,6 +501,7 @@ struct Ctx {
     gen: Option<Generation>,
     engine: Engine,
     panels: PanelClients,
+    mics: Mics,
     start: Instant,
     mtime: Option<std::time::SystemTime>,
 }
@@ -518,6 +544,11 @@ impl Ctx {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let restart = self.gen.as_ref().map(|g| g.key.as_str()) != Some(&generation_key(&profile));
+        if restart {
+            let keys = self.mics.all_off("ShackHub connects to the devices again");
+            let fx = release(&mut self.engine, keys, now);
+            self.dispatch_all(fx);
+        }
         if restart {
             if let Some(g) = self.gen.take() {
                 g.stop();
@@ -618,6 +649,7 @@ async fn serve(
         gen: Some(gen),
         engine: Engine::new(profile),
         panels: PanelClients::default(),
+        mics: Mics::default(),
         start: Instant::now(),
     };
     let fx = ctx.engine.refresh_all(None, ctx.now());
@@ -631,6 +663,7 @@ async fn serve(
     println!("ShackHub running. Press Ctrl+C to stop.");
 
     loop {
+        let mut by = By::Other;
         let fx = tokio::select! {
             ev = ev_rx.recv() => {
                 let Some(ev) = ev else { break };
@@ -641,6 +674,7 @@ async fn serve(
                             crate::console::line(format!("MIDI {surface} <- {msg}"));
                         }
                         ctx.hub.midi_msg(&surface, "in", &msg);
+                        by = By::Controller;
                         ctx.engine.handle_midi(&surface, &msg, now)
                     }
                     Event::SurfaceUp(surface) => {
@@ -681,7 +715,12 @@ async fn serve(
                         let _ = reply.send(ctx.reload_and_report());
                         Vec::new()
                     }
-                    Event::Panel(m) => handle_panel(&mut ctx, m, now),
+                    Event::Panel(m) => {
+                        if let PanelMessage::Input { client, .. } = &m {
+                            by = By::Page(*client);
+                        }
+                        handle_panel(&mut ctx, m, now)
+                    }
                     Event::Api(req) => handle_api(&mut ctx, req, now),
                     Event::Command { key, value } => {
                         if shackhub_core::engine::is_tx_key(&key) {
@@ -714,6 +753,8 @@ async fn serve(
                 let now = ctx.now();
                 let mut fx = ctx.engine.tick(now);
                 fx.extend(ctx.panels.tick(&mut ctx.engine, now));
+                let keys = ctx.mics.tick(ctx.engine.state(), now);
+                fx.extend(release(&mut ctx.engine, keys, now));
                 let due: Vec<String> = resync
                     .iter()
                     .filter(|(t, _)| *t <= Instant::now())
@@ -738,6 +779,12 @@ async fn serve(
             _ = tokio::signal::ctrl_c() => break,
             _ = QUIT.notified() => break,
         };
+        let now = ctx.now();
+        for (radio, line) in ctx.mics.keying(&fx, by, now) {
+            if let Some(tx) = ctx.gen.as_ref().and_then(|g| g.endpoints.get(&radio)) {
+                let _ = tx.send(EndpointCmd::Talk(line));
+            }
+        }
         ctx.dispatch_all(fx);
     }
     if let Some(g) = ctx.gen.take() {
@@ -745,6 +792,18 @@ async fn serve(
     }
     println!("stopped");
     Ok(())
+}
+
+/// Switch transmit keys off.
+fn release(engine: &mut Engine, keys: crate::mic::Release, now: f64) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for key in keys {
+        fx.push(Effect::Log(format!(
+            "safety: {key} released: the microphone is off"
+        )));
+        fx.extend(engine.set_external(&key, Value::Bool(false), now));
+    }
+    fx
 }
 
 fn handle_panel(ctx: &mut Ctx, m: PanelMessage, now: f64) -> Vec<Effect> {
@@ -765,7 +824,50 @@ fn handle_panel(ctx: &mut Ctx, m: PanelMessage, now: f64) -> Vec<Effect> {
             fx
         }
         PanelMessage::Alive { client, rights } => panels.alive(engine, client, rights, now),
-        PanelMessage::Gone { client } => panels.gone(engine, client, now),
+        PanelMessage::Gone { client } => {
+            let mut fx = panels.gone(engine, client, now);
+            fx.extend(release(engine, ctx.mics.off(client, ""), now));
+            fx
+        }
+        PanelMessage::Mic {
+            client,
+            may,
+            radio,
+            reply,
+        } => {
+            let fx = release(engine, ctx.mics.off(client, ""), now);
+            let Some(radio) = radio else { return fx };
+            let route = if may {
+                Route::of(engine.profile(), &radio)
+            } else {
+                Err("This account may not transmit".into())
+            };
+            let on = ctx
+                .mics
+                .on(&radio, client, route, engine.state(), reply, now);
+            if let Some((Route::Device(name), line)) = on {
+                let events = ctx.ev_tx.clone();
+                std::thread::spawn(move || {
+                    if let Err(why) = crate::audio_stream::play(&name, &line) {
+                        let _ = events.send(Event::Panel(PanelMessage::MicFailed { line, why }));
+                    }
+                });
+            }
+            fx
+        }
+        PanelMessage::Sound {
+            client,
+            may,
+            packet,
+        } => {
+            if !may {
+                let keys = ctx.mics.off(client, "This account may not transmit");
+                return release(engine, keys, now);
+            }
+            ctx.mics.sound(client, &packet, now);
+            Vec::new()
+        }
+        PanelMessage::MicFailed { line, why } => release(engine, ctx.mics.failed(&line, &why), now),
     }
 }
 

@@ -315,6 +315,12 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-sound button { flex: none; min-width: 66px; padding: 5px 10px; }
 .pc-sound input { flex: 1; min-width: 0; width: 0; accent-color: var(--c); }
 .pc-audio.on button { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.pc-gain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pc-gain input { flex: none; width: 100%; margin: 0; }
+.pc-gain i { height: 4px; width: 0; border-radius: 2px; background: var(--ok, #3fb950); }
+.pc-gain i.over { background: var(--bad); }
+.pc-mic.live button { background: var(--bad); border-color: var(--bad); }
+.pc-mic.live .pc-value { color: var(--bad); }
 .pc-memories { justify-content: flex-start; gap: 6px; padding: 8px 10px; }
 .pc-memories .pc-head { align-items: center; padding: 0 4px; }
 .pc-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }

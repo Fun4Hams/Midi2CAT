@@ -27,6 +27,7 @@ mod icom_client;
 mod kenwood_client;
 mod live_stream;
 mod logger_client;
+mod mic;
 mod mqtt_client;
 mod probe;
 mod rigctld_client;

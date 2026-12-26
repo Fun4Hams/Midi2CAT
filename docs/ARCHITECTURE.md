@@ -28,8 +28,8 @@ Goals
 Non-goals (for now)
 
 - Logging and general audio routing. ShackHub controls and reflects state;
-  the only signals it reads are a radio's spectrum and receive audio, for web
-  panels.
+  the only signals it carries are a radio's spectrum, receive and transmit
+  audio, for web panels.
 - Running on a microcontroller. A small embedded box can be a later target
   for the core crate, which stays free of OS-specific I/O.
 
@@ -271,7 +271,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated), `audio`,
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated), `audio`, `microphone`,
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -360,6 +360,27 @@ The browser keeps about 0.1 to 0.2 s in hand, more on a bad Wi-Fi, and is
 silent while the radio transmits. Its volume is stored in the browser, 50 % is
 the level as received. The sound goes on while another tab is open, and stops
 when another panel is chosen.
+
+A `microphone` control sends the browser's microphone to the radio in its
+feedback key (`radio.<name>.…`); it needs no mapping. TCI radios take it on the
+connection that keys them (`trx:0,true,tci;`): the radio asks for each block
+of samples, and the bridge answers. For `rigctld`, `kenwood` and `icom`
+endpoints, `audio_out` names the sound device it is played to, like `audio`.
+The page sends `{"t":"mic","radio":"<name>"}` on its live connection (without
+`radio`: off) and gets `{"t":"mic","radio","on","live","message"}`. While
+`live` it sends binary messages of 20 ms: the sample rate as a little-endian
+u32, then 16 bit samples; otherwise empty ones as a sign of life. The rules
+(`shackhub/src/mic.rs`):
+
+- It goes on air only with PTT from the same page or from a controller, never
+  with PTT from another page, a CAT proxy, MQTT or the API, and never into a
+  transmission that is already running.
+- PTT goes through the same checks as always (TX right, interlock, antenna
+  lock, timeout).
+- If the page goes away, or sends no sound for 1.5 s on air, the microphone is
+  off and PTT is released.
+- What was said before PTT is not transmitted. The bridge keeps 80 ms in
+  hand, up to 300 ms on a bad network.
 
 An `antenna_switch` needs no mapping or feedback (`antenna_switch.rs`).
 `choices` (with `names`) are the antennas, `rows` the radio ports:
@@ -726,7 +747,8 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
 5. Web panels: panel engine and access rights, editor, phone and tablet
    layouts, band map, memories, rotator, antenna switch with its lock against
    PTT, spectrum and waterfall over TCI. *Done.* Receive audio over
-   TCI and from USB sound devices. *Done.*
+   TCI and from USB sound devices, transmit audio from the browser's
+   microphone. *Done.*
 
 ## 10. Questions answered, and open ones
 

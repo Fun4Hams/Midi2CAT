@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! From a radio's sound (TCI audio, or a sound device) to small packets a
-//! web page can play.
+//! web page can play, and from a page's microphone to the radio.
 
 use std::collections::VecDeque;
 
@@ -137,6 +137,149 @@ impl Packer {
                 send(std::mem::take(&mut self.packet));
             }
         }
+    }
+}
+
+/// A radio's request for transmit audio over TCI ("chrono").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TxRequest {
+    receiver: u32,
+    rate: u32,
+    channels: usize,
+    /// Samples for each channel.
+    count: usize,
+}
+
+impl TxRequest {
+    /// None: another kind of frame.
+    pub fn parse(frame: &[u8]) -> Option<Self> {
+        let (head, _) = frame.split_at_checked(HEADER)?;
+        let word = |i: usize| u32::from_le_bytes(head[i * 4..i * 4 + 4].try_into().unwrap());
+        let (rate, length) = (word(1), word(5) as usize);
+        if word(6) != 3 || !(4_000..=384_000).contains(&rate) || !(1..=65_536).contains(&length) {
+            return None;
+        }
+        let channels = match word(7) {
+            1 => 1,
+            _ => 2,
+        };
+        Some(TxRequest {
+            receiver: word(0),
+            rate,
+            channels,
+            count: (length / channels).max(1),
+        })
+    }
+
+    /// The frame it asks for.
+    pub fn answer(&self, from: &mut TxBuffer) -> Vec<u8> {
+        let length = (self.count * self.channels) as u32;
+        let mut f = Vec::with_capacity(HEADER + 4 * length as usize);
+        for w in [
+            self.receiver,
+            self.rate,
+            3, // float
+            0,
+            0,
+            length,
+            2, // transmit audio
+            self.channels as u32,
+        ] {
+            f.extend(w.to_le_bytes());
+        }
+        f.resize(HEADER, 0);
+        for _ in 0..self.count {
+            let s = from.next(self.rate).to_le_bytes();
+            for _ in 0..self.channels {
+                f.extend(s);
+            }
+        }
+        f
+    }
+}
+
+/// Seconds of sound kept in hand, and how far that may grow on a bad
+/// network.
+const LEAD: f64 = 0.08;
+const LEAD_MAX: f64 = 0.3;
+/// What piles up beyond this is skipped: a long delay is worse than a gap.
+const SPARE: f64 = 0.25;
+
+/// Transmit audio on its way from a page to the radio. It evens out the
+/// network and changes the sample rate. Silence when there is nothing.
+pub struct TxBuffer {
+    rate: u32,
+    samples: VecDeque<f32>,
+    /// Between the first two samples, 0..1.
+    phase: f64,
+    lead: f64,
+    running: bool,
+}
+
+impl Default for TxBuffer {
+    fn default() -> Self {
+        TxBuffer {
+            rate: 48_000,
+            samples: VecDeque::new(),
+            phase: 0.0,
+            lead: LEAD,
+            running: false,
+        }
+    }
+}
+
+impl TxBuffer {
+    /// Add a packet: the rate as a little-endian u32, then 16 bit samples.
+    /// Returns whether it was one.
+    pub fn push(&mut self, packet: &[u8]) -> bool {
+        let Some((head, data)) = packet.split_at_checked(4) else {
+            return false;
+        };
+        let rate = u32::from_le_bytes(head.try_into().unwrap());
+        // At most half a second at once.
+        if !(8_000..=192_000).contains(&rate) || data.len() > rate as usize {
+            return false;
+        }
+        if rate != self.rate {
+            *self = TxBuffer {
+                rate,
+                ..Default::default()
+            };
+        }
+        let new = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b) as f32 / 32_768.0);
+        self.samples.extend(new);
+        let keep = |s: f64| (s * rate as f64) as usize;
+        if self.samples.len() > keep(self.lead + SPARE) {
+            let skip = self.samples.len() - keep(self.lead);
+            self.samples.drain(..skip);
+        }
+        true
+    }
+
+    /// The next sample at the rate `rate`.
+    pub fn next(&mut self, rate: u32) -> f32 {
+        if !self.running {
+            if (self.samples.len() as f64) < self.lead * self.rate as f64 {
+                return 0.0;
+            }
+            self.running = true;
+        }
+        let (Some(a), Some(b)) = (self.samples.front(), self.samples.get(1)) else {
+            // Ran dry: go on with a little more in hand.
+            self.running = false;
+            self.lead = (self.lead * 1.5).min(LEAD_MAX);
+            return 0.0;
+        };
+        let v = a + (b - a) * self.phase as f32;
+        self.phase += self.rate as f64 / rate.max(1) as f64;
+        let whole = (self.phase as usize).min(self.samples.len());
+        self.phase -= whole as f64;
+        self.samples.drain(..whole);
+        v
     }
 }
 
@@ -283,5 +426,78 @@ mod tests {
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
             .collect();
         assert_eq!(s, [32_767, -32_767, 0, 0]);
+    }
+
+    fn packet(rate: u32, samples: impl Iterator<Item = f32>) -> Vec<u8> {
+        let mut p = rate.to_le_bytes().to_vec();
+        p.extend(samples.flat_map(|s| ((s * 32_767.0) as i16).to_le_bytes()));
+        p
+    }
+
+    #[test]
+    fn transmit_audio_is_what_the_radio_asks_for() {
+        let mut ask = Vec::new();
+        for w in [1u32, 48_000, 3, 0, 0, 960, 3, 2] {
+            ask.extend(w.to_le_bytes());
+        }
+        ask.resize(64, 0);
+        let r = TxRequest::parse(&ask).unwrap();
+        assert_eq!((r.count, r.channels), (480, 2));
+        let mut b = TxBuffer::default();
+        // Nothing there yet: silence of the right length.
+        let f = r.answer(&mut b);
+        assert_eq!(f.len(), 64 + 960 * 4);
+        assert!(f[64..].iter().all(|b| *b == 0));
+        assert!(b.push(&packet(48_000, (0..4800).map(|_| 0.5))));
+        let f = r.answer(&mut b);
+        assert_eq!(f[..4], 1u32.to_le_bytes());
+        assert_eq!(f[24..28], 2u32.to_le_bytes());
+        let v = f32::from_le_bytes(f[64..68].try_into().unwrap());
+        assert!((v - 0.5).abs() < 0.001, "{v}");
+        // Receive audio is no request.
+        ask[24] = 1;
+        assert_eq!(TxRequest::parse(&ask), None);
+        assert_eq!(TxRequest::parse(&ask[..10]), None);
+    }
+
+    #[test]
+    fn transmit_audio_changes_its_rate() {
+        let mut b = TxBuffer::default();
+        let tone = |i: usize| (i as f32 * 1000.0 / 44_100.0 * std::f32::consts::TAU).sin() * 0.5;
+        let (mut sent, mut out) = (0, Vec::new());
+        for _ in 0..50 {
+            assert!(b.push(&packet(44_100, (sent..sent + 882).map(tone))));
+            sent += 882;
+            out.extend((0..960).map(|_| b.next(48_000)));
+        }
+        let first = out.iter().position(|s| *s != 0.0).unwrap();
+        assert!(first < 6000, "{first}");
+        let rest = &out[first..];
+        // One second minus the start: a clean 1 kHz without a gap.
+        let up = rest
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        assert!((up as f32 - rest.len() as f32 / 48.0).abs() <= 1.5, "{up}");
+        let jump = rest
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(jump < 0.07, "{jump}");
+    }
+
+    #[test]
+    fn transmit_audio_never_falls_far_behind() {
+        let mut b = TxBuffer::default();
+        for _ in 0..100 {
+            b.push(&packet(48_000, (0..960).map(|_| 0.1)));
+        }
+        assert!(b.samples.len() <= 16_000, "{}", b.samples.len());
+        // Empty: silence, not the last sample over and over.
+        let n = (0..20_000).filter(|_| b.next(48_000) != 0.0).count();
+        assert!(n < 16_000);
+        assert_eq!(b.next(48_000), 0.0);
+        assert!(!b.push(&[1, 2, 3]));
+        assert!(!b.push(&packet(1, std::iter::empty())));
     }
 }

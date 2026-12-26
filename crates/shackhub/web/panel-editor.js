@@ -109,6 +109,13 @@ const panelEditor = (() => {
       const more = every || heard.length < 2 ? "" : ` ${r.slice(6)}`;
       ready.push(["Receive audio" + more, { type: "audio", size: [3, 1], label: "Audio" + more }, null, { key: `${r}.rx1.vfo.a.freq` }]);
     }
+    // Radios that take the browser's microphone.
+    const talks = radios().filter((r) => app.profile.endpoints[r].kind === "tci" || app.profile.endpoints[r].audio_out);
+    const each = talks.length === radios().length;
+    for (const r of each && talks.length ? [R] : talks.map((r) => "radio." + r)) {
+      const more = each || talks.length < 2 ? "" : ` ${r.slice(6)}`;
+      ready.push(["Microphone" + more, { type: "microphone", size: [3, 1], label: "Microphone" + more }, null, { key: `${r}.tx.ptt` }]);
+    }
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {
       const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
@@ -777,7 +784,7 @@ const panelEditor = (() => {
       // Refreshing the sheet on leaving the field keeps `f` up to date.
       const i = text(now, set, { list: "key-list", spellcheck: false, placeholder: c.type === "display" ? "key, or text with {key}" : "key" });
       i.addEventListener("change", resheet);
-      if (typed) s.append(field(c.type === "audio" ? "Which receiver it plays" : ask ? "Key" : what, i, c.type === "audio" ? "Any key of that receiver, like radio.….rx1.vfo.a.freq" : c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
+      if (typed) s.append(field(c.type === "audio" ? "Which receiver it plays" : c.type === "microphone" ? "Which radio it is for" : ask ? "Key" : what, i, c.type === "audio" ? "Any key of that receiver, like radio.….rx1.vfo.a.freq" : c.type === "microphone" ? "Any key of that radio, like radio.….tx.ptt" : c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
       if (["led", "button"].includes(c.type)) {
         const lit = text(f?.output.led?.on_when, (v) => edit("lit", () => {
           let g = showOf(id)[0];

@@ -786,10 +786,11 @@ async fn serial_ports() -> Json<serde_json::Value> {
 }
 
 async fn sound_devices() -> Json<serde_json::Value> {
-    let inputs = tokio::task::spawn_blocking(crate::audio_stream::inputs)
+    use crate::audio_stream::{offers, Way};
+    let (inputs, outputs) = tokio::task::spawn_blocking(|| (offers(Way::In), offers(Way::Out)))
         .await
         .unwrap_or_default();
-    Json(serde_json::json!({ "inputs": inputs }))
+    Json(serde_json::json!({ "inputs": inputs, "outputs": outputs }))
 }
 
 #[derive(serde::Deserialize)]
@@ -1017,6 +1018,12 @@ enum PageMessage {
         input: PageInput,
     },
     Alive,
+    /// Switch the page's microphone on for a radio; without one, off. Its
+    /// sound follows as binary messages, see `shackhub_core::audio::TxBuffer`.
+    Mic {
+        #[serde(default)]
+        radio: Option<String>,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -1065,6 +1072,12 @@ impl PanelPage {
         let client = self.client;
         let m = match serde_json::from_str::<PageMessage>(text) {
             Ok(PageMessage::Alive) => PanelMessage::Alive { client, rights },
+            Ok(PageMessage::Mic { radio }) => PanelMessage::Mic {
+                client,
+                may: rights.operate && rights.tx,
+                radio,
+                reply: reply.clone(),
+            },
             Ok(PageMessage::Panel { panel, control, .. }) if who.name.is_none() => {
                 let why = "panels need a login: add an account under Settings → Accounts";
                 let _ = reply.send(refusal(&panel, &control, why));
@@ -1091,6 +1104,21 @@ impl PanelPage {
             Err(_) => return true, // not for us
         };
         let _ = self.api.events.send(Event::Panel(m));
+        true
+    }
+}
+
+impl PanelPage {
+    /// Sound from the page's microphone. False: its login ended.
+    fn sound(&self, packet: axum::body::Bytes) -> bool {
+        let Some(who) = self.api.auth.who(self.token.as_deref()) else {
+            return false;
+        };
+        let _ = self.api.events.send(Event::Panel(PanelMessage::Sound {
+            client: self.client,
+            may: who.name.is_some() && who.role >= Role::Operator && who.tx,
+            packet,
+        }));
         true
     }
 }
@@ -1139,6 +1167,11 @@ async fn ws_session(api: Api, mut socket: WebSocket, page: PanelPage) {
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(t))) => {
                     if !page.message(&t, &reply_tx) {
+                        return;
+                    }
+                }
+                Some(Ok(Message::Binary(b))) => {
+                    if !page.sound(b) {
                         return;
                     }
                 }

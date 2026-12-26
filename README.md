@@ -51,7 +51,7 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
   interlock across radios, lock between PTT and antenna switches; no
   automation can transmit.
 - **Web panels:** your own control panel in the browser, on a PC, tablet or
-  phone, with meters, spectrum and waterfall, receive audio, band map,
+  phone, with meters, spectrum and waterfall, receive and transmit audio, band map,
   memories, rotator and antenna switch.
 - **Web UI:** devices with connection state, MIDI-learn, live monitor,
   state view, profile editor, command reference, accounts with roles.
@@ -68,9 +68,9 @@ those are not tested on hardware yet. Reports welcome.
 
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
-- Later: transmit audio from the browser's microphone (needs HTTPS and
-  extra TX safety), and Rhai scripts (`script:` in a profile only logs a
-  note today).
+- 1.2: Opus audio, which needs far less bandwidth, for remote operation, and
+  HTTPS, which phones and tablets need to use their microphone.
+- Later: Rhai scripts (`script:` in a profile only logs a note today).
 
 Radio drivers are not ShackHub's focus: for a
 radio ShackHub has no codec for, run Hamlib's rigctld and add it as a
@@ -594,6 +594,8 @@ changes until you press **Save**.
   software.
 - **Receive audio:** press **Listen** to hear the radio in the browser, see
   [Receive audio](#receive-audio).
+- **Microphone:** talk through the browser, see
+  [Transmit audio](#transmit-audio).
 - **Band map:** the segments of the band plan, your place on the band and your
   memories; click or tap to tune. Set your IARU region once under
   **Settings**.
@@ -625,6 +627,31 @@ If you hear nothing:
   Microphone**. Windows has a similar switch under **Privacy → Microphone**.
 - **Linux** often lets only one program use a sound device. If WSJT-X or another
   program has it, the panel says so.
+
+### Transmit audio
+
+Talk into the microphone of the computer you have the panel open on. The
+**Microphone** control is on the ready-made panel and in the editor's list.
+
+1. **Radios over TCI** need no setup. For a **transceiver with USB sound**,
+   choose its sound device under **Devices → Edit → Transmit audio**, and set
+   the radio itself to take its modulation from USB (a menu setting; often it
+   is also what the DATA modes use).
+2. Press **Turn on**, and allow the browser to use the microphone. The control
+   shows **Ready**. Nothing is transmitted yet.
+3. Press PTT on this panel or on a MIDI controller: **On air**. Set the level
+   with the slider so that the bar stays out of the red, and watch the ALC of
+   the radio.
+
+- Browsers allow the microphone only on the computer ShackHub runs on
+  (`http://localhost:8737`), or over HTTPS. ShackHub has no HTTPS of its own
+  yet, so phones and tablets need a reverse proxy that adds it.
+- The account needs the TX right. One page at a time can have its microphone on
+  for a radio.
+- If the page, the network or the microphone drops out while you talk, PTT is
+  released after at most two seconds.
+- Your microphone is not used when another page or program (WSJT-X, MQTT)
+  keys the radio.
 
 ### Antenna switches
 
