@@ -6,9 +6,8 @@
 #
 # This switch talks MQTT: ShackHub sends the number of the antenna to
 # `shack/antenna/<port>/set`, the switch reports it on
-# `shack/antenna/<port>/state`. Change the topics to those of your switch.
-# For a switch with a web interface, use an `http` endpoint and the
-# `http_request` line below instead of `mqtt_publish`.
+# `shack/antenna/<port>/state`. Change the topics to those of your switch, or
+# set all of this in the web UI: Devices -> Add radio or service.
 #
 # cargo run -- run examples/antenna-switch-mqtt.yaml --verbose
 
@@ -22,13 +21,23 @@ endpoints:
   ftx1:
     kind: rigctld
     address: "127.0.0.1:4532"
-  shack:
-    kind: mqtt
+  antennas:
+    kind: antenna_switch
     url: "mqtt://192.168.1.10:1883"
-    subscribe: ["shack/antenna/+/state"]
+    antennas: [Beam, Dipole, Vertical, Dummy load]   # number 1, 2, 3, 4
+    # The radio on each port, "" = one ShackHub doesn't know. No PTT while its
+    # port is switching, no switching while it transmits.
+    ports: [sdr, ftx1, "", ""]
+    set: "shack/antenna/{port}/set"        # gets the number, 0 = none
+    state: "shack/antenna/{port}/state"
+    # A switch with a web interface instead:
+    # url: "http://192.168.1.50"
+    # set: "/set?port={port}&antenna={antenna}"
+    # state: "/status"                     # {"ports": {"1": 3, "2": 0, ...}}
+    # json: "/ports/{port}"
 
 surfaces:
-  antennas:
+  panel:
     kind: web
     title: Antennas
     controls:
@@ -37,34 +46,14 @@ surfaces:
         at: [0, 0]
         size: [8, 5]
         label: Antennas
-        choices: [1, 2, 3, 4]                      # what the switch calls them
+        choices: [1, 2, 3, 4]                      # numbers of the antennas
         names: [Beam, Dipole, Vertical, Dummy load]
         off: 0                                     # a second click disconnects
         rows:
-          # key: takes the antenna; shows: where the switch reports it;
-          # radio: no PTT while switching, no switching while it transmits
-          - { name: SDR, key: var.antenna_1, shows: mqtt.shack.shack.antenna.1.state, radio: sdr }
-          - { name: FTX-1, key: var.antenna_2, shows: mqtt.shack.shack.antenna.2.state, radio: ftx1 }
-          - { name: RX 3, key: var.antenna_3, shows: mqtt.shack.shack.antenna.3.state }
-          - { name: RX 4, key: var.antenna_4, shows: mqtt.shack.shack.antenna.4.state }
-
-automations:
-  - name: Port 1
-    on: var.antenna_1
-    do:
-      - mqtt_publish: { endpoint: shack, topic: shack/antenna/1/set, payload: "{var.antenna_1:int}" }
-      # - http_request: { endpoint: switch, path: "/set?port=1&antenna={var.antenna_1:int}" }
-  - name: Port 2
-    on: var.antenna_2
-    do:
-      - mqtt_publish: { endpoint: shack, topic: shack/antenna/2/set, payload: "{var.antenna_2:int}" }
-  - name: Port 3
-    on: var.antenna_3
-    do:
-      - mqtt_publish: { endpoint: shack, topic: shack/antenna/3/set, payload: "{var.antenna_3:int}" }
-  - name: Port 4
-    on: var.antenna_4
-    do:
-      - mqtt_publish: { endpoint: shack, topic: shack/antenna/4/set, payload: "{var.antenna_4:int}" }
+          # key: takes the antenna; shows: where the switch is
+          - { name: SDR, key: radio.antennas.port.1.ant, shows: radio.antennas.port.1.at, radio: sdr }
+          - { name: FTX-1, key: radio.antennas.port.2.ant, shows: radio.antennas.port.2.at, radio: ftx1 }
+          - { name: RX 3, key: radio.antennas.port.3.ant, shows: radio.antennas.port.3.at }
+          - { name: RX 4, key: radio.antennas.port.4.ant, shows: radio.antennas.port.4.at }
 
 mappings: []

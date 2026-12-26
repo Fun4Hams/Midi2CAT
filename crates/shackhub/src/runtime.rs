@@ -363,6 +363,9 @@ impl Generation {
                         ev,
                     ))
                 }
+                Endpoint::AntennaSwitch(cfg) => {
+                    tokio::spawn(crate::antenna_switch_client::run(name, cfg, rx, ev))
+                }
                 Endpoint::AntennaGenius { address, poll_ms } => tokio::spawn(
                     crate::antenna_genius_client::run(name, address, poll_ms, rx, ev),
                 ),

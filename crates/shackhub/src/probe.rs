@@ -66,36 +66,46 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
             controller,
             ..
         } => civ(address, serial, civ_address, controller).await,
-        Endpoint::Mqtt { url, .. } => {
-            let addr = mqtt_addr(url)?;
-            tcp_reach(&addr).await?;
-            Ok(ok(format!("MQTT broker reachable at {addr}"), None))
-        }
+        Endpoint::Mqtt { url, .. } => mqtt(url).await,
         Endpoint::Http {
             base_url,
             username,
             password,
             ..
-        } => {
-            crate::endpoint_util::ensure_tls();
-            let client = reqwest::Client::builder()
-                .timeout(LIMIT)
-                .build()
-                .map_err(|e| e.to_string())?;
-            let mut req = client.get(base_url);
-            if let Some(u) = username {
-                req = req.basic_auth(u, password.as_deref());
-            }
-            let r = req
-                .send()
-                .await
-                .map_err(|e| format!("cannot reach {base_url}: {e}"))?;
-            Ok(ok(
-                format!("{base_url} answers (HTTP {})", r.status().as_u16()),
-                None,
-            ))
-        }
+        } => http(base_url, username, password).await,
+        Endpoint::AntennaSwitch(c) if c.is_mqtt() => mqtt(&c.url).await,
+        Endpoint::AntennaSwitch(c) => http(&c.url, &c.username, &c.password).await,
     }
+}
+
+async fn mqtt(url: &str) -> Result<ProbeResult, String> {
+    let addr = mqtt_addr(url)?;
+    tcp_reach(&addr).await?;
+    Ok(ok(format!("MQTT broker reachable at {addr}"), None))
+}
+
+async fn http(
+    base_url: &str,
+    username: &Option<String>,
+    password: &Option<String>,
+) -> Result<ProbeResult, String> {
+    crate::endpoint_util::ensure_tls();
+    let client = reqwest::Client::builder()
+        .timeout(LIMIT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(base_url);
+    if let Some(u) = username {
+        req = req.basic_auth(u, password.as_deref());
+    }
+    let r = req
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach {base_url}: {e}"))?;
+    Ok(ok(
+        format!("{base_url} answers (HTTP {})", r.status().as_u16()),
+        None,
+    ))
 }
 
 fn ok(detail: String, freq: Option<u64>) -> ProbeResult {

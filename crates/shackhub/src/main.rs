@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod antenna_genius_client;
+mod antenna_switch_client;
 mod api;
 mod auth;
 mod console;

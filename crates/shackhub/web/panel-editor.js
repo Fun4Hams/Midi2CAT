@@ -118,9 +118,15 @@ const panelEditor = (() => {
         ["a", "b"].map((p, i) => ({ name: radios()[i] || `Port ${p.toUpperCase()}`, key: `radio.${g}.port.${p}.ant`, shows: `radio.${g}.port.${p}.tx`, ...(radios()[i] ? { radio: radios()[i] } : {}) })),
         { off: "0", ...(names.length ? { choices: names.map(([n]) => String(n)), names: names.map(([, v]) => v) } : {}) }));
     }
+    for (const n of endpointsOf("antenna_switch")) {
+      const s = app.profile.endpoints[n], K = `radio.${n}.port`;
+      ready.push(matrix(endpointsOf("antenna_switch").length > 1 ? `Antenna switch ${n}` : "Antenna switch",
+        s.ports.map((r, i) => ({ name: r.replace("$", "") || `Port ${i + 1}`, key: `${K}.${i + 1}.ant`, shows: `${K}.${i + 1}.at`, ...(r ? { radio: r } : {}) })),
+        { off: "0", choices: s.antennas.map((_, i) => String(i + 1)), names: s.antennas, ...(s.shared ? { shared: true } : {}) }));
+    }
     const rigs = radios().slice(0, 4);
     const plain = [
-      matrix("Antenna switch", rigs.length ? rigs.map((r) => ({ name: r, key: `var.antenna_${slug(r)}`, radio: r })) : [1, 2].map((n) => ({ name: `Radio ${n}`, key: `var.antenna_${n}` }))),
+      matrix(endpointsOf("antenna_switch").length ? "Other antenna switch" : "Antenna switch", rigs.length ? rigs.map((r) => ({ name: r, key: `var.antenna_${slug(r)}`, radio: r })) : [1, 2].map((n) => ({ name: `Radio ${n}`, key: `var.antenna_${n}` }))),
       ["Button", { type: "button", size: [2, 1], label: "Button" }],
       ["Switch", { type: "switch", size: [2, 1], label: "Switch" }],
       ["Selector", { type: "selector", size: [4, 1], label: "Selector", choices: ["1", "2", "3"] }],

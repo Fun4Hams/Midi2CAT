@@ -214,7 +214,7 @@ function renderRadio() {
   radioTimer = setTimeout(() => {
     radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
-      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "logger", "wavelog"].includes(e.kind))
+      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "antenna_switch", "logger", "wavelog"].includes(e.kind))
       .map(([n]) => n);
     const el = $("#radio-summary");
     if (!radios.length) { el.innerHTML = '<p class="muted">No radio endpoints.</p>'; return; }
@@ -230,6 +230,14 @@ function renderRadio() {
             <div class="freq">${esc(g(`port.${p}.band`) || "no band")}</div><div class="tags">${tags.join("")}</div>`;
         });
         return `<div class="radio">${rows.join("") || `<div class="rname">${esc(r)}</div><div class="muted">waiting for values…</div>`}</div>`;
+      }
+      if (app.profile.endpoints[r].kind === "antenna_switch") {
+        const ep = app.profile.endpoints[r];
+        const rows = ep.ports.map((radio, i) => {
+          const at = g(`port.${i + 1}.at`);
+          return `<span class="tag${at ? " on" : ""}">${esc(radio || `Port ${i + 1}`)}: ${esc(at === undefined ? "?" : ep.antennas[at - 1] || "none")}</span>`;
+        });
+        return `<div class="radio"><div class="rname">${esc(r)}</div><div class="tags">${rows.join("")}</div></div>`;
       }
       if (app.profile.endpoints[r].kind === "wavelog") {
         const ep = app.profile.endpoints[r];
@@ -1174,6 +1182,7 @@ const RADIO_TYPES = {
   icom: { label: "Icom CI-V (IC-7300, IC-705, IC-9700, IC-7610, …)", kind: "icom", port: 4533, baud: 115200, serial: true },
   rigctld: { label: "Hamlib rigctld (any radio Hamlib supports)", kind: "rigctld" },
   rotctld: { label: "Hamlib rotctld (antenna rotator)", kind: "rotctld", name: "rotator" },
+  antenna_switch: { label: "Antenna switch over MQTT or HTTP (4x4 and others)", kind: "antenna_switch", name: "antennas" },
   antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius", name: "antennas" },
   logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger", name: "logger" },
   wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog", name: "wavelog" },
@@ -1252,6 +1261,7 @@ function endpointSummary(c, name) {
     case "rigctld": return [label, c.address];
     case "rotctld": return [label, c.address];
     case "antenna_genius": return [label, c.address];
+    case "antenna_switch": return [`Antenna switch ${(c.ports || []).length}x${(c.antennas || []).length}`, c.url];
     case "wavelog": return [label, `${c.url} · ${Object.keys(c.accounts || {}).length} account(s), ${Object.keys(c.radios || {}).length} radio(s)`];
     case "logger": return [label, "UDP " + [].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", ") + (c.my_locator ? `, ${c.my_locator}` : "")];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
@@ -1458,6 +1468,7 @@ function openRadioForm(name, cfg) {
         <input name="pallow" value="${esc((c.allow || []).join(", "))}" placeholder="192.168.1.0/24, 10.0.0.5"></label>
       <label data-t="rigctld_server" class="check"><input type="checkbox" name="pptt" ${c.allow_ptt ? "checked" : ""}> Clients may transmit (PTT), within the safety rules</label>
       <p class="note" data-t="rigctld_server">In WSJT-X, Log4OM, fldigi and others pick <b>Hamlib NET rigctl</b> and enter this address (127.0.0.1:4532 is their default). They then share the radio with your controllers: ShackHub answers from what it already knows and sends their changes through the same safety rules. With <code>$selector</code> they follow the radio that selector picks. PTT stays off unless you tick it; a client that keyed the radio releases it when it disconnects. With <code>safety: { interlock: true }</code> in the profile, only one radio transmits at a time. To reach it from other computers, listen on <code>0.0.0.0:port</code> and list the allowed clients.</p>
+      ${antennaSwitchFields(name, c.kind === "antenna_switch" ? c : null)}
       <label data-t="mqtt">Broker URL
         <input name="murl" value="${esc(c.kind === "mqtt" ? c.url : "mqtt://127.0.0.1:1883")}"></label>
       <label data-t="mqtt">User name (optional) <input name="username" value="${esc(c.username || "")}"></label>
@@ -1514,6 +1525,7 @@ function openRadioForm(name, cfg) {
     }
     $(".test", f).classList.add("hidden");
   };
+  antennaSwitchEvents(f);
   f.type.onchange = () => sync(true);
   f.conn.onchange = () => sync(false);
   f.name.oninput = () => { f.name.dataset.auto = "no"; };
@@ -1521,6 +1533,65 @@ function openRadioForm(name, cfg) {
   if (!f.baud.value) f.baud.value = RADIO_TYPES[type]?.baud || 38400;
   f.classList.remove("hidden");
   f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// An antenna switch: what to send, and which radio is on which port.
+const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
+const SWITCH_TALK = {
+  mqtt: { url: "mqtt://192.168.1.10:1883", set: "shack/antenna/{port}/set", payload: "", state: "shack/antenna/{port}/state", json: "" },
+  http: { url: "http://192.168.1.50", set: "/set?port={port}&antenna={antenna}", payload: "", state: "/status", json: "/ports/{port}" },
+};
+const switchTalk = (url) => /^https?:/i.test(url) ? "http" : "mqtt";
+function antennaSwitchFields(name, cfg) {
+  const c = cfg || { ...SWITCH_TALK.mqtt, antennas: [1, 2, 3, 4].map((n) => `Antenna ${n}`) };
+  const T = 'data-t="antenna_switch"';
+  return `<label ${T}>MQTT broker, or web address of the switch
+        <input name="as_url" value="${esc(c.url)}" pattern="(mqtt|https?)://.+" title="mqtt://… or http://…" spellcheck="false"></label>
+      <label ${T}>User name (optional) <input name="as_user" value="${esc(c.username || "")}"></label>
+      <label ${T}>Password (optional) <input name="as_password" type="password" autocomplete="new-password" value="${esc(c.password || "")}"></label>
+      <label ${T}>Antennas, in the switch's order (comma separated)
+        <input name="as_antennas" value="${esc(c.antennas.join(", "))}" placeholder="Beam, Dipole, Vertical, Loop"></label>
+      <label ${T}>Radio ports of the switch
+        <input name="as_count" type="number" min="1" max="16" value="${cfg ? c.ports.length : 4}"></label>
+      <div ${T} class="wl-radios"><div class="muted">Radio on each port. ShackHub never switches it while it transmits, and keeps PTT off while it switches.</div>
+        <div class="form-grid" id="as-ports" data-ports="${esc(JSON.stringify(cfg ? c.ports : switchRadios(name)))}"></div></div>
+      <label ${T}><span>Command: <span data-talk="mqtt">topic</span><span data-talk="http">path</span></span>
+        <input name="as_set" value="${esc(c.set)}" spellcheck="false"></label>
+      <label ${T}><span data-talk="mqtt">Message (empty = the antenna's number)</span><span data-talk="http">Body (optional; sends a POST, else GET)</span>
+        <input name="as_payload" value="${esc(c.payload || "")}" spellcheck="false"></label>
+      <label ${T}><span>Reports its position on: <span data-talk="mqtt">topic</span><span data-talk="http">path</span> (optional)</span>
+        <input name="as_state" value="${esc(c.state || "")}" spellcheck="false"></label>
+      <label ${T}>If the report is JSON: where the antenna is in it
+        <input name="as_json" value="${esc(c.json || "")}" placeholder="/ports/{port}" pattern="/.*" title="starts with /" spellcheck="false"></label>
+      <label ${T} class="check"><input type="checkbox" name="as_shared" ${c.shared ? "checked" : ""}> Several radios may use one antenna (receive splitter)</label>
+      <p class="note" ${T}>In these, <code>{port}</code> becomes the number of the port (from 1), <code>{antenna}</code> the number of the antenna (from 1, 0 = none) and <code>{name}</code> its name (<code>off</code> = none). Reports may be a number or a name. Without a report ShackHub takes a switch as done once the command is out. Then add the switch to a panel: <b>Panels → Edit</b>.</p>`;
+}
+const switchRadios = (self) => Object.entries(app.profile?.endpoints || {}).filter(([n, e]) => n !== self && RADIO_KINDS.includes(e.kind)).map(([n]) => n);
+function antennaSwitchEvents(f) {
+  const box = $("#as-ports", f), radios = switchRadios(null);
+  const choices = [...radios, ...Object.keys(app.profile?.selectors || {}).filter((s) => app.profile.selectors[s].every((x) => radios.includes(x))).map((s) => "$" + s)];
+  let picked = JSON.parse(box.dataset.ports);
+  const ports = () => {
+    $$("select", box).forEach((s, i) => { picked[i] = s.value; });
+    const n = Math.min(16, Math.max(1, Number(f.as_count.value) || 1));
+    box.innerHTML = Array.from({ length: n }, (_, i) => `<label>Port ${i + 1}
+      <select name="as_port">${opts([["", "– no radio of ShackHub –"], ...new Set([...choices, picked[i]].filter(Boolean))].map((x) => Array.isArray(x) ? x : [x, x]), picked[i] || "")}</select></label>`).join("");
+  };
+  let talk = switchTalk(f.as_url.value);
+  const words = () => {
+    const now = switchTalk(f.as_url.value);
+    // Examples follow, what the user typed stays.
+    if (now !== talk) for (const k of ["set", "payload", "state", "json"]) {
+      const field = f["as_" + k];
+      if (field.value === SWITCH_TALK[talk][k]) field.value = SWITCH_TALK[now][k];
+    }
+    talk = now;
+    $$("[data-talk]", f).forEach((el) => el.classList.toggle("hidden", el.dataset.talk !== now));
+  };
+  f.as_count.oninput = ports;
+  f.as_url.oninput = words;
+  ports();
+  words();
 }
 
 /// One row per radio endpoint: the accounts it reports to, its name in
@@ -1573,6 +1644,13 @@ function endpointFromForm(f) {
     case "rigctld": c.address = val("address"); break;
     case "rotctld": c.address = val("address"); break;
     case "antenna_genius": c.address = val("address"); break;
+    case "antenna_switch": {
+      const some = (n) => val(n) || undefined;
+      Object.assign(c, { url: val("as_url"), username: some("as_user"), password: f.as_password.value || undefined,
+        antennas: list(f.as_antennas.value), ports: $$("[name=as_port]", f).map((s) => s.value),
+        set: val("as_set"), payload: some("as_payload"), state: some("as_state"), json: some("as_json"), shared: f.as_shared.checked || undefined });
+      break;
+    }
     case "logger": {
       const l = val("listen").split(/[\s,]+/).filter(Boolean);
       c.listen = l.length === 1 ? l[0] : l; c.my_locator = val("my_locator") || null; break;
@@ -1992,8 +2070,13 @@ function drawPorts() {
   const genius = Object.keys(eps).filter((n) => eps[n].kind === "antenna_genius")
     .flatMap((g) => ["a", "b"].map((x) => [`radio.${g}.port.${x}.ant`, `Antenna Genius ${g}, port ${x.toUpperCase()}`]));
   const line = (name, r, buttons) => `<div class="dev"><span class="dot up"></span><div><b>${esc(name)}</b> <span class="muted">${esc(r.radio)} · <code>${esc(r.key)}</code>${r.shows ? ` · reports on <code>${esc(r.shows)}</code>` : ""}</span></div><div class="dev-actions">${buttons}</div></div>`;
+  const switchKey = (k) => /^radio\.[^.]+\.port\.\d+\.ant$/.test(k);
   const panelRows = Object.entries(p.surfaces || {}).filter(([, s]) => s.kind === "web").flatMap(([n, s]) =>
-    Object.values(s.controls || {}).flatMap((c) => (c.rows || []).filter((r) => r.radio).map((r) => line(r.name, r, `<span class="muted small">on panel ${esc(s.title || n)}</span>`))));
+    Object.values(s.controls || {}).flatMap((c) => (c.rows || []).filter((r) => r.radio && !switchKey(r.key)).map((r) => line(r.name, r, `<span class="muted small">on panel ${esc(s.title || n)}</span>`))));
+  // Those of an antenna switch in Devices come with it.
+  const builtIn = Object.entries(eps).filter(([, e]) => e.kind === "antenna_switch").flatMap(([n, e]) =>
+    e.ports.map((radio, i) => radio && line(`${n}, port ${i + 1}`, { radio, key: `radio.${n}.port.${i + 1}.ant` }, `<span class="muted small">set in Devices</span>`)).filter(Boolean));
+  panelRows.push(...builtIn);
   body.innerHTML = `${own.length || panelRows.length ? `<div class="dev-list">${own.map(([n, r]) => line(n, r, `<button data-port-edit="${esc(n)}">Edit</button><button data-port-del="${esc(n)}">Remove</button>`)).join("")}${panelRows.join("")}</div>` : ""}
     ${choices.length ? `<form id="port-form" class="form-grid" autocomplete="off">
       <label>Port <input name="name" required placeholder="e.g. 4x4 port 1"></label>

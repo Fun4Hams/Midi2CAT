@@ -87,6 +87,7 @@ An *endpoint* is anything that receives commands and/or provides state.
 | `kenwood`    | TCP or serial          | polled, plus AI mode where available | Thetis `ZZ` CAT, Kenwood-style rigs |
 | `serial_raw` | serial                 | polled                  | template-based, also for binary protocols (Icom CI-V) |
 | `mqtt`       | MQTT 3.1.1/5           | subscriptions           | antenna switch, rotator, amp, power |
+| `antenna_switch` | MQTT or HTTP(S)    | topic or polled path    | any antenna switch, by templates for topic, path and payload |
 | `http`       | HTTP(S)                | optional polling, JSON pointer | REST devices and services |
 | `internal`   | –                      | –                       | variables, layers, timers |
 
@@ -543,7 +544,8 @@ feedback:
     antenna_settle_ms: 500   # no PTT for this long after switching (default)
   ```
 
-  Rows with a `radio` on a panel's `antenna_switch` count as well. The rules
+  The `ports` of an `antenna_switch` endpoint and rows with a `radio` on a
+  panel's `antenna_switch` count as well. The rules
   hold for every source, because the engine checks every key it sets:
   - A port is not switched while its radio transmits (PTT or TUNE, also when
     keyed at the radio itself) and 100 ms after. Somebody who asks for it is

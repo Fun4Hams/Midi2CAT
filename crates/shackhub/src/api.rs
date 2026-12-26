@@ -883,6 +883,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::Mqtt { .. } => "mqtt",
                         Endpoint::Icom { .. } => "icom",
                         Endpoint::Rotctld { .. } => "rotctld",
+                        Endpoint::AntennaSwitch(_) => "antenna_switch",
                         Endpoint::AntennaGenius { .. } => "antenna_genius",
                         Endpoint::Logger { .. } => "logger",
                         Endpoint::Wavelog { .. } => "wavelog",

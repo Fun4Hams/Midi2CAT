@@ -37,7 +37,7 @@ pub fn bridge_command(b: &MqttBridge, topic: &str, payload: &str) -> Option<(Str
     Some((key, value))
 }
 
-fn host_port(url: &str) -> (String, u16) {
+pub fn host_port(url: &str) -> (String, u16) {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let rest = rest.trim_end_matches('/');
     match rest.rsplit_once(':') {

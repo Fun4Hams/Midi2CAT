@@ -39,7 +39,8 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
   (S, power, SWR, ALC) and alarms as blinking LEDs.
 - **Radios and station:** TCI (Thetis, ExpertSDR, AetherSDR, Zeus, …),
   Thetis ZZ, Kenwood, Yaesu CAT and Icom CI-V (TCP or serial), Hamlib
-  rigctld and rotctld, 4O3A Antenna Genius, N1MM Logger+ / DXLog.net,
+  rigctld and rotctld, 4O3A Antenna Genius and other antenna
+  switches over MQTT or HTTP, N1MM Logger+ / DXLog.net,
   Wavelog, MQTT and HTTP (e.g. smart-home switches).
 - **Several radios:** a selector button moves one set of controls to the
   next radio; `sync` keeps radios on the same frequency and mode.
@@ -595,14 +596,35 @@ changes until you press **Save**.
 - **Rotator:** a compass for a rotctld rotator. Click or drag to a direction
   and let go to turn there; **Stop** stops.
 - **Antenna switch:** radios against antennas, for any number of both; a click
-  connects. An antenna goes to one radio at a time. It works with an Antenna
-  Genius, or over MQTT or HTTP with any other switch;
-  `examples/antenna-switch-mqtt.yaml` is a 4x4 one.
+  connects. An antenna goes to one radio at a time. Add the switch under
+  **Devices** first, see [Antenna switches](#antenna-switches).
+
+### Antenna switches
+
+A 4O3A Antenna Genius is a device type of its own. Any other switch that
+listens to MQTT or HTTP, a 4x4 for example, goes in like this:
+
+1. **Devices → Add radio or service**, type **Antenna switch over MQTT or
+   HTTP**. Enter the address of your MQTT broker (`mqtt://…`) or of the switch
+   itself (`http://…`).
+2. Name the antennas and pick the radio on each port.
+3. Enter what the switch listens to. `{port}` and `{antenna}` stand for the
+   numbers, so with the topic `shack/antenna/{port}/set` ShackHub sends `3` to
+   `shack/antenna/1/set` to connect port 1 to antenna 3, and `0` to disconnect
+   it.
+4. If the switch reports its position, enter where. The panel then also
+   follows changes made at the switch, and PTT waits until it has confirmed.
+5. **Panels → Edit**: **Antenna switch** is in the list, ready to use.
+
+`examples/antenna-switch-mqtt.yaml` is such a profile for a 4x4 switch. For
+buttons on a controller, set `radio.<switch>.port.<n>.ant` to the antenna's
+number. A switch that needs something else, such as one topic for each relay,
+can still be worked with automations on a variable.
 
 **Antenna switches and PTT.** ShackHub doesn't switch an antenna port while
 its radio transmits, and doesn't key the radio while its port is being
-switched. Radios set in a panel's antenna switch count by themselves; for
-switches you work from a controller or an automation, name the ports and their
+switched. Radios on the ports of a switch in **Devices** or in a panel's
+antenna switch count by themselves; for other switches you work from a controller or an automation, name the ports and their
 radios under **Settings → Antenna switches and PTT**. A radio's own PTT
 (microphone, foot switch) can't be blocked from here, so keep the switch's own
 lockout.

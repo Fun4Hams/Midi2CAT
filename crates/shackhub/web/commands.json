@@ -877,10 +877,27 @@
 },
 {
 "key": "antenna.<n>",
-"desc": "Name of Antenna Genius antenna n (read only)",
+"desc": "Name of antenna n of an antenna switch (read only)",
 "values": "text",
 "kinds": [
-"antenna_genius"
+"antenna_genius",
+"antenna_switch"
+]
+},
+{
+"key": "port.<n>.ant",
+"desc": "Antenna switch over MQTT or HTTP: connect radio port n (from 1) to an antenna (from 1, 0 = none)",
+"values": "number",
+"kinds": [
+"antenna_switch"
+]
+},
+{
+"key": "port.<n>.at",
+"desc": "Antenna switch over MQTT or HTTP: the antenna port n is on, as reported (read only)",
+"values": "number",
+"kinds": [
+"antenna_switch"
 ]
 },
 {

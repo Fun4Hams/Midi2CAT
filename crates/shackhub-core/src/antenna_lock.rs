@@ -2,13 +2,13 @@
 //! Keeps transmitters and antenna switches apart.
 //!
 //! The profile says which port of a switch belongs to which radio, in
-//! `antenna_ports` or in the rows of an `antenna_switch` on a web panel. A
+//! an `antenna_switch` endpoint, in `antenna_ports` or in the rows of an `antenna_switch` on a web panel. A
 //! port is not switched while its radio transmits, and the radio is not keyed
 //! while its port is being switched. The engine asks here for every key it
 //! sets, so it does not matter who sets it: a panel, a MIDI button, an
 //! automation, MQTT or a program on the CAT proxy.
 
-use crate::config::{AntennaPort, Profile, Surface};
+use crate::config::{AntennaPort, Endpoint, Profile, Surface};
 use crate::expr::resolve_vars;
 use crate::state::{StateStore, Value};
 use std::collections::HashMap;
@@ -32,6 +32,7 @@ fn genius_port(key: &str) -> Option<&str> {
     let known = p.next() == Some("radio")
         && p.next().is_some()
         && p.next() == Some("port")
+        && matches!(p.next(), Some("a" | "b"))
         && matches!(what, "ant" | "rx" | "tx" | "band" | "auto");
     known.then_some(port)
 }
@@ -50,8 +51,20 @@ pub fn ports(p: &Profile) -> Vec<AntennaPort> {
             shows: r.shows.clone(),
         })
     });
+    let switches = p.endpoints.iter().filter_map(|(name, e)| match e {
+        Endpoint::AntennaSwitch(s) => Some((name, s)),
+        _ => None,
+    });
+    let own = switches.flat_map(|(name, s)| {
+        let used = s.ports.iter().enumerate().filter(|(_, r)| !r.is_empty());
+        used.map(move |(i, radio)| AntennaPort {
+            radio: radio.clone(),
+            key: format!("radio.{name}.port.{}.ant", i + 1),
+            shows: Some(format!("radio.{name}.port.{}.at", i + 1)),
+        })
+    });
     let mut all: Vec<AntennaPort> = Vec::new();
-    for mut port in p.antenna_ports.values().cloned().chain(rows) {
+    for mut port in p.antenna_ports.values().cloned().chain(rows).chain(own) {
         // An Antenna Genius always reports where it is.
         if let (None, Some(g)) = (&port.shows, port.key.strip_suffix(".ant")) {
             if genius_port(&port.key).is_some() {
@@ -398,6 +411,30 @@ automations:
         assert_eq!(e.take_refusal(), None);
         assert!(sent(&e.tick(3080.0)).is_empty());
         assert_eq!(sent(&e.tick(3120.0)), ["var.ant1=2"]);
+    }
+
+    #[test]
+    fn a_switch_in_devices_brings_its_ports() {
+        let p = Profile::from_yaml(
+            r#"
+endpoints:
+  sdr: { kind: tci, url: "ws://x" }
+  sw: { kind: antenna_switch, url: "mqtt://x", antennas: [A, B], ports: ["", sdr], set: "s/{port}", state: "r/{port}" }
+"#,
+        )
+        .unwrap();
+        p.validate().unwrap();
+        let mut e = Engine::new(p);
+        set(&mut e, "radio.sdr.tx.ptt", "on", 0.0);
+        assert!(set(&mut e, "radio.sw.port.2.ant", "1", 10.0).is_empty());
+        assert_eq!(set(&mut e, "radio.sw.port.1.ant", "2", 10.0).len(), 1);
+        set(&mut e, "radio.sdr.tx.ptt", "off", 1000.0);
+        assert_eq!(set(&mut e, "radio.sw.port.2.ant", "1", 2000.0).len(), 1);
+        e.tick(3000.0);
+        assert!(locked(&e, "sdr"));
+        e.handle_state("radio.sw.port.2.at", Value::Number(1.0), 3000.0);
+        e.tick(3600.0);
+        assert!(!locked(&e, "sdr"));
     }
 
     #[test]
