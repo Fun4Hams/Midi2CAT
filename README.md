@@ -476,8 +476,11 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   `examples/antenna-switch-mqtt.yaml` is a 4x4 one. The radio isn't keyed
   either while its antenna is being switched. For switches you work from a
   controller or an automation, name the ports and their radios under
-  **Settings → Antenna switches and PTT**. Add them all from the
-  editor's list.
+  **Settings → Antenna switches and PTT**. A **spectrum** with waterfall
+  shows the signals around your frequency, for radios connected over TCI
+  (such as Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads
+  the signal only while a page shows it, at the sample rate set in the SDR
+  software. Add them all from the editor's list.
   Buttons can have a key on the keyboard, for example the space bar for PTT:
   it works while the panel is on screen and you are not typing in a field.
   **Phone** and **Tablet** in the editor give those screens an arrangement of

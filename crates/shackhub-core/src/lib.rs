@@ -26,6 +26,7 @@ pub mod profile_edit;
 pub mod rigctl;
 pub mod rigctld_server;
 pub mod rotctl;
+pub mod spectrum;
 pub mod starter;
 pub mod state;
 pub mod streamdeck;

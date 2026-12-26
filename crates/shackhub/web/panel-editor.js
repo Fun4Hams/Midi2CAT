@@ -94,6 +94,13 @@ const panelEditor = (() => {
       ready.push(["Next radio", { type: "button", size: [2, 1], label: "Radio" }, [button, { select: { name: "", to: "next" } }], { key: "" }]);
     }
     if (!radios().length) ready.length = 0;
+    // Only TCI brings the signal itself.
+    const scopes = endpointsOf("tci");
+    const all = scopes.length && radios().every((r) => scopes.includes(r));
+    for (const r of all ? [R] : scopes.map((r) => "radio." + r)) {
+      const more = all || scopes.length < 2 ? "" : ` ${r.slice(6)}`, key = `${r}.rx1.vfo.a.freq`;
+      ready.push(["Spectrum" + more, { type: "spectrum", size: [12, 5], label: "Spectrum" + more }, [choice, { set: { key } }], { key }]);
+    }
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {
       const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
@@ -493,7 +500,7 @@ const panelEditor = (() => {
   const POSSIBLE = {
     button: ["hold", "toggle", "set", "cycle", "select"], switch: ["toggle"], fader: ["value"],
     selector: ["choose", "select"], knob: ["value", "step"], frequency: ["step"],
-    band_map: ["choose"], memories: ["choose"], rotator: ["choose"],
+    band_map: ["choose"], spectrum: ["choose"], memories: ["choose"], rotator: ["choose"],
   };
   function doing(id) {
     const maps = mapOf(id);
@@ -620,6 +627,16 @@ const panelEditor = (() => {
       sh.addEventListener("change", () => edit("shared", () => setOr(c, "shared", sh.checked || undefined)));
       const l = el("label", "pe-check");
       l.append(sh, " Several radios may use the same antenna");
+      s.append(l);
+    }
+
+    if (c.type === "spectrum") {
+      const m = el("input");
+      m.type = "checkbox";
+      m.checked = !!c.mirror;
+      m.addEventListener("change", () => edit("mirror", () => setOr(c, "mirror", m.checked || undefined)));
+      const l = el("label", "pe-check");
+      l.append(m, " Swap left and right, if the signals appear on the wrong side");
       s.append(l);
     }
 

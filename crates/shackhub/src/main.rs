@@ -31,6 +31,7 @@ mod rigctld_server;
 mod rotctld_client;
 mod runtime;
 mod service;
+mod spectrum_stream;
 #[cfg(feature = "streamdeck")]
 mod streamdeck_surface;
 mod tci_client;

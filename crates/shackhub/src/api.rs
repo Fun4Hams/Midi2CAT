@@ -89,6 +89,7 @@ struct Api {
     /// at the next start.
     flag: Option<String>,
     auth: Auth,
+    streams: crate::spectrum_stream::Streams,
 }
 
 impl Api {
@@ -196,6 +197,7 @@ pub async fn serve(
         .route("/api/starters", get(starters))
         .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
+        .route("/api/spectrum/{endpoint}/{rx}", get(spectrum))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
@@ -208,6 +210,7 @@ pub async fn serve(
         events: events.clone(),
         hub,
         auth: Auth::new(path.clone()),
+        streams: Default::default(),
         path,
         listen: std::sync::Arc::new(listen_tx),
         flag,
@@ -975,7 +978,9 @@ fn same_origin(headers: &axum::http::HeaderMap) -> bool {
 /// Requests that another web site may not send: everything that changes or
 /// presses something, and the live connection, which also reads everything.
 fn foreign_refused(method: &axum::http::Method, path: &str) -> bool {
-    path.starts_with("/api/") && (!method.is_safe() || path == "/api/ws")
+    // Browsers let every page open WebSockets anywhere.
+    let socket = path == "/api/ws" || path.starts_with("/api/spectrum/");
+    path.starts_with("/api/") && (!method.is_safe() || socket)
 }
 
 /// Tell a page why a control did nothing.
@@ -1126,6 +1131,123 @@ async fn ws_session(api: Api, mut socket: WebSocket, page: PanelPage) {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 _ => {}
             },
+        }
+    }
+}
+
+/// The part of a receiver's signal a page shows, e.g.
+/// `{"center": 14074000, "span": 24000, "bins": 800}`.
+#[derive(serde::Deserialize, Default)]
+struct SpectrumView {
+    #[serde(default)]
+    center: f64,
+    /// 0: everything the radio sends.
+    #[serde(default)]
+    span: f64,
+    bins: usize,
+    #[serde(default)]
+    mirror: bool,
+}
+
+/// Rows for a spectrum. The page says what it shows and gets binary
+/// messages: four little-endian doubles (from and to in Hz, then the limits
+/// of what the radio sends) and a byte for each bin, see
+/// `shackhub_core::spectrum`. Text says why nothing comes.
+async fn spectrum(
+    State(api): State<Api>,
+    Path((endpoint, rx)): Path<(String, u32)>,
+    headers: axum::http::HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, StatusCode> {
+    if !(1..=8).contains(&rx) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let token = auth::token_of(&headers);
+    Ok(upgrade
+        .max_message_size(1024)
+        .on_upgrade(move |socket| spectrum_session(api, socket, token, endpoint, rx - 1)))
+}
+
+/// Where a radio's TCI server is, or why it has no spectrum.
+async fn tci_url(api: &Api, endpoint: &str) -> Result<String, String> {
+    let p = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
+    let e = &p["endpoints"][endpoint];
+    let off = p["disabled"]
+        .as_array()
+        .is_some_and(|d| d.iter().any(|n| n == endpoint));
+    if e.is_null() || off {
+        return Err(format!(
+            "There is no radio “{endpoint}”, or it is switched off"
+        ));
+    }
+    match (e["kind"].as_str(), e["url"].as_str()) {
+        (Some("tci"), Some(url)) => Ok(url.to_string()),
+        _ => Err(format!(
+            "Only radios connected over TCI have a spectrum, not “{endpoint}”"
+        )),
+    }
+}
+
+async fn spectrum_session(
+    api: Api,
+    mut socket: WebSocket,
+    token: Option<String>,
+    endpoint: String,
+    receiver: u32,
+) {
+    let url = match tci_url(&api, &endpoint).await {
+        Ok(url) => url,
+        Err(why) => {
+            let _ = socket.send(Message::Text(why.into())).await;
+            return;
+        }
+    };
+    let mut watching = api.streams.watch(&url, receiver);
+    watching.says.mark_changed();
+    let mut view: Option<SpectrumView> = None;
+    let mut check = tokio::time::interval(std::time::Duration::from_secs(2));
+    loop {
+        let message = tokio::select! {
+            row = watching.rows.recv() => match (row, &view) {
+                (Ok(row), Some(v)) => {
+                    let part = row.view(v.center, v.span, v.bins, v.mirror);
+                    let mut b = Vec::with_capacity(32 + part.bins.len());
+                    for hz in [part.from, part.to, row.from(), row.to()] {
+                        b.extend(hz.to_le_bytes());
+                    }
+                    b.extend(part.bins);
+                    Message::Binary(b.into())
+                }
+                (Err(broadcast::error::RecvError::Closed), _) => return,
+                _ => continue, // missed some, or nothing asked for yet
+            },
+            Ok(()) = watching.says.changed() => {
+                let says = *watching.says.borrow_and_update();
+                Message::Text(says.into())
+            }
+            // The login may have ended, or the radio have another address.
+            _ = check.tick() => {
+                if api.auth.who(token.as_deref()).is_none()
+                    || tci_url(&api, &endpoint).await.as_ref() != Ok(&url)
+                {
+                    return;
+                }
+                continue;
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    view = serde_json::from_str::<SpectrumView>(&t).ok().map(|v| SpectrumView {
+                        bins: v.bins.clamp(16, 2048),
+                        ..v
+                    });
+                    continue;
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                _ => continue,
+            },
+        };
+        if socket.send(message).await.is_err() {
+            return;
         }
     }
 }
@@ -1495,6 +1617,7 @@ mod starter_tests {
         assert!(foreign_refused(&Method::POST, "/api/mappings/PTT"));
         assert!(foreign_refused(&Method::PUT, "/api/state/x"));
         assert!(foreign_refused(&Method::GET, "/api/ws"));
+        assert!(foreign_refused(&Method::GET, "/api/spectrum/sdr/1"));
         assert!(!foreign_refused(&Method::GET, "/api/state"));
         assert!(!foreign_refused(&Method::GET, "/"));
     }

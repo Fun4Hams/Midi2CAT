@@ -27,8 +27,8 @@ Goals
 
 Non-goals (for now)
 
-- Audio routing, panadapter display, logging. ShackHub only controls and
-  reflects state.
+- Audio routing and logging. ShackHub controls and reflects state; the one
+  signal it reads is the spectrum of a TCI radio for web panels.
 - Running on a microcontroller. A small embedded box can be a later target
   for the core crate, which stays free of OS-specific I/O.
 
@@ -269,7 +269,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated),
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -323,6 +323,16 @@ A `rotator` is a compass for a rotctld endpoint: its feedback key is
 `radio.<name>.rot.heading`, its `choice` mapping sets
 `radio.<name>.rot.target.heading`. `{value}` is a heading, 0..360, or `stop`.
 The endpoint picks the azimuth within the rotator's limits.
+
+A `spectrum` shows a TCI radio's spectrum and waterfall around the value of
+its feedback key, `radio.<name>.rx<n>.vfo.a.freq`; its `choice` mapping tunes
+like a band map. While a page shows one, the bridge opens a second TCI
+connection to the radio, asks for the IQ stream (`iq_start`) at the sample
+rate the radio is set to, and computes 12 rows per second
+(`shackhub-core/src/spectrum.rs`). The page gets them as binary messages from
+`/api/spectrum/{endpoint}/{receiver}` (any logged-in user), only the part and
+the resolution it shows; a slow page skips rows. `mirror: true` swaps left and
+right for a radio that sends I and Q the other way round.
 
 An `antenna_switch` needs no mapping or feedback (`antenna_switch.rs`).
 `choices` (with `names`) are the antennas, `rows` the radio ports:
