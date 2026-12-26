@@ -1395,6 +1395,99 @@ const panels = (() => {
     };
   }
 
+  // Send a spot to DX clusters: the call and comment typed here, the
+  // frequency of the radio. `radio` and `more` are functions.
+  const spotTo = () => Object.entries(app.profile?.endpoints || {})
+    .filter(([n, x]) => x.kind === "dx_cluster" && x.send_spots && !(app.profile.disabled || []).includes(n)).map(([n]) => n);
+  function spotForm(d, radio, enabled) {
+    const e = el("form", "pc-spotting"), rows = el("div", "q-rows"), says = el("p", "pc-says"), line = el("code");
+    const box = (cls, title, more) => {
+      const l = el("label", cls, title), i = el("input");
+      Object.assign(i, { type: "text", autocomplete: "off", spellcheck: false, disabled: !enabled, ...more });
+      l.append(i);
+      rows.append(l);
+      return i;
+    };
+    const who = box("q-call", "Call", { maxLength: 20, enterKeyHint: "send", value: d.call ?? "" });
+    const text = box("q-text", "Comment", { maxLength: 30, enterKeyHint: "send", value: d.text ?? "", placeholder: "CW up 2" });
+    who.setAttribute("autocapitalize", "characters");
+    const to = el("div", "q-also"), foot = el("div", "pc-actions"), send = el("button", "primary", "Send spot");
+    send.disabled = !enabled;
+    foot.append(send);
+    rows.append(to);
+    e.append(rows, line, says, foot);
+    const tell = (t, bad = false) => { says.textContent = says.title = t; says.classList.toggle("bad", bad); };
+    const call = () => who.value.trim().toUpperCase();
+    const hz = () => Number(app.state.get(`radio.${radio()}.rx1.vfo.a.freq`)) || 0;
+    const khz = (f) => (Math.round(f / 100) / 10).toFixed(1);
+    let drawn = null, busy = false;
+    function draw() {
+      const all = spotTo();
+      if (all.join() !== drawn) {
+        drawn = all.join();
+        to.replaceChildren(...all.map((n, i) => {
+          const l = el("label"), b = el("input");
+          Object.assign(b, { type: "checkbox", value: n, disabled: !enabled, checked: keep.get("spot." + n) ?? i === 0 });
+          b.addEventListener("input", () => keep.set("spot." + n, b.checked));
+          l.append(b, n);
+          return l;
+        }));
+        if (!all.length) tell("No DX cluster takes spots yet: allow it under Devices", true);
+      }
+      // What goes out, before it does.
+      line.textContent = hz() ? ["dx", khz(hz()), call() || "…", text.value.trim()].filter(Boolean).join(" ") : "The radio has not reported its frequency yet";
+    }
+    for (const [k, i] of [["call", who], ["text", text]]) i.addEventListener("input", () => { d[k] = i.value; tell(""); draw(); });
+    e.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (editor || !enabled || busy) return;
+      const list = [...to.querySelectorAll("input:checked")].map((b) => b.value), spot = { call: call(), hz: hz(), comment: text.value.trim() };
+      if (!spot.call) { tell("Type a callsign first", true); return who.focus(); }
+      if (!spot.hz) return tell("The radio has not reported its frequency yet", true);
+      if (!list.length) return tell("Tick where the spot goes", true);
+      busy = send.disabled = true;
+      tell("Sending…");
+      const out = await Promise.all(list.map(async (n) => {
+        const r = await api("POST", "/api/spots/" + encodeURIComponent(n), spot).catch(() => null);
+        if (!r?.ok) return [false, `${n}: not sent. ${r?.data?.message || "ShackHub does not answer"}`];
+        return [true, r.data.confirmed ? `${n}: spotted` : `${n}: sent, ${r.data.answer ? "it says: " + r.data.answer : "but the cluster has not shown it yet"}`, r.data.confirmed];
+      }));
+      busy = send.disabled = false;
+      tell(`${spot.call} ${khz(spot.hz)} · ${out.map((o) => o[1]).join(" · ")}`, out.some((o) => !o[0]));
+      // Keep what was typed until every cluster has it.
+      if (out.every((o) => o[2]) && call() === spot.call) { d.call = d.text = who.value = text.value = ""; draw(); }
+    });
+    draw();
+    return { el: e, draw, who };
+  }
+  function sendSpot(id, c, ctx) {
+    const e = el("div", "pc pc-qso"), head = el("div", "pc-head"), now = el("span", "pc-value"), key = `${name}/${id}`;
+    const radio = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").match(/^radio\.([^.]+)\./)?.[1] ?? "";
+    const form = spotForm(drafts.get(key) || drafts.set(key, {}).get(key), radio, ctx.enabled);
+    head.append(el("span", "pc-label", c.label ?? id), now);
+    e.append(head, form.el);
+    const draw = () => {
+      const f = app.state.get(`radio.${radio()}.rx1.vfo.a.freq`);
+      now.textContent = f ? fmtFreq(f) : "–";
+      form.draw();
+    };
+    draw();
+    return { el: e, show: draw, watches: (k) => k.startsWith("var.") || k.endsWith(".rx1.vfo.a.freq"), again: draw };
+  }
+  // The same from the QSO form.
+  function spotDialog(call, radio) {
+    const box = el("dialog", "voice qsos"), close = el("button", "", "Close"), form = spotForm({ call }, () => radio, true);
+    close.type = "button";
+    close.addEventListener("click", () => box.close());
+    form.el.lastChild.append(close);
+    const timer = setInterval(form.draw, 300); // the radio may be tuned meanwhile
+    box.append(el("h2", "", "Send a spot"), form.el);
+    box.addEventListener("close", () => { clearInterval(timer); box.remove(); });
+    document.body.append(box);
+    box.showModal();
+    form.who.focus();
+  }
+
   // Log a QSO to Wavelog. ShackHub takes frequency, band, power and time from
   // the radio and its own clock, and keeps the QSO until Wavelog has it.
   const QSO_MODES = ["SSB", "CW", "AM", "FM", "FT8", "FT4", "RTTY", "PSK31", "PSK63", "JS8", "OLIVIA", "SSTV", "C4FM", "DMR", "DSTAR", "FREEDV"];
@@ -1456,7 +1549,13 @@ const panels = (() => {
     const open = el("a", "button", "Open Wavelog");
     open.target = "_blank";
     open.rel = "noopener";
-    foot.append(send, clear, open, late);
+    // For the call typed here, or the one just logged.
+    const spot = el("button", "", "Spot");
+    spot.type = "button";
+    spot.title = "Send this station to a DX cluster";
+    spot.disabled = !ctx.enabled;
+    spot.addEventListener("click", () => { if (!editor) spotDialog(call() || d.last || "", radio()); });
+    foot.append(send, clear, spot, open, late);
     head.append(el("span", "pc-label", c.label ?? id), now);
     e.append(head, rows, says, foot);
     const tell = (text, bad = false) => { says.textContent = says.title = text; says.classList.toggle("bad", bad); };
@@ -1652,6 +1751,7 @@ const panels = (() => {
       if (t) r = await post(t.endpoint, { account: t.account, station: t.station });
       send.disabled = false;
       if (t && !r?.ok) return tell("Not logged in Wavelog: " + why(r), true);
+      d.last = qso.call;
       const sent = d.has, what = r ? `${r.data.call} on ${r.data.band} in ${r.data.mode}` : qso.call;
       empty();
       if (t) {
@@ -1681,6 +1781,7 @@ const panels = (() => {
       const n = logs().reduce((sum, [l]) => sum + (Number(app.state.get(`radio.${l}.qso.waiting`)) || 0), 0);
       late.textContent = `${n} waiting`;
       late.classList.toggle("hidden", !n);
+      spot.classList.toggle("hidden", !spotTo().length);
       if (`${radio()} ${logs().map(([l]) => l)} ${others()}` !== loaded) load();
     }
     for (const [k, f] of Object.entries(fields)) if (f.tagName === "INPUT" && d.typed[k]) f.value = d.typed[k];
@@ -2030,7 +2131,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, microphone, log_qso: logQso, memories, rotator, antenna_switch: antennaSwitch, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, microphone, log_qso: logQso, send_spot: sendSpot, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // Controls can have keys of their own (`hotkey`, `key_up`, `key_down`).
@@ -2191,7 +2292,7 @@ const panels = (() => {
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch", "microphone", "log_qso"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch", "microphone", "log_qso", "send_spot"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (c.type === "microphone") v.el.querySelectorAll("button, input").forEach((x) => { x.disabled = true; });

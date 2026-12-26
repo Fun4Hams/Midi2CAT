@@ -356,9 +356,25 @@ endpoints:
 ```
 
 Most clusters take each callsign only once. If your logger is logged in to the
-same one, use a number after the call, as above. ShackHub sends only the login
-and these commands, never spots. The latest spot is also in `last.call`,
+same one, use a number after the call, as above. The latest spot is also in `last.call`,
 `last.freq`, `last.band`, `last.spotter` and `last.comment`, for displays.
+
+### Send spots
+
+Tick **Spots may be sent here** for the cluster (`send_spots: true`), then add
+the control **Send spot** to a panel. Type the call and a comment; the
+frequency is the radio's. The line that goes out is shown before you send it.
+**Log QSO** gets a **Spot** button too, for the call typed there or logged last.
+
+- With several clusters you choose for each spot where it goes. Most clusters
+  pass spots on to each other, so one is enough unless yours are not linked.
+- A spot goes out to the world under the callsign of the login and can't be
+  taken back. Only accounts that may operate can send one; mappings and
+  automations never can.
+- ShackHub checks the call and that the frequency is in an amateur band. The
+  same spot goes to a cluster only once in five minutes.
+- Afterwards you see whether the cluster has shown the spot, or what it said.
+  Some take spots only from registered users.
 
 ## Sharing radios with WSJT-X, Log4OM and fldigi (CAT proxy)
 

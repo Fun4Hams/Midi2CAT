@@ -91,7 +91,7 @@ An *endpoint* is anything that receives commands and/or provides state.
 | `mqtt`       | MQTT 3.1.1/5           | subscriptions           | antenna switch, rotator, amp, power |
 | `antenna_switch` | MQTT or HTTP(S)    | topic or polled path    | any antenna switch, by templates for topic, path and payload |
 | `http`       | HTTP(S)                | optional polling, JSON pointer | REST devices and services |
-| `dx_cluster` | TCP (telnet)           | pushed by the cluster   | spots for the spectrum, read only |
+| `dx_cluster` | TCP (telnet)           | pushed by the cluster   | spots for the spectrum, and new ones from a page |
 | `internal`   | –                      | –                       | variables, layers, timers |
 
 Each radio endpoint translates between the **canonical radio parameters**
@@ -273,7 +273,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum`, `log_qso` (can be operated), `audio`, `microphone`,
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum`, `log_qso`, `send_spot` (can be operated), `audio`, `microphone`,
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -371,6 +371,12 @@ per cluster, call and band (at most 2000) and sends them to pages as `spots`
 events, all of them in `hello`. The page draws those in view and drops them
 after the cluster's `max_age_min`. `hide_spots: true` leaves them out of a
 spectrum.
+
+A `send_spot` is a form without a mapping, like `log_qso`. The page posts
+`{call, hz, comment}` to `/api/spots/{cluster}` (operators and admins with an
+account), once per cluster. The endpoint sends it only with `send_spots: true`
+and while connected; nothing is queued. The answer says whether the cluster
+showed the spot within 6 s, or what it said. Mappings can't reach this path.
 
 An `audio` control plays the receive audio of the receiver in its feedback
 key (`radio.<name>.rx<n>.…`) in the browser; it needs no mapping. A TCI radio

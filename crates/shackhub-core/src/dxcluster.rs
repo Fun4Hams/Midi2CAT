@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! DX clusters (DXSpider, AR-Cluster, CC Cluster) and the Reverse Beacon
-//! Network: reads their telnet stream and the spots in it.
+//! Network: reads their telnet stream and the spots in it, and writes new
+//! spots.
 //!
 //! State keys (under `radio.<name>.`), all read only: `last.call`,
 //! `last.freq` (Hz), `last.band`, `last.spotter`, `last.comment`.
 
 use crate::engine::band_of;
+use crate::qso::{ascii, clean_call};
+use serde::Deserialize;
 
 /// A station someone has heard.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +86,69 @@ fn spot(call: &str, hz: f64, spotter: &str, comment: &str, at: u64, live: bool) 
         at,
         live,
     })
+}
+
+/// A spot a page wants to send.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSpot {
+    pub call: String,
+    pub hz: f64,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// Clusters cut longer comments off.
+const COMMENT: usize = 30;
+
+impl NewSpot {
+    /// Checked and written the way it is sent, or why it can't be.
+    pub fn clean(&self) -> Result<Self, String> {
+        let call = clean_call(&self.call)?;
+        // Clusters take tenths of a kHz.
+        let hz = (self.hz / 100.0).round() * 100.0;
+        if band_of(hz).is_empty() {
+            return Err("The frequency is outside the amateur bands".into());
+        }
+        let one_line: String = self
+            .comment
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let comment = ascii(&one_line);
+        let comment = comment.split_whitespace().collect::<Vec<_>>().join(" ");
+        if comment.len() > COMMENT {
+            return Err(format!("The comment is longer than {COMMENT} characters"));
+        }
+        Ok(Self { call, hz, comment })
+    }
+
+    /// The command, the same for all cluster programs.
+    pub fn command(&self) -> String {
+        let line = format!("dx {:.1} {} {}", self.hz / 1000.0, self.call, self.comment);
+        line.trim_end().to_string()
+    }
+
+    /// Whether a spot is about the same station and frequency.
+    pub fn is_like(&self, call: &str, hz: f64) -> bool {
+        self.call == call && (self.hz - hz).abs() < 1000.0
+    }
+}
+
+/// Whether a spot was sent by us. The cluster may leave the SSID out.
+pub fn is_from(spotter: &str, login: &str) -> bool {
+    let bare = |s: &str| s.split('-').next().unwrap_or_default().to_ascii_uppercase();
+    bare(spotter) == bare(login)
+}
+
+/// Whether a line may be the answer to a command: not a spot, a bulletin, a
+/// message to everyone or the prompt.
+pub fn is_answer(line: &str) -> bool {
+    let l = line.trim().to_ascii_lowercase();
+    let other = [
+        "dx de ", "to all", "to local", "wwv de", "wcy de", "wx de", "rbn",
+    ];
+    !l.is_empty() && !l.ends_with('>') && !other.iter().any(|o| l.starts_with(o))
 }
 
 /// Whether this can be a callsign, also with `/P` or an SSID (`-2`).
@@ -296,6 +362,27 @@ mod tests {
         ] {
             assert_eq!(parse_spot(l, NOW), None, "{l}");
         }
+    }
+
+    #[test]
+    fn new_spots_are_checked() {
+        let new = |call: &str, hz, comment: &str| {
+            let (call, comment) = (call.into(), comment.into());
+            NewSpot { call, hz, comment }.clean()
+        };
+        let s = new(" ea8/dl1abc/p ", 14_025_049.0, "für  Jörg\r\nbye").unwrap();
+        assert_eq!(s.command(), "dx 14025.0 EA8/DL1ABC/P fuer Joerg bye");
+        assert_eq!(new("K1ABC", 7e6, "").unwrap().command(), "dx 7000.0 K1ABC");
+        assert!(s.is_like("EA8/DL1ABC/P", 14_025_600.0));
+        assert!(!s.is_like("EA8/DL1ABC/P", 14_027_000.0));
+        assert!(new("CQ", 14e6, "").is_err());
+        assert!(new("K1ABC\nbye", 14e6, "").is_err());
+        assert!(new("K1ABC", 13.9e6, "").is_err());
+        assert!(new("K1ABC", f64::NAN, "").is_err());
+        assert!(new("K1ABC", 14e6, &"x".repeat(31)).is_err());
+        assert!(is_from("DL1ABC", "dl1abc-2") && !is_from("DL1AB", "DL1ABC"));
+        assert!(is_answer("Sorry, you must be registered to spot"));
+        assert!(!is_answer("To ALL de W3LPL: hello") && !is_answer("DL1ABC de DB0SUE >"));
     }
 
     #[test]

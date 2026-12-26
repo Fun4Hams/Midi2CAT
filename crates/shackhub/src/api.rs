@@ -34,6 +34,7 @@
 //! - `GET  /api/qsos/{endpoint}/lookup?account=&radio=&mode=&call=&callbook=` what Wavelog knows
 //! - `GET  /api/qsos`               QSOs that are not in Wavelog yet
 //! - `POST`, `DELETE /api/qsos/waiting/{id}` send one again now, or give it up
+//! - `POST /api/spots/{cluster}`    send a spot to a DX cluster (see `shackhub_core::dxcluster::NewSpot`)
 //! - `PUT  /api/qrz`               set `{username, password}` for QRZ.com, or remove it (empty)
 //! - `GET  /api/callbook?call=`    name, locator and country of a station, from QRZ.com
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
@@ -59,6 +60,7 @@ use axum::{Json, Router};
 use shackhub_core::config::{
     Endpoint, Feedback, LogFormat, Mapping, Memory, Profile, Qrz, Role, Surface, User,
 };
+use shackhub_core::dxcluster::NewSpot;
 use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
 use shackhub_core::panel_edit::{self, PanelDoc};
@@ -95,6 +97,11 @@ pub enum ApiRequest {
     Wavelog {
         endpoint: String,
         ask: crate::wavelog_client::Ask,
+    },
+    /// For a DX cluster. As with `Wavelog`, no answer without the endpoint.
+    Spot {
+        cluster: String,
+        ask: crate::dxcluster_client::Ask,
     },
     Reload(oneshot::Sender<Result<String, String>>),
 }
@@ -220,6 +227,7 @@ pub async fn serve(
             "/api/devices/{name}/enabled",
             axum::routing::put(put_enabled),
         )
+        .route("/api/spots/{cluster}", post(send_spot))
         .route("/api/qsos", get(waiting_qsos))
         .route("/api/qsos/{endpoint}", post(log_qso))
         .route("/api/qsos/{endpoint}/stations", get(qso_stations))
@@ -921,6 +929,28 @@ async fn send_to_logger(
         w.call, w.band, w.mode
     ));
     Ok(w)
+}
+
+/// It goes out to the world under the station's call, so not without an
+/// account, like working a radio from a panel.
+async fn send_spot(
+    State(api): State<Api>,
+    Path(cluster): Path<String>,
+    Extension(who): Extension<Who>,
+    Json(new): Json<NewSpot>,
+) -> Response {
+    let r = async {
+        let user = who.name.ok_or("Sending spots needs a login")?;
+        let spot = new.clean()?;
+        let (reply, answer) = oneshot::channel();
+        let ask = crate::dxcluster_client::Ask { spot, user, reply };
+        let missing = format!("“{cluster}” is not set up, or it is switched off");
+        api.events
+            .send(Event::Api(ApiRequest::Spot { cluster, ask }))
+            .map_err(|_| "ShackHub is not running".to_string())?;
+        answer.await.unwrap_or(Err(missing))
+    };
+    json_or_why(r.await)
 }
 
 async fn qso_stations(State(api): State<Api>, Path(endpoint): Path<String>) -> Response {

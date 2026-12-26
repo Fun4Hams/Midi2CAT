@@ -137,7 +137,7 @@ fn plain(text: &str, max: usize) -> String {
 }
 
 /// Text in ASCII, as ADIF asks for: `Jörg` becomes `Joerg`.
-fn ascii(text: &str) -> String {
+pub(crate) fn ascii(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         let base = match c {
