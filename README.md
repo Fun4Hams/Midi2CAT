@@ -646,7 +646,7 @@ changes until you press **Save**.
 
 The ready-made panel then has an **Audio** control; on your own panel, add
 **Receive audio** from the list. Its slider sets the volume in this browser
-only. The sound pauses while the radio transmits, and arrives a little later
+only; the bar below it shows the level the radio sends. The sound pauses while the radio transmits, and arrives a little later
 than from the radio's own speaker.
 
 If you hear nothing:
@@ -671,6 +671,13 @@ Talk into the microphone of the computer you have the panel open on. The
 3. Press PTT on this panel or on a MIDI controller: **On air**. Set the level
    with the slider so that the bar stays out of the red, and watch the ALC of
    the radio.
+
+The gear button opens the sound settings: which microphone, noise reduction, bass,
+middle, treble and compressor. **Test recording** records five seconds and
+plays them back as the radio would get them, without transmitting. Use
+headphones or a headset if you can; a laptop's own microphone picks up the room.
+If the radio's own compressor or equalizer is on as well, turn one of the two
+down. The settings are kept in this browser.
 
 - Browsers allow the microphone only on the computer ShackHub runs on
   (`http://localhost:8737`), or over HTTPS. ShackHub has no HTTPS of its own

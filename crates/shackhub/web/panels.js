@@ -887,7 +887,10 @@ const panels = (() => {
     const Context = window.AudioContext || window.webkitAudioContext;
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* only on Apple's */ }
     const tell = (t) => { const was = p.why; p.why = t; if (t !== was) changed(t); };
-    const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain();
+    const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain(), ear = ctx.createAnalyser();
+    // The level bar shows what the radio sends, whatever the volume here.
+    ear.fftSize = 2048;
+    ear.connect(gain);
     gain.connect(ctx.destination);
     ctx.resume();
     let ws = null, path = "", timer = 0, over = false;
@@ -941,7 +944,7 @@ const panels = (() => {
       const b = ctx.createBuffer(1, n, sr), src = ctx.createBufferSource();
       b.getChannelData(0).set(out.subarray(0, n));
       src.buffer = b;
-      src.connect(gain);
+      src.connect(ear);
       src.start(end);
       end = Math.round((end + n / sr) * sr) / sr;
     }
@@ -967,8 +970,16 @@ const panels = (() => {
       // 50 % is as the radio sends it; the ear wants a curve.
       volume(v, mute) { gain.gain.setTargetAtTime(mute ? 0 : (v / 50) ** 2, ctx.currentTime, 0.015); },
       check() { if (source() !== path) connect(); },
-      stop() { over = true; clearTimeout(timer); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } if (decoder?.state === "configured") decoder.close(); ctx.close(); players.delete(id); },
+      stop() { over = true; clearTimeout(timer); clearInterval(meter); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } if (decoder?.state === "configured") decoder.close(); ctx.close(); players.delete(id); },
     };
+    const wave = new Float32Array(ear.fftSize);
+    let top = 0;
+    const meter = setInterval(() => {
+      if (ctx.state !== "running") return;
+      ear.getFloatTimeDomainData(wave);
+      top = wave.reduce((m, v) => Math.max(m, Math.abs(v)), top * 0.8);
+      views.get(id)?.level?.(top);
+    }, 50);
     players.set(id, p);
     connect();
   }
@@ -977,16 +988,23 @@ const panels = (() => {
     if (mic && !keep(mic.id)) mic.stop();
   };
 
+  // -50 dB to full scale.
+  const bar = (i, top) => {
+    i.style.width = Math.max(0, Math.min(100, 100 + 40 * Math.log10(top || 1e-9))) + "%";
+    i.classList.toggle("over", top > 0.97);
+  };
+
   function audio(id, c, ctx) {
     const e = el("div", "pc pc-audio"), b = el("button", "", "Listen"), info = el("span", "pc-value"), vol = el("input");
-    const head = el("div", "pc-head"), row = el("div", "pc-sound");
+    const head = el("div", "pc-head"), row = el("div", "pc-sound"), side = el("div", "pc-gain"), level = el("i");
     b.type = "button";
     Object.assign(vol, { type: "range", min: 0, max: 100, step: 1 });
     vol.setAttribute("aria-label", (c.label ?? id) + ": volume in this browser");
     vol.title = "Volume in this browser";
     vol.value = loudness.get(id);
     head.append(el("span", "pc-label", c.label ?? id), info);
-    row.append(b, vol);
+    side.append(vol, level);
+    row.append(b, side);
     e.append(head, row);
     const rx = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").match(/^radio\.([^.]+)\.rx(\d)\./);
     const source = () => { const r = rx(); return r ? `api/audio/${encodeURIComponent(r[1])}/${r[2]}` : ""; };
@@ -1000,6 +1018,7 @@ const panels = (() => {
       b.setAttribute("aria-pressed", !!p);
       info.textContent = !p ? "" : why ? "…" : tx ? "TX" : "On";
       info.title = why || "";
+      if (!p || tx) bar(level, 0);
     }
     b.addEventListener("click", () => {
       if (editor) return;
@@ -1011,6 +1030,7 @@ const panels = (() => {
     vol.addEventListener("input", () => { loudness.set(id, vol.value); draw(); });
     return {
       el: e,
+      level(top) { bar(level, sending() ? 0 : top); },
       changed(why) { if (why && !why.startsWith("Waiting")) problem(why); draw(); },
       show() { players.get(id)?.check(); draw(); },
       watches: (k) => k.startsWith("var.") || /\.tx\.(ptt|tune)$/.test(k),
@@ -1038,6 +1058,29 @@ const panels = (() => {
       return true;
     }
   })`; // 20 ms at 48 kHz, whatever the microphone has
+  // How the microphone is processed. Kept in this browser: it belongs to the
+  // microphone, not to the panel.
+  const VOICE = { device: "", noise: true, bass: -3, middle: 0, treble: 5, compress: 40 };
+  const voice = { ...VOICE };
+  try { Object.assign(voice, JSON.parse(localStorage.getItem("shackhub.microphone") || "{}")); } catch { /* private mode, or damaged */ }
+  // Level, low cut, three bands, compressor and a limiter against clipping.
+  function shaper(ctx) {
+    const filter = (type, hz, q = 0.7) => { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = hz; f.Q.value = q; return f; };
+    const level = ctx.createGain(), bass = filter("lowshelf", 300), middle = filter("peaking", 1000), treble = filter("highshelf", 1800);
+    const squeeze = ctx.createDynamicsCompressor(), louder = ctx.createGain(), limit = ctx.createDynamicsCompressor();
+    Object.entries({ knee: 10, attack: 0.004, release: 0.15 }).forEach(([k, v]) => { squeeze[k].value = v; });
+    Object.entries({ threshold: -4, knee: 0, ratio: 20, attack: 0.001, release: 0.06 }).forEach(([k, v]) => { limit[k].value = v; });
+    const all = [level, filter("highpass", 90), filter("highpass", 90), bass, middle, treble, squeeze, louder, limit];
+    all.reduce((a, b) => a.connect(b));
+    const set = (v) => {
+      bass.gain.value = v.bass; middle.gain.value = v.middle; treble.gain.value = v.treble;
+      squeeze.threshold.value = -10 - 0.3 * v.compress;
+      squeeze.ratio.value = 1 + 0.07 * v.compress;
+      louder.gain.value = 10 ** (0.003 * v.compress); // up to 6 dB
+    };
+    set(voice);
+    return { level, in: level, out: limit, set };
+  }
   const NO_MIC = {
     NotAllowedError: "The browser may not use the microphone. Allow it for this page, and in the computer's privacy settings",
     NotFoundError: "This device has no microphone",
@@ -1048,12 +1091,24 @@ const panels = (() => {
       return problem("Browsers allow the microphone only over HTTPS, or on the computer ShackHub runs on (http://localhost)");
     }
     const Context = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain();
+    const ctx = new Context({ latencyHint: "interactive" }), shape = shaper(ctx);
     let stream = null, heard = false, quiet = 0, over = false, encoder = null, stamp = 0;
     let slow = 0;
     const m = mic = {
       id, radio: radio(), on: false, live: false, level: 0,
-      volume(v) { gain.gain.value = (v / 50) ** 2; },
+      volume(v) { shape.level.gain.value = (v / 50) ** 2; },
+      shape: () => shape.set(voice),
+      again() { m.stop(); return microphoneOn(id, radio, codec, changed); },
+      // Hear yourself as the radio would, without transmitting.
+      test: null,
+      play(parts) {
+        const b = ctx.createBuffer(1, parts.length * 960, 48000), s = ctx.createBufferSource();
+        parts.forEach((p, i) => b.copyToChannel(p, 0, i * 960));
+        s.buffer = b;
+        s.connect(ctx.destination);
+        s.start();
+        return s;
+      },
       check() {
         const to = radio();
         if (to === m.radio) return;
@@ -1077,8 +1132,9 @@ const panels = (() => {
     changed();
     try {
       ctx.resume();
-      // The radio has its own processing.
-      const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const want = { echoCancellation: false, noiseSuppression: voice.noise, autoGainControl: false };
+      if (voice.device) want.deviceId = { ideal: voice.device };
+      const got = await navigator.mediaDevices.getUserMedia({ audio: want });
       if (over) return got.getTracks().forEach((t) => t.stop());
       stream = got;
       stream.getTracks().forEach((t) => { t.onended = () => m.stop("The microphone is gone"); });
@@ -1111,7 +1167,8 @@ const panels = (() => {
         return e;
       };
       const cut = new AudioWorkletNode(ctx, "cut", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-      ctx.createMediaStreamSource(stream).connect(gain).connect(cut);
+      ctx.createMediaStreamSource(stream).connect(shape.in);
+      shape.out.connect(cut);
       cut.port.onmessage = ({ data }) => {
         if (over) return;
         // Only now is it really on: before, ShackHub would miss the sound
@@ -1124,6 +1181,8 @@ const panels = (() => {
         let top = 0;
         for (const v of data) top = Math.max(top, Math.abs(v));
         m.level = Math.max(top, m.level * 0.9);
+        m.test?.(data);
+        if (over) return;
         const ws = app.ws;
         if (!m.live && encoder) { if (encoder.state === "configured") encoder.close(); encoder = null; }
         if (ws?.readyState === 1 && m.live) {
@@ -1142,6 +1201,90 @@ const panels = (() => {
     }
   }
 
+  // The settings of the microphone. `start` switches it on.
+  function voiceSetup(start) {
+    const d = el("dialog", "voice"), rows = el("div", "voice-rows"), foot = el("div", "voice-foot"), says = el("p", "muted");
+    const keep = () => { try { localStorage.setItem("shackhub.microphone", JSON.stringify(voice)); } catch { /* private mode */ } };
+    const line = (label, input, show) => { const l = el("label"); l.append(el("span", "", label), input, show || el("span")); rows.append(l); };
+    const restart = () => { end(); if (mic && !mic.live) mic.again(); };
+    const pick = el("select"), sliders = [];
+    // Their names are known only once the microphone was allowed.
+    const fill = () => navigator.mediaDevices?.enumerateDevices?.().then((all) => {
+      pick.textContent = "";
+      const list = all.filter((x) => x.kind === "audioinput" && x.deviceId && x.deviceId !== "default");
+      for (const [v, t] of [["", "The browser's choice"], ...list.map((x) => [x.deviceId, x.label || "Microphone"])]) {
+        const o = el("option", "", t);
+        o.value = v;
+        pick.append(o);
+      }
+      pick.value = list.some((x) => x.deviceId === voice.device) ? voice.device : "";
+    });
+    fill();
+    pick.addEventListener("change", () => { voice.device = pick.value; keep(); restart(); });
+    line("Microphone", pick);
+    const noise = el("input");
+    noise.type = "checkbox";
+    noise.checked = voice.noise;
+    noise.addEventListener("change", () => { voice.noise = noise.checked; keep(); restart(); });
+    line("Noise reduction", noise);
+    for (const [k, label, min, max, unit] of [["bass", "Bass", -12, 12, "dB"], ["middle", "Middle", -12, 12, "dB"], ["treble", "Treble", -12, 12, "dB"], ["compress", "Compressor", 0, 100, "%"]]) {
+      const i = el("input"), v = el("span", "pc-says");
+      Object.assign(i, { type: "range", min, max, step: 1 });
+      const show = () => { i.value = voice[k]; v.textContent = `${unit === "dB" && voice[k] > 0 ? "+" : ""}${voice[k]} ${unit}`; };
+      i.addEventListener("input", () => { voice[k] = Number(i.value); keep(); show(); mic?.shape(); });
+      sliders.push(show);
+      show();
+      line(label, i, v);
+    }
+    let timer = 0, sound = null, mine = false, closed = false;
+    const button = (text, run, cls = "") => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", run); foot.append(b); return b; };
+    const end = (text = "") => {
+      clearTimeout(timer);
+      try { sound?.stop(); } catch { /* over already */ }
+      sound = null;
+      if (mic) mic.test = null;
+      if (mine) mic?.stop();
+      mine = false;
+      test.disabled = false;
+      says.textContent = text;
+    };
+    const test = button("Test recording", async () => {
+      if (mic?.live) { says.textContent = "Not while you transmit."; return; }
+      test.disabled = true;
+      if (!mic) { mine = true; says.textContent = "The microphone starts…"; await start(); }
+      const m = mic, parts = [];
+      if (!m || closed) return end("The microphone does not start.");
+      fill();
+      m.test = (part) => {
+        if (m.live) return end("Stopped: you are on air.");
+        if (!parts.length) says.textContent = "Speak now, for 5 seconds…";
+        parts.push(part);
+        if (parts.length < 250) return;
+        m.test = () => { if (m.live) end("Stopped: you are on air."); };
+        says.textContent = "This is how the radio gets it.";
+        sound = m.play(parts);
+        sound.onended = () => end();
+      };
+      timer = setTimeout(() => { if (!sound) end("The microphone delivers no sound."); }, 15000);
+    }, "primary");
+    button("Reset", () => {
+      const again = voice.noise !== VOICE.noise || voice.device !== VOICE.device;
+      Object.assign(voice, VOICE);
+      keep();
+      noise.checked = voice.noise;
+      pick.value = "";
+      sliders.forEach((s) => s());
+      mic?.shape();
+      if (again) restart();
+    });
+    button("Close", () => d.close());
+    d.addEventListener("close", () => { closed = true; end(); d.remove(); });
+    says.setAttribute("aria-live", "polite");
+    d.append(el("h2", "", "Microphone sound"), rows, says, foot);
+    document.body.append(d);
+    d.showModal();
+  }
+
   function microphone(id, c, ctx) {
     const e = el("div", "pc pc-audio pc-mic"), b = el("button", "", "Turn on"), info = el("span", "pc-value"), vol = el("input");
     const head = el("div", "pc-head"), row = el("div", "pc-sound"), side = el("div", "pc-gain"), level = el("i");
@@ -1150,17 +1293,19 @@ const panels = (() => {
     vol.setAttribute("aria-label", (c.label ?? id) + ": level");
     vol.title = "Level of the microphone";
     vol.value = loudness.get("mic." + id);
+    const setup = el("button", "pc-setup", "⚙");
+    setup.type = "button";
+    setup.title = "Sound: noise reduction, equalizer, compressor and test recording";
+    setup.setAttribute("aria-label", setup.title);
     head.append(el("span", "pc-label", c.label ?? id), info);
     side.append(vol, level);
-    row.append(b, side);
+    row.append(b, side, setup);
     e.append(head, row);
     const radio = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").match(/^radio\.([^.]+)\./)?.[1] ?? "";
     const mine = () => (mic?.id === id ? mic : null);
     function draw(justLevel) {
       const m = mine(), top = m?.level ?? 0;
-      // -50 dB to full scale.
-      level.style.width = Math.max(0, Math.min(100, 100 + 40 * Math.log10(top || 1e-9))) + "%";
-      level.classList.toggle("over", top > 0.97);
+      bar(level, top);
       if (justLevel) return;
       m?.volume(Number(vol.value));
       e.classList.toggle("on", !!m?.on);
@@ -1169,14 +1314,17 @@ const panels = (() => {
       b.setAttribute("aria-pressed", !!m);
       info.textContent = !m ? "" : m.live ? "On air" : m.on ? "Ready" : "Starting…";
     }
+    function start() {
+      mic?.stop();
+      if (!radio()) return problem("Choose the radio for this microphone");
+      return microphoneOn(id, radio, c.codec, (l) => views.get(id)?.changed?.(l));
+    }
     b.addEventListener("click", () => {
       if (editor) return;
       const m = mine();
-      if (m) return m.stop();
-      mic?.stop();
-      if (!radio()) return problem("Choose the radio for this microphone");
-      microphoneOn(id, radio, c.codec, (l) => views.get(id)?.changed?.(l));
+      if (m) m.stop(); else start();
     });
+    setup.addEventListener("click", () => { if (!editor) voiceSetup(start); });
     vol.addEventListener("input", () => { loudness.set("mic." + id, vol.value); draw(); });
     draw();
     return {
