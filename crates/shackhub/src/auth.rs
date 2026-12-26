@@ -166,6 +166,8 @@ pub fn needed_role(method: &Method, path: &str) -> Role {
         (false, "state") if *method == Method::PUT => Role::Operator,
         // Storing a frequency is part of operating a radio.
         (false, "memories") => Role::Operator,
+        // Logging QSOs too, and it uses the callbook account in Wavelog.
+        (_, "qsos") => Role::Operator,
         // POST /api/mappings/{name} presses a mapped button.
         (false, "mappings") if *method == Method::POST && rest.contains('/') => Role::Operator,
         _ => Role::Admin,

@@ -28,6 +28,11 @@
 //! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
 //! - `GET  /api/starters`           ready-made mappings (from the examples)
 //! - `POST /api/starters/{id}`      add them for `{surface, endpoint}`
+//! - `POST /api/qsos/{endpoint}`   log a QSO to Wavelog (see `shackhub_core::qso::NewQso`)
+//! - `GET  /api/qsos/{endpoint}/stations` the station locations of its accounts
+//! - `GET  /api/qsos/{endpoint}/lookup?account=&radio=&mode=&call=&callbook=` what Wavelog knows
+//! - `GET  /api/qsos`               QSOs that are not in Wavelog yet
+//! - `POST`, `DELETE /api/qsos/waiting/{id}` send one again now, or give it up
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
@@ -37,6 +42,7 @@ use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
 use crate::opus::Compressor;
 use crate::runtime::{Event, PanelMessage};
+use crate::wavelog_client::{Answer, Ask};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -51,6 +57,7 @@ use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
 use shackhub_core::panel_edit::{self, PanelDoc};
 use shackhub_core::profile_edit;
+use shackhub_core::qso::NewQso;
 use shackhub_core::state::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -77,6 +84,12 @@ pub enum ApiRequest {
         reply: oneshot::Sender<Option<bool>>,
     },
     GetProfile(oneshot::Sender<serde_json::Value>),
+    /// For a Wavelog endpoint. The answer goes back by itself; it never
+    /// comes if there is no such endpoint.
+    Wavelog {
+        endpoint: String,
+        ask: crate::wavelog_client::Ask,
+    },
     Reload(oneshot::Sender<Result<String, String>>),
 }
 
@@ -198,6 +211,11 @@ pub async fn serve(
             "/api/devices/{name}/enabled",
             axum::routing::put(put_enabled),
         )
+        .route("/api/qsos", get(waiting_qsos))
+        .route("/api/qsos/{endpoint}", post(log_qso))
+        .route("/api/qsos/{endpoint}/stations", get(qso_stations))
+        .route("/api/qsos/{endpoint}/lookup", get(qso_lookup))
+        .route("/api/qsos/waiting/{id}", post(retry_qso).delete(delete_qso))
         .route("/api/starters", get(starters))
         .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
@@ -762,6 +780,111 @@ async fn test_endpoint(Json(body): Json<serde_json::Value>) -> Json<crate::probe
     Json(r)
 }
 
+impl Api {
+    fn qsos(&self) -> crate::qso_store::Store {
+        crate::qso_store::Store::beside(&self.path)
+    }
+
+    /// Ask a Wavelog endpoint.
+    async fn wavelog<T>(
+        &self,
+        endpoint: &str,
+        make: impl FnOnce(Answer<T>) -> Ask,
+    ) -> Result<T, String> {
+        let (tx, rx) = oneshot::channel();
+        let (endpoint, ask) = (endpoint.to_string(), make(tx));
+        let missing = format!("Wavelog (“{endpoint}”) is not set up, or it is switched off");
+        self.events
+            .send(Event::Api(ApiRequest::Wavelog { endpoint, ask }))
+            .map_err(|_| "ShackHub is not running".to_string())?;
+        rx.await.unwrap_or(Err(missing))
+    }
+}
+
+fn json_or_why<T: serde::Serialize>(r: Result<T, String>) -> Response {
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => outcome(Err(e)).into_response(),
+    }
+}
+
+async fn log_qso(
+    State(api): State<Api>,
+    Path(endpoint): Path<String>,
+    Json(q): Json<NewQso>,
+) -> Response {
+    json_or_why(api.wavelog(&endpoint, |r| Ask::Log(Box::new(q), r)).await)
+}
+
+async fn qso_stations(State(api): State<Api>, Path(endpoint): Path<String>) -> Response {
+    json_or_why(api.wavelog(&endpoint, Ask::Stations).await)
+}
+
+#[derive(serde::Deserialize)]
+struct LookupQuery {
+    account: String,
+    radio: String,
+    #[serde(default)]
+    mode: String,
+    call: String,
+    #[serde(default)]
+    callbook: bool,
+}
+
+async fn qso_lookup(
+    State(api): State<Api>,
+    Path(endpoint): Path<String>,
+    Query(q): Query<LookupQuery>,
+) -> Response {
+    let ask = |reply| Ask::Lookup {
+        account: q.account,
+        radio: q.radio,
+        mode: q.mode,
+        call: q.call,
+        callbook: q.callbook,
+        reply,
+    };
+    json_or_why(api.wavelog(&endpoint, ask).await)
+}
+
+/// Also those of a Wavelog entry that is gone: nothing else shows them.
+async fn waiting_qsos(State(api): State<Api>) -> Response {
+    json_or_why(api.qsos().all())
+}
+
+async fn retry_qso(State(api): State<Api>, Path(id): Path<String>) -> impl IntoResponse {
+    let r = async {
+        let all = api.qsos().all()?;
+        let w = all.iter().find(|w| w.id == id);
+        let endpoint = &w.ok_or("This QSO is no longer waiting")?.endpoint;
+        api.wavelog(endpoint, |r| Ask::Retry(id.clone(), r)).await?;
+        Ok("Sending".to_string())
+    };
+    outcome(r.await)
+}
+
+async fn delete_qso(State(api): State<Api>, Path(id): Path<String>) -> impl IntoResponse {
+    let gone = api.qsos().change(|l| {
+        let i = l.iter().position(|w| w.id == id)?;
+        Some(l.remove(i))
+    });
+    outcome(match gone {
+        Ok(Some(w)) => {
+            api.hub.log(&format!(
+                "QSO given up: {} {} {} {}",
+                w.time, w.call, w.band, w.mode
+            ));
+            let (endpoint, ask) = (w.endpoint, Ask::Changed);
+            let _ = api
+                .events
+                .send(Event::Api(ApiRequest::Wavelog { endpoint, ask }));
+            Ok("Deleted".into())
+        }
+        Ok(None) => Err("This QSO is no longer waiting".into()),
+        Err(e) => Err(e),
+    })
+}
+
 async fn serial_ports() -> Json<serde_json::Value> {
     let ports = tokio::task::spawn_blocking(|| {
         tokio_serial::available_ports()
@@ -1128,7 +1251,12 @@ async fn ws_session(api: Api, mut socket: WebSocket, page: PanelPage) {
     let (reply_tx, mut replies) = tokio::sync::mpsc::unbounded_channel::<String>();
     let mut rx = api.hub.subscribe();
     let state = api.ask(ApiRequest::GetState).await.unwrap_or_default();
-    let profile = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
+    let mut profile = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
+    // As for `/api/profile`.
+    let who = api.auth.who(page.token.as_deref());
+    if who.is_none_or(|w| w.role < Role::Admin) {
+        hide_secrets(&mut profile);
+    }
     let hello = serde_json::json!({
         "t": "hello",
         "version": env!("CARGO_PKG_VERSION"),

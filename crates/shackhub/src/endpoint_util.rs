@@ -37,6 +37,7 @@ pub fn coalesce(cmds: impl IntoIterator<Item = EndpointCmd>) -> Batch {
             EndpointCmd::Publish { .. }
             | EndpointCmd::Http { .. }
             | EndpointCmd::Observe { .. }
+            | EndpointCmd::Wavelog(_)
             | EndpointCmd::Talk(_) => {}
         }
     }

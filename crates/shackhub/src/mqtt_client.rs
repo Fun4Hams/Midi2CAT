@@ -142,7 +142,7 @@ pub async fn run(
                         Some((t, p)) => (t.to_string(), p.to_string(), false),
                         None => continue,
                     },
-                    EndpointCmd::Http { .. } | EndpointCmd::Observe { .. } | EndpointCmd::Talk(_) => continue,
+                    EndpointCmd::Http { .. } | EndpointCmd::Observe { .. } | EndpointCmd::Wavelog(_) | EndpointCmd::Talk(_) => continue,
                 };
                 rep.traffic(format!("-> {topic} {payload}"));
                 if let Err(e) = client.try_publish(topic, QoS::AtLeastOnce, retain, payload) {

@@ -24,6 +24,7 @@ pub mod midi;
 pub mod panel;
 pub mod panel_edit;
 pub mod profile_edit;
+pub mod qso;
 pub mod rigctl;
 pub mod rigctld_server;
 pub mod rotctl;

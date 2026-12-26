@@ -1,25 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Wavelog endpoint: reports radios to Wavelog accounts (like WaveLogGate)
-//! and answers Wavelog's QSY requests. Formats live in
-//! `shackhub_core::wavelog`.
+//! and answers Wavelog's QSY requests. Also logs QSOs: they are stored first
+//! (`qso_store`) and sent from there until Wavelog has them. Formats live in
+//! `shackhub_core::wavelog` and `shackhub_core::qso`.
 
 use crate::endpoint_util::Reporter;
+use crate::qso_store::Store;
 use crate::runtime::{EndpointCmd, Event};
 use axum::extract::Request;
 use axum::http::{header, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use shackhub_core::config::{WavelogAccount, WavelogRadio};
 use shackhub_core::formula;
+use shackhub_core::qso::{self, Known, NewQso, Station, Verdict, Waiting};
 use shackhub_core::state::{StateStore, Value};
 use shackhub_core::wavelog::{self as wl, RadioStatus};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
 /// At most one update per radio and account in this time.
 const MIN_GAP: Duration = Duration::from_millis(1000);
 /// Send again after this even without a change, so Wavelog keeps the radio.
 const HEARTBEAT: Duration = Duration::from_secs(300);
+/// Pause after a QSO could not be sent; it doubles up to the longest one.
+const PAUSE: Duration = Duration::from_secs(10);
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// Wavelog may take a while to import a QSO or to ask a callbook.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// What pages ask of a Wavelog endpoint.
+#[derive(Debug)]
+pub enum Ask {
+    /// Log a QSO. Answered once it is stored; it is sent after that.
+    Log(Box<NewQso>, Answer<Waiting>),
+    /// What Wavelog knows about a station.
+    Lookup {
+        account: String,
+        radio: String,
+        /// The mode chosen on the page; empty: the radio's.
+        mode: String,
+        call: String,
+        callbook: bool,
+        reply: Answer<Known>,
+    },
+    /// The station locations of every account.
+    Stations(Answer<Vec<Places>>),
+    /// Send the waiting QSOs now, also this one that was refused.
+    Retry(String, Answer<()>),
+    /// The waiting list was changed.
+    Changed,
+}
+
+pub type Answer<T> = oneshot::Sender<Result<T, String>>;
+
+/// The station locations of an account, or why they are not known.
+#[derive(Debug, serde::Serialize)]
+pub struct Places {
+    pub account: String,
+    pub stations: Vec<Station>,
+    pub problem: String,
+}
 
 pub struct Config {
     pub url: String,
@@ -29,6 +72,7 @@ pub struct Config {
     pub cat_url: Option<String>,
     pub qsy_secret: Option<String>,
     pub insecure: bool,
+    pub qsos: Store,
 }
 
 /// The base address Wavelog's page calls for QSY.
@@ -130,6 +174,19 @@ pub async fn run(
     let (res_tx, mut res_rx) = unbounded_channel::<(String, bool, String)>();
     let mut account_ok: HashMap<String, bool> = HashMap::new();
 
+    let mut log = Log {
+        name: name.clone(),
+        store: cfg.qsos.clone(),
+        rep: rep.clone(),
+        list: Vec::new(),
+        sending: JoinSet::new(),
+        busy: HashSet::new(),
+        pause: HashMap::new(),
+    };
+    log.refresh();
+    // Lookups and the like; they end with this task.
+    let mut asked: JoinSet<()> = JoinSet::new();
+
     let mut state = StateStore::default();
     let mut dirty: HashSet<String> = cfg.radios.keys().cloned().collect();
     let mut sent: HashMap<(String, String), Sent> = HashMap::new();
@@ -171,9 +228,16 @@ pub async fn run(
                         assign.insert(r.to_string(), list);
                         dirty.insert(r.to_string());
                     }
+                    EndpointCmd::Wavelog(ask) => answer(ask, &cfg, &client, &state, &mut log, &mut asked),
                     _ => {}
                 }
+                log.send(&cfg, &client);
             }
+            Some(done) = log.sending.join_next(), if !log.sending.is_empty() => {
+                if let Ok((w, verdict)) = done { log.done(w, verdict); }
+                log.send(&cfg, &client);
+            }
+            Some(_) = asked.join_next(), if !asked.is_empty() => {}
             Some((acct, ok, msg)) = res_rx.recv() => {
                 if account_ok.get(&acct) != Some(&ok) {
                     rep.state(&format!("account.{acct}.ok"), Value::Bool(ok));
@@ -194,6 +258,7 @@ pub async fn run(
                 }
             }
             _ = tick.tick() => {
+                log.send(&cfg, &client);
                 if dirty.is_empty() { continue; }
                 let now = Instant::now();
                 let mut later = HashSet::new();
@@ -227,6 +292,299 @@ pub async fn run(
                 dirty = later;
             }
         }
+    }
+}
+
+/// The QSOs of this endpoint that are not in Wavelog yet.
+struct Log {
+    name: String,
+    store: Store,
+    rep: Reporter,
+    list: Vec<Waiting>,
+    sending: JoinSet<(Waiting, Verdict)>,
+    /// Accounts with a QSO on its way: one at a time.
+    busy: HashSet<String>,
+    /// Accounts to leave alone for a while, and the pause after that.
+    pause: HashMap<String, (Instant, Duration)>,
+}
+
+impl Log {
+    /// Read the list again and tell what is in it.
+    fn refresh(&mut self) {
+        match self.store.all() {
+            Ok(all) => {
+                self.list = all;
+                self.list.retain(|w| w.endpoint == self.name);
+                let why = self.list.iter().rev().map(|w| w.why.as_str());
+                let why = why.into_iter().find(|w| !w.is_empty()).unwrap_or("");
+                self.rep.state("qso.problem", Value::Text(why.into()));
+            }
+            Err(e) => {
+                self.rep.log(format!("QSOs: {e}"));
+                self.rep.state("qso.problem", Value::Text(e));
+            }
+        }
+        let n = self.list.len() as f64;
+        self.rep.state("qso.waiting", Value::Number(n));
+    }
+
+    fn change(&mut self, id: &str, f: impl FnOnce(&mut Waiting)) {
+        let r = self.store.change(|l| {
+            if let Some(w) = l.iter_mut().find(|w| w.id == id) {
+                f(w);
+            }
+        });
+        if let Err(e) = r {
+            self.rep.log(format!("QSOs: {e}"));
+        }
+        self.refresh();
+    }
+
+    /// Send what can be sent: for each account the QSO tried least.
+    fn send(&mut self, cfg: &Config, client: &reqwest::Client) {
+        let now = Instant::now();
+        for (name, a) in &cfg.accounts {
+            if self.busy.contains(name) || self.pause.get(name).is_some_and(|(t, _)| now < *t) {
+                continue;
+            }
+            let mine = self
+                .list
+                .iter()
+                .filter(|w| w.account == *name && !w.refused);
+            let Some(w) = mine.min_by_key(|w| w.tries) else {
+                continue;
+            };
+            let (url, body) = qso::log_request(&cfg.url, &a.token, w);
+            self.rep
+                .traffic(format!("-> {name}: QSO {} {}", w.call, w.adif));
+            self.busy.insert(name.clone());
+            let (w, token, client) = (w.clone(), a.token.clone(), client.clone());
+            self.sending.spawn(async move {
+                let v = match fetch(&client, &url, &token, Some(body)).await {
+                    Ok((code, text)) => qso::verdict(&token, code, &text),
+                    Err(e) => Verdict::Later(e),
+                };
+                (w, v)
+            });
+        }
+    }
+
+    fn done(&mut self, w: Waiting, verdict: Verdict) {
+        let what = format!("{} {} {}", w.call, w.band, w.mode);
+        self.busy.remove(&w.account);
+        if !matches!(verdict, Verdict::Later(_)) {
+            self.pause.remove(&w.account);
+        }
+        match verdict {
+            Verdict::Logged => {
+                self.rep.log(format!("QSO logged: {what} ({})", w.account));
+                self.rep.state("qso.last", Value::Text(what));
+                if let Err(e) = self.store.change(|l| l.retain(|x| x.id != w.id)) {
+                    // It would be sent again and again: wait instead.
+                    self.rep.log(format!("QSOs: {e}"));
+                    self.wait(&w.account);
+                }
+                self.refresh();
+            }
+            Verdict::Refused(why) => {
+                self.rep.log(format!("QSO {what} refused: {why}"));
+                self.change(&w.id, |x| {
+                    x.refused = true;
+                    x.why = why;
+                });
+            }
+            Verdict::Later(why) => {
+                if w.why != why {
+                    self.rep.log(format!("QSO {what} waits: {why}"));
+                }
+                self.wait(&w.account);
+                self.change(&w.id, |x| {
+                    x.tries += 1;
+                    x.why = why;
+                });
+            }
+        }
+    }
+
+    fn wait(&mut self, account: &str) {
+        let long = self.pause.get(account).map_or(PAUSE, |(_, d)| *d);
+        let next = (long * 2).min(LONGEST_PAUSE);
+        self.pause
+            .insert(account.into(), (Instant::now() + long, next));
+    }
+}
+
+/// A radio's status and its mode as it calls it.
+fn status_of(cfg: &Config, radio: &str, state: &StateStore) -> Option<(RadioStatus, String)> {
+    let rc = cfg.radios.get(radio)?;
+    let power = rc.power.as_deref().and_then(|p| power_of(p, state));
+    let st = wl::status_from(radio, |k| state.get(k).cloned(), power)?;
+    let mode = state.get(&wl::status_keys(radio)[2]);
+    Some((st, mode.map(|m| m.to_string()).unwrap_or_default()))
+}
+
+fn answer(
+    ask: Ask,
+    cfg: &Config,
+    client: &reqwest::Client,
+    state: &StateStore,
+    log: &mut Log,
+    asked: &mut JoinSet<()>,
+) {
+    let (url, client) = (cfg.url.clone(), client.clone());
+    match ask {
+        Ask::Log(q, reply) => {
+            let _ = reply.send(store_qso(*q, cfg, state, log));
+        }
+        Ask::Lookup {
+            account,
+            radio,
+            mode,
+            call,
+            callbook,
+            reply,
+        } => {
+            let Some(a) = cfg.accounts.get(&account) else {
+                let _ = reply.send(Err(format!("There is no Wavelog account “{account}”")));
+                return;
+            };
+            let call = match qso::clean_call(&call) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                    return;
+                }
+            };
+            let token = a.token.clone();
+            let (st, now) = status_of(cfg, &radio, state).unwrap_or_default();
+            let band = shackhub_core::engine::band_of(st.freq as f64);
+            let mode = if mode.is_empty() { now } else { mode };
+            let mode = qso::adif_mode(&mode).map_or("", |m| m.0);
+            let (url, body) = qso::lookup_request(&url, &token, &call, band, mode, callbook);
+            asked.spawn(async move {
+                let r = fetch_json(&client, &url, &token, body, "lookup:read").await;
+                let _ = reply.send(r.and_then(|j| {
+                    qso::known(&token, &j).ok_or_else(|| "Wavelog knows nothing about it".into())
+                }));
+            });
+        }
+        Ask::Stations(reply) => {
+            let accounts = cfg.accounts.clone();
+            asked.spawn(async move {
+                let mut all = Vec::new();
+                for (account, a) in accounts {
+                    let to = qso::stations_url(&url, &a.token);
+                    let r = fetch_json(&client, &to, &a.token, None, "station:read").await;
+                    let r = r.and_then(|j| {
+                        qso::stations(&a.token, &j)
+                            .ok_or_else(|| "Wavelog did not send its station locations".into())
+                    });
+                    let (stations, problem) = match r {
+                        Ok(s) if s.is_empty() => {
+                            (s, "There is no station location in Wavelog yet".into())
+                        }
+                        Ok(s) => (s, String::new()),
+                        Err(e) => (Vec::new(), e),
+                    };
+                    all.push(Places {
+                        account,
+                        stations,
+                        problem,
+                    });
+                }
+                let _ = reply.send(Ok(all));
+            });
+        }
+        Ask::Retry(id, reply) => {
+            log.pause.clear();
+            log.change(&id, |w| {
+                w.refused = false;
+                w.tries = 0;
+            });
+            let _ = reply.send(Ok(()));
+        }
+        Ask::Changed => log.refresh(),
+    }
+}
+
+fn store_qso(
+    q: NewQso,
+    cfg: &Config,
+    state: &StateStore,
+    log: &mut Log,
+) -> Result<Waiting, String> {
+    if !cfg.accounts.contains_key(&q.account) {
+        return Err(format!("There is no Wavelog account “{}”", q.account));
+    }
+    let (st, mode) = status_of(cfg, &q.radio, state)
+        .ok_or_else(|| format!("“{}” has not reported its frequency yet", q.radio))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let w = qso::build(&q, Store::new_id(), &log.name, &st, &mode, now)?;
+    log.store.change(|l| l.push(w.clone()))?;
+    // Someone is waiting to see it go.
+    log.pause.remove(&w.account);
+    log.refresh();
+    Ok(w)
+}
+
+/// GET, or POST with a body: the status code and the text of the answer.
+async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+) -> Result<(u16, String), String> {
+    let mut req = match body {
+        Some(b) => client
+            .post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(b.to_string()),
+        None => client.get(url),
+    };
+    if wl::is_v2(token) {
+        req = req.bearer_auth(token);
+    }
+    let failed = |e: reqwest::Error| {
+        // With API v1 the address can contain the key.
+        let e = e.without_url();
+        if e.is_timeout() {
+            "Wavelog does not answer".to_string()
+        } else {
+            // The innermost reason is the one that helps: "connection
+            // refused", or what is wrong with the certificate.
+            let mut why: &dyn std::error::Error = &e;
+            while let Some(inner) = why.source() {
+                why = inner;
+            }
+            format!("Wavelog can't be reached: {why}")
+        }
+    };
+    let resp = req
+        .header(header::ACCEPT, "application/json")
+        .timeout(PATIENCE)
+        .send()
+        .await
+        .map_err(failed)?;
+    let code = resp.status().as_u16();
+    Ok((code, resp.text().await.map_err(failed)?))
+}
+
+/// The JSON of a successful answer; `right` is what a v2 key needs for it.
+async fn fetch_json(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+    right: &str,
+) -> Result<serde_json::Value, String> {
+    let (code, text) = fetch(client, url, token, body).await?;
+    let j = serde_json::from_str(&text).unwrap_or_default();
+    if code == 200 && j != serde_json::Value::Null {
+        Ok(j)
+    } else {
+        Err(qso::problem(token, code, &j, right))
     }
 }
 
@@ -368,7 +726,7 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn cfg(url: String, qsy: String) -> Config {
+    fn cfg(name: &str, url: String, qsy: String) -> Config {
         let mut accounts = BTreeMap::new();
         accounts.insert(
             "a".into(),
@@ -399,18 +757,26 @@ mod tests {
             cat_url: None,
             qsy_secret: None,
             insecure: false,
+            qsos: crate::qso_store::tests::store(name),
         }
     }
 
     /// A tiny Wavelog: records each request line, auth header and body.
     async fn fake_wavelog() -> (String, UnboundedReceiver<(String, String, String)>) {
+        wavelog_that(|_, _| (200, "{}".into())).await
+    }
+
+    /// `says`: status and body for a request line and body.
+    async fn wavelog_that(
+        says: impl Fn(&str, &str) -> (u16, String) + Clone + Send + 'static,
+    ) -> (String, UnboundedReceiver<(String, String, String)>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let (tx, rx) = unbounded_channel();
         tokio::spawn(async move {
             loop {
                 let (mut s, _) = l.accept().await.unwrap();
-                let tx = tx.clone();
+                let (tx, says) = (tx.clone(), says.clone());
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut tmp = [0u8; 4096];
@@ -440,8 +806,13 @@ mod tests {
                                             .then(|| l[14..].trim().to_string())
                                     })
                                     .unwrap_or_default();
+                                let (code, text) = says(&line, body);
                                 let _ = tx.send((line, auth, body.to_string()));
-                                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await;
+                                let answer = format!(
+                                    "HTTP/1.1 {code} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                                    text.len()
+                                );
+                                let _ = s.write_all(answer.as_bytes()).await;
                                 return;
                             }
                         }
@@ -470,7 +841,7 @@ mod tests {
         let (etx, mut erx) = unbounded_channel();
         tokio::spawn(run(
             "wl".into(),
-            cfg(url, format!("127.0.0.1:{port}")),
+            cfg("reports", url, format!("127.0.0.1:{port}")),
             crx,
             etx,
         ));
@@ -547,5 +918,162 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad.status(), 404);
+    }
+
+    /// Runs an endpoint whose radio is on 20 m.
+    fn start(name: &str, url: String) -> (UnboundedSender<EndpointCmd>, Store) {
+        let c = cfg(name, url, "off".into());
+        let store = c.qsos.clone();
+        (start_again(c), store)
+    }
+    fn start_again(c: Config) -> UnboundedSender<EndpointCmd> {
+        let (ctx, crx) = unbounded_channel();
+        let (etx, mut erx) = unbounded_channel();
+        tokio::spawn(run("wl".into(), c, crx, etx));
+        tokio::spawn(async move { while erx.recv().await.is_some() {} });
+        for (k, v) in [
+            ("vfo.a.freq", Value::Number(14_205_000.0)),
+            ("mode", Value::Text("USB".into())),
+        ] {
+            let key = format!("radio.rig.rx1.{k}");
+            ctx.send(EndpointCmd::Observe { key, value: v }).unwrap();
+        }
+        ctx
+    }
+    async fn ask<T>(
+        ctx: &UnboundedSender<EndpointCmd>,
+        make: impl FnOnce(Answer<T>) -> Ask,
+    ) -> Result<T, String> {
+        let (tx, rx) = oneshot::channel();
+        ctx.send(EndpointCmd::Wavelog(make(tx))).unwrap();
+        rx.await.unwrap()
+    }
+    fn typed(account: &str, call: &str) -> NewQso {
+        NewQso {
+            radio: "rig".into(),
+            account: account.into(),
+            station: 7,
+            call: call.into(),
+            ..Default::default()
+        }
+    }
+    async fn until(what: impl Fn() -> bool) {
+        for _ in 0..100 {
+            if what() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("it never happened");
+    }
+
+    #[tokio::test]
+    async fn qsos_are_stored_sent_and_forgotten() {
+        let (url, mut reqs) = wavelog_that(|line, body| match line {
+            l if l.contains("/api/qso ") && body.contains("DL9BAD") => (
+                400,
+                r#"{"status":"abort","messages":["","QSO refused.<br>"]}"#.into(),
+            ),
+            l if l.contains("/api/qso ") => (201, r#"{"status":"created","adif_count":1}"#.into()),
+            _ => (200, "{}".into()),
+        })
+        .await;
+        let (ctx, store) = start("sent", url);
+        let w = ask(&ctx, |r| Ask::Log(Box::new(typed("b", "dl1abc")), r))
+            .await
+            .unwrap();
+        assert_eq!((w.call.as_str(), w.band.as_str()), ("DL1ABC", "20m"));
+        let body = loop {
+            let (line, _, body) = next(&mut reqs).await;
+            if line.starts_with("POST /index.php/api/qso ") {
+                break body;
+            }
+        };
+        let j: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            (&j["key"], &j["station_profile_id"]),
+            (&"v1key".into(), &7.into())
+        );
+        assert!(j["string"].as_str().unwrap().contains("<CALL:6>DL1ABC"));
+        until(|| store.all().unwrap().is_empty()).await;
+
+        // One that Wavelog refuses stays, with the reason.
+        ask(&ctx, |r| Ask::Log(Box::new(typed("b", "DL9BAD")), r))
+            .await
+            .unwrap();
+        until(|| store.all().unwrap().iter().any(|w| w.refused)).await;
+        assert_eq!(store.all().unwrap()[0].why, "QSO refused.");
+        // Nothing is stored that can't be logged.
+        assert!(ask(&ctx, |r| Ask::Log(Box::new(typed("b", "?")), r))
+            .await
+            .is_err());
+        assert!(ask(&ctx, |r| Ask::Log(Box::new(typed("x", "DL1ABC")), r))
+            .await
+            .is_err());
+        assert_eq!(store.all().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn qsos_wait_for_wavelog_and_survive_a_restart() {
+        // Nobody listens there.
+        let (ctx, store) = start("waits", "http://127.0.0.1:9".into());
+        ask(&ctx, |r| Ask::Log(Box::new(typed("a", "DL1ABC")), r))
+            .await
+            .unwrap();
+        until(|| store.all().unwrap()[0].why.contains("can't be reached")).await;
+        assert!(!store.all().unwrap()[0].refused);
+        drop(ctx);
+
+        let (url, mut reqs) = wavelog_that(|line, _| match line {
+            l if l.contains("/api/v2/qso ") => {
+                (201, r#"{"data":{"imported":1,"skipped":0}}"#.into())
+            }
+            _ => (200, "{}".into()),
+        })
+        .await;
+        let mut c = cfg("unused", url, "off".into());
+        c.qsos = store.clone();
+        let _ctx = start_again(c);
+        loop {
+            let (line, auth, body) = next(&mut reqs).await;
+            if line.starts_with("POST /index.php/api/v2/qso ") {
+                assert_eq!(auth, "Bearer wl2_aaa");
+                assert!(body.contains("DL1ABC"));
+                break;
+            }
+        }
+        until(|| store.all().unwrap().is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn stations_and_lookups_come_from_wavelog() {
+        let (url, _reqs) = wavelog_that(|line, body| match line {
+            l if l.contains("/api/v2/station ") => (
+                200,
+                r#"{"data":[{"id":7,"name":"Home","callsign":"DK1XX","active":true},{"id":8,"name":"Hut"}]}"#.into(),
+            ),
+            l if l.contains("/api/station_info/v1key ") => (401, r#"{"reason":"no"}"#.into()),
+            l if l.contains("/api/private_lookup ") => {
+                assert!(body.contains(r#""band":"20m""#) && body.contains(r#""mode":"SSB""#));
+                (200, r#"{"callsign":"DL1ABC","dxcc":"GERMANY","call_worked":true}"#.into())
+            }
+            _ => (404, "".into()),
+        })
+        .await;
+        let (ctx, _store) = start("asks", url);
+        let all = ask(&ctx, Ask::Stations).await.unwrap();
+        assert_eq!(all[0].stations.len(), 2);
+        assert!(all[1].stations.is_empty() && all[1].problem.contains("API key"));
+        let look = |account: &str, reply| Ask::Lookup {
+            account: account.into(),
+            radio: "rig".into(),
+            mode: String::new(),
+            call: "dl1abc".into(),
+            callbook: false,
+            reply,
+        };
+        let k = ask(&ctx, |r| look("b", r)).await.unwrap();
+        assert!(k.worked && k.country == "GERMANY");
+        assert!(ask(&ctx, |r| look("a", r)).await.is_err());
     }
 }
