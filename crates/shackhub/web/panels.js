@@ -46,6 +46,9 @@ const panels = (() => {
   // A button with its own condition for the light, e.g. lit while on 40 m.
   const hasLight = (panel, control) => (panel.feedback || []).some((f) =>
     f.output.control === control && f.output.led && f.output.led.on_when);
+  // The key a control sets, or else the one it shows.
+  const keyShown = (maps, feedback, control) => maps[0]?.action?.set?.key
+    ?? (feedback || []).find((f) => f.output.control === control && f.key)?.key ?? "";
   const transmits = (maps) => /\.tx\.(ptt|tune)"/.test(JSON.stringify(maps.map((m) => m.action ?? m)));
 
   // ---------------------------------------------------------- the screen
@@ -592,6 +595,225 @@ const panels = (() => {
     };
   }
 
+  // ---------------------------------------------------------- spectrum
+  // Connections that bring rows, one per control. They outlast redrawing the
+  // panel, but not looking away from it.
+  const feeds = new Map(); // control -> { path, ws, seen, view, row, text }
+  const spectra = new Set();
+  function feed(id, path) {
+    let f = feeds.get(id);
+    if (f && f.path !== path) { f.ws.close(); f = null; }
+    if (!f) {
+      const url = new URL(path, document.baseURI);
+      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      const mine = f = { path, ws, ask() { if (ws.readyState === 1 && this.view) ws.send(this.view); } };
+      ws.onopen = () => mine.ask();
+      ws.onmessage = (e) => { if (typeof e.data === "string") mine.text?.(e.data); else mine.row?.(e.data); };
+      // Tried again by the clock below, not at once.
+      ws.onclose = () => setTimeout(() => { if (feeds.get(id) === mine) feeds.delete(id); }, 1500);
+      feeds.set(id, f);
+    }
+    f.seen = Date.now();
+    return f;
+  }
+  setInterval(() => {
+    for (const s of spectra) {
+      if (s.el.isConnected) s.drawn = true;
+      else if (s.drawn) { spectra.delete(s); continue; }
+      if (online && !document.hidden && s.el.offsetParent) s.tick();
+    }
+    for (const [id, f] of feeds) if (Date.now() - f.seen > 2500) { f.ws.close(); feeds.delete(id); }
+  }, 500);
+
+  // The signals around the radio's frequency, and how they were. Click to
+  // tune.
+  const zooms = {}; // control -> span in Hz, 0 = everything
+  function spectrum(id, c, ctx) {
+    const works = ctx.enabled && ctx.maps.length > 0;
+    const e = el("div", "pc pc-spectrum" + (works ? " works" : ""));
+    const head = el("div", "pc-head"), value = el("span", "pc-value"), says = el("p", "pc-empty", "Waiting for the radio's signal");
+    const zoomed = el("span", "pc-says"), tools = el("span", "pc-zoom");
+    const box = el("div", "pc-scope"), line = el("canvas"), fall = el("canvas"), band = el("i"), needle = el("b"), marks = el("div", "pc-ticks");
+    const out = el("button", "small", "−"), into = el("button", "small", "+");
+    for (const [b, t, n] of [[out, "Show more", 1], [into, "Show less, but larger", -1]]) {
+      b.type = "button"; b.title = t; b.setAttribute("aria-label", t);
+      b.addEventListener("click", () => zoom(n));
+    }
+    tools.append(zoomed, out, into);
+    head.append(el("span", "pc-label", c.label ?? id), value, tools);
+    box.append(line, fall, band, needle, says);
+    e.append(head, box, marks);
+    const key = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "");
+    const rx = () => key().match(/^radio\.([^.]+)\.rx(\d)\./);
+    const mhz = (hz, d) => (hz / 1e6).toFixed(d);
+    let at, view = null, full = null, smooth = null, floor = null, top = null, hover = null, colors = null, from = "", center;
+
+    const span = () => zooms[id] ?? 0;
+    function zoom(n) {
+      const all = full ? full[1] - full[0] : 192000, now = span() || all;
+      const next = n < 0 ? now / 2 : now * 2;
+      zooms[id] = next >= all ? 0 : Math.max(2000, next);
+      center = at;
+      ask();
+    }
+    // Keep the picture still while the frequency is well inside of it.
+    function ask() {
+      const f = feeds.get(id);
+      if (!f) return;
+      const w = span();
+      if (at !== undefined && (center === undefined || Math.abs(at - center) > w * 0.4)) center = at;
+      const bins = Math.max(16, Math.min(2048, Math.round(box.clientWidth * Math.min(devicePixelRatio || 1, 2))));
+      const v = JSON.stringify({ center: center ?? 0, span: w, bins, mirror: !!c.mirror });
+      if (v !== f.view) { f.view = v; f.ask(); }
+    }
+    // Colors of the waterfall, from the stylesheet: --fall-0 (nothing) to
+    // --fall-4 (strong).
+    function palette() {
+      const s = getComputedStyle(e), g = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const run = g.createLinearGradient(0, 0, 256, 0);
+      for (let i = 0; i < 5; i++) run.addColorStop(i / 4, s.getPropertyValue("--fall-" + i).trim() || ["#000", "#124", "#28c", "#fd4", "#f42"][i]);
+      g.canvas.width = 256; g.canvas.height = 1;
+      g.fillStyle = run;
+      g.fillRect(0, 0, 256, 1);
+      colors = new Uint32Array(g.getImageData(0, 0, 256, 1).data.buffer);
+    }
+    const part = (hz) => ((hz - view[0]) / (view[1] - view[0])) * 100;
+    function marker() {
+      const on = view && at !== undefined;
+      needle.classList.toggle("hidden", !on || at < view[0] || at > view[1]);
+      band.classList.toggle("hidden", !on);
+      if (!on) return;
+      needle.style.left = part(at) + "%";
+      const r = rx(), lim = (k) => Number(app.state.get(`${r?.[0]}filter.${k}`));
+      const a = Math.max(0, Math.min(100, part(at + lim("low")))), b = Math.max(0, Math.min(100, part(at + lim("high"))));
+      band.classList.toggle("hidden", !(b > a));
+      band.style.left = a + "%";
+      band.style.width = b - a + "%";
+    }
+    function scale() {
+      marks.textContent = "";
+      if (!view) return;
+      const w = view[1] - view[0], raw = w / Math.max(2, box.clientWidth / 90), ten = 10 ** Math.floor(Math.log10(raw));
+      const step = ten * [1, 2, 5, 10].find((k) => k * ten >= raw), digits = Math.max(0, Math.min(6, 6 - Math.floor(Math.log10(step))));
+      for (let hz = Math.ceil(view[0] / step) * step; hz <= view[1]; hz += step) {
+        const t = el("span", "", mhz(hz, Math.max(2, digits))), p = part(hz);
+        if (p < 4 || p > 96) continue;
+        t.style.left = p + "%";
+        marks.append(t);
+      }
+      zoomed.textContent = `${+(w / 1000).toFixed(1)} kHz`;
+      into.disabled = w <= 2000;
+      out.disabled = !!full && w >= full[1] - full[0];
+    }
+    const fits = (cv, w, h) => { if (cv.width === w && cv.height === h) return false; cv.width = w; cv.height = h; return true; };
+    function row(data) {
+      const [a, b, lo, hi] = new Float64Array(data, 0, 4), bins = new Uint8Array(data, 32), n = bins.length;
+      full = [lo, hi];
+      says.classList.add("hidden");
+      const ratio = Math.min(devicePixelRatio || 1, 2), height = Math.max(1, Math.round(fall.clientHeight * ratio)), g = fall.getContext("2d");
+      const moved = !view || view[0] !== a || view[1] !== b, fresh = fall.width !== n || fall.height !== height;
+      if (moved || fresh) {
+        // Take the past along to where it belongs now.
+        const old = document.createElement("canvas"), was = view;
+        if (was && fall.width && fall.height) { old.width = fall.width; old.height = fall.height; old.getContext("2d").drawImage(fall, 0, 0); }
+        if (!fits(fall, n, height)) g.clearRect(0, 0, n, height);
+        if (old.width && was) {
+          const per = n / (b - a);
+          g.drawImage(old, 0, 0, old.width, old.height, (was[0] - a) * per, 0, (was[1] - was[0]) * per, old.height);
+        }
+        view = [a, b];
+        smooth = null;
+        scale();
+        marker();
+      }
+      if (!smooth) smooth = Float32Array.from(bins);
+      else for (let i = 0; i < n; i++) smooth[i] += (bins[i] - smooth[i]) * 0.4;
+      // Noise in the dark, the strongest signals near the top; both slowly.
+      const sorted = Uint8Array.from(bins).sort(), low = sorted[n * 0.3 | 0], high = Math.max(low + 55, sorted[n - 1] + 6);
+      const first = floor === null;
+      floor = first ? low : floor + (low - floor) * 0.05;
+      top = first ? high : top + (high - top) * (high > top ? 0.3 : 0.02);
+      if (!colors) palette();
+      const down = Math.max(1, Math.round(ratio)), img = g.createImageData(n, down), px = new Uint32Array(img.data.buffer);
+      for (let i = 0; i < n; i++) {
+        const v = colors[Math.max(0, Math.min(255, ((bins[i] - floor + 2) / (top - floor) * 255) | 0))];
+        for (let y = 0; y < down; y++) px[y * n + i] = v;
+      }
+      g.drawImage(fall, 0, 0, n, height - down, 0, down, n, height - down);
+      g.putImageData(img, 0, 0);
+
+      const h = Math.max(1, Math.round(line.clientHeight * ratio)), l = line.getContext("2d");
+      if (!fits(line, n, h)) l.clearRect(0, 0, n, h);
+      const y = (v) => h - 2 - Math.max(0, Math.min(1, (v - floor + 6) / (top - floor + 6))) * (h - 6);
+      l.beginPath();
+      for (let i = 0; i < n; i++) l.lineTo(i + 0.5, y(smooth[i]));
+      l.strokeStyle = getComputedStyle(line).color;
+      l.lineWidth = ratio;
+      l.stroke();
+      l.lineTo(n, h); l.lineTo(0, h);
+      l.globalAlpha = 0.18; l.fillStyle = l.strokeStyle; l.fill(); l.globalAlpha = 1;
+    }
+    function text(t) {
+      says.textContent = t;
+      says.classList.toggle("hidden", !t);
+      if (!t) return;
+      view = full = smooth = floor = top = null;
+      line.width = line.width; fall.width = fall.width;
+      marker(); scale();
+    }
+    // As round as the pixels allow.
+    const under = (ev) => {
+      const r = box.getBoundingClientRect(), per = (view[1] - view[0]) / r.width;
+      const step = [10, 50, 100, 500, 1000, 5000].find((s) => s >= per) ?? 10000;
+      return Math.round((view[0] + (ev.clientX - r.left) * per) / step) * step;
+    };
+    const say = () => { value.textContent = hover !== null ? `${mhz(hover, 5)} MHz` : ""; };
+    box.addEventListener("pointermove", (ev) => { hover = view && ev.pointerType === "mouse" ? under(ev) : null; say(); });
+    box.addEventListener("pointerleave", () => { hover = null; say(); });
+    if (works) {
+      const tune = (hz) => input(id, { choose: String(Math.round(hz)) });
+      box.addEventListener("click", (ev) => { if (view) tune(under(ev)); });
+      box.tabIndex = 0;
+      box.setAttribute("role", "slider");
+      box.setAttribute("aria-label", (c.label ?? id) + ": tune with the arrow keys");
+      box.addEventListener("keydown", (ev) => {
+        const n = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+        if (ev.key === "+" || ev.key === "-") { ev.preventDefault(); zoom(ev.key === "+" ? -1 : 1); }
+        if (!n || at === undefined) return;
+        ev.preventDefault();
+        tune(Math.round(at / 100 + n) * 100);
+      });
+    }
+    const self = {
+      el: e,
+      show(s) {
+        const was = at;
+        at = typeof s.value === "number" ? s.value : undefined;
+        if (at === was) return;
+        box.setAttribute("aria-valuetext", at === undefined ? "" : mhz(at, 5) + " MHz");
+        ask();
+        marker();
+      },
+      watches: (k) => k.startsWith("var.") || k.includes(".filter."),
+      again: marker,
+      tick() {
+        const r = rx();
+        if (!r) return text("Choose which radio this shows");
+        const path = `api/spectrum/${encodeURIComponent(r[1])}/${r[2]}`;
+        if (from && from !== path) { center = undefined; text("Waiting for the radio's signal"); }
+        from = path;
+        const f = feed(id, path);
+        f.row = row;
+        f.text = text;
+        ask();
+      },
+    };
+    spectra.add(self);
+    return self;
+  }
+
   // Stored frequencies: click one to go there, store where the radio is.
   function memories(id, c, ctx) {
     const e = el("div", "pc pc-memories");
@@ -892,7 +1114,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, rotator, antenna_switch: antennaSwitch, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // A control can have a key of its own (`hotkey`). It works while the panel
@@ -1045,13 +1267,13 @@ const panels = (() => {
       const place = layout.controls[id];
       if (!place) continue; // not on this screen
       const maps = mapped(panel, id);
-      const ctx = { maps, light: hasLight(panel, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
+      const ctx = { maps, light: hasLight(panel, id), key: keyShown(maps, panel.feedback, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
       const v = KINDS[c.type](id, { ...c, size: place.size }, ctx);
       v.color = c.color;
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories", "rotator", "antenna_switch"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (v.el.tagName === "BUTTON") v.el.disabled = true;
@@ -1092,7 +1314,7 @@ const panels = (() => {
     },
     // For the editor: draw a control that does nothing, and take over the grid.
     build(id, c, maps, feedback, kind, columns) {
-      return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), cell: cellOf(kind, columns), enabled: true });
+      return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), key: keyShown(maps, feedback, id), cell: cellOf(kind, columns), enabled: true });
     },
     layoutOf,
     only,

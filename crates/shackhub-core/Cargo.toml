@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+rustfft = "6.4"
 regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde.workspace = true

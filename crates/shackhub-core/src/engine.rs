@@ -492,6 +492,9 @@ impl Engine {
         };
         match c.kind {
             PanelControlType::BandMap => choice.parse().is_ok_and(|hz| !band_of(hz).is_empty()),
+            PanelControlType::Spectrum => choice
+                .parse()
+                .is_ok_and(|hz: f64| (10_000.0..=300e9).contains(&hz)),
             PanelControlType::Memories => self.profile.memories.contains_key(choice),
             PanelControlType::Rotator => {
                 choice == "stop"

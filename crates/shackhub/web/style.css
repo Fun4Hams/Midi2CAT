@@ -296,6 +296,20 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-ticks span { position: absolute; transform: translateX(-50%); font: 11px var(--mono); color: var(--muted); }
 .pc-ticks .first { transform: none; } .pc-ticks .last { transform: translateX(-100%); }
 .pc-bandmap.unknown .pc-band, .pc-bandmap.unknown .pc-ticks { display: none; }
+.pc-spectrum { padding: 8px 10px; gap: 4px; --fall-0: #05070d; --fall-1: #12305e; --fall-2: #2b8fc4; --fall-3: #ffd84a; --fall-4: #ff5a3c; }
+.pc-spectrum .pc-head { align-items: center; padding: 0 4px; }
+.pc-spectrum .pc-value { flex: 1; font-weight: 400; color: var(--muted); }
+.pc-zoom { display: flex; gap: 6px; align-items: center; }
+.pc-zoom button { min-width: 34px; padding: 4px 8px; }
+.pc-scope { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 7px; background: #05070d; }
+.pc-scope canvas { display: block; width: 100%; min-height: 0; flex: 3 1 0; }
+.pc-scope canvas:first-child { flex-grow: 2; color: var(--c); }
+.pc-scope b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--bad); pointer-events: none; }
+.pc-scope i { position: absolute; top: 0; bottom: 0; background: #ffffff22; pointer-events: none; }
+.pc-scope .hidden { display: none; }
+.pc-scope .pc-empty { position: absolute; inset: 0; margin: 0; padding: 10px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
+.pc-scope .pc-empty.hidden { display: none; }
+.pc-spectrum.works .pc-scope { cursor: crosshair; touch-action: manipulation; }
 .pc-memories { justify-content: flex-start; gap: 6px; padding: 8px 10px; }
 .pc-memories .pc-head { align-items: center; padding: 0 4px; }
 .pc-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
@@ -338,8 +352,8 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-matrix button.taken, .pc-matrix button.held { opacity: .35; }
 .pc-matrix button.taken::after { width: 14px; height: 2px; border-radius: 0; background: var(--muted); box-shadow: none; }
 .pe-rig { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
-.pe-check { display: flex; align-items: center; gap: 6px; }
-.pe-check input { width: auto; }
+.panel-sheet .pe-check { flex-direction: row; align-items: flex-start; gap: 6px; }
+.pe-check input { flex: none; width: auto; margin: 2px 0 0; }
 .pc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pc-memories .bad { color: var(--bad); }
 .pc-button { position: relative; }

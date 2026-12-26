@@ -391,6 +391,8 @@ pub enum PanelControlType {
     Selector,
     /// The band with its segments and the radio's place in it.
     BandMap,
+    /// Spectrum and waterfall of a radio connected over TCI.
+    Spectrum,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -416,7 +418,7 @@ impl PanelControlType {
             Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
             Self::Fader => matches!(c, Control::Absolute { .. }),
             Self::Frequency => matches!(c, Control::Relative { .. }),
-            Self::Selector | Self::BandMap | Self::Memories | Self::Rotator => {
+            Self::Selector | Self::BandMap | Self::Spectrum | Self::Memories | Self::Rotator => {
                 matches!(c, Control::Choice {})
             }
             Self::Display | Self::Led | Self::Meter | Self::AnalogMeter | Self::AntennaSwitch => {
@@ -481,6 +483,9 @@ pub struct PanelControl {
     /// Antenna switches: an antenna may go to several radios at once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
+    /// Spectrum: the radio sends the frequencies the wrong way round.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
 }
 
 /// One radio port of an antenna switch.
