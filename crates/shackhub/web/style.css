@@ -134,6 +134,8 @@ table.state td.val input { width: 100%; font: 12px var(--mono); }
 .detected b { color: var(--accent); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px 18px; align-items: end; }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+/* Never squeezed by a long label. */
+input[type=checkbox] { flex: none; width: 18px; height: 18px; min-width: 18px; margin: 0; accent-color: var(--accent); }
 .form-grid label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
 .form-grid .pair { display: flex; gap: 6px; align-items: center; color: var(--muted); }
 .form-grid .pair input, .form-grid .pair select { flex: 1; }
@@ -355,7 +357,7 @@ dialog.voice p { min-height: 20px; margin: 14px 0; }
 .q-also { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .q-also:empty { display: none; }
 .q-also label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; min-height: 24px; }
-.q-also input { width: auto; }
+.q-also input { width: 18px; min-width: 18px; padding: 0; }
 .pc-spotting { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
 .pc-spotting .q-rows .q-call { grid-column: span 5; }
 .pc-spotting .q-text { grid-column: span 7; }
