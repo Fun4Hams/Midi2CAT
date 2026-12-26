@@ -633,11 +633,17 @@ pub enum Endpoint {
     /// in `shackhub_core::logger`. `listen` is one address or a list; the
     /// default takes N1MM's broadcasts (12060) and rotor commands (12040).
     /// `my_locator` (e.g. JN58td) gives `last.bearing` / `entry.bearing`.
+    /// `listen: off` receives nothing. With `send_to` (`host:port`), a panel's `log_qso` control can send
+    /// QSOs to a logging program there.
     Logger {
         #[serde(default = "default_logger_listen")]
         listen: Surfaces,
         #[serde(default)]
         my_locator: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        send_to: Option<String>,
+        #[serde(default, skip_serializing_if = "LogFormat::is_n1mm")]
+        send_as: LogFormat,
     },
     /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
     /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,
@@ -878,6 +884,24 @@ pub struct WavelogRadio {
     /// Output power in W, as a formula, e.g. `= {radio.ftx1.tx.power}`.
     #[serde(default)]
     pub power: Option<String>,
+}
+
+/// How a logging program wants its QSOs, always over UDP.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// N1MM Logger+'s "Log" command around an ADIF record.
+    #[default]
+    N1mm,
+    /// The ADIF record alone, as WSJT-X's "N1MM Logger+ Broadcasts":
+    /// Log4OM, HRD Logbook and others.
+    Adif,
+}
+
+impl LogFormat {
+    fn is_n1mm(&self) -> bool {
+        *self == Self::N1mm
+    }
 }
 
 fn default_logger_listen() -> Surfaces {

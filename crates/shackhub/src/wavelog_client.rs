@@ -507,6 +507,13 @@ fn answer(
     }
 }
 
+/// Seconds since 1970.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 fn store_qso(
     q: NewQso,
     cfg: &Config,
@@ -516,12 +523,12 @@ fn store_qso(
     if !cfg.accounts.contains_key(&q.account) {
         return Err(format!("There is no Wavelog account “{}”", q.account));
     }
+    if q.station == 0 {
+        return Err("Choose the station location".into());
+    }
     let (st, mode) = status_of(cfg, &q.radio, state)
         .ok_or_else(|| format!("“{}” has not reported its frequency yet", q.radio))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let w = qso::build(&q, Store::new_id(), &log.name, &st, &mode, now)?;
+    let w = qso::build(&q, Store::new_id(), &log.name, &st, &mode, unix_now())?;
     log.store.change(|l| l.push(w.clone()))?;
     // Someone is waiting to see it go.
     log.pause.remove(&w.account);

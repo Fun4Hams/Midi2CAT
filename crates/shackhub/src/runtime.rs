@@ -343,7 +343,9 @@ impl Generation {
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
-                Endpoint::Logger { listen, my_locator } => tokio::spawn(crate::logger_client::run(
+                Endpoint::Logger {
+                    listen, my_locator, ..
+                } => tokio::spawn(crate::logger_client::run(
                     name, listen.0, my_locator, rx, ev,
                 )),
                 Endpoint::Wavelog {

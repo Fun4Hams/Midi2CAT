@@ -345,7 +345,11 @@ dialog.voice p { min-height: 20px; margin: 14px 0; }
 .q-rows .q-grid { grid-column: span 3; }
 .q-rows .q-grid input { text-transform: uppercase; }
 .q-rows .q-place { grid-column: span 5; }
-.q-rows .q-comment { grid-column: 1 / -1; }
+.q-rows .q-comment, .q-also { grid-column: 1 / -1; }
+.q-also { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.q-also:empty { display: none; }
+.q-also label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; min-height: 24px; }
+.q-also input { width: auto; }
 .pc-qso .pc-says { flex: 1 0 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; }
 .pc-qso .bad, .q-list .bad { color: var(--bad); }
 .pc-qso .pc-actions button, .pc-qso .pc-actions a { padding: 5px 12px; font-size: 14px; }

@@ -28,7 +28,8 @@
 //! - `POST /api/endpoints/test`     connect to an endpoint once and read the frequency
 //! - `GET  /api/starters`           ready-made mappings (from the examples)
 //! - `POST /api/starters/{id}`      add them for `{surface, endpoint}`
-//! - `POST /api/qsos/{endpoint}`   log a QSO to Wavelog (see `shackhub_core::qso::NewQso`)
+//! - `POST /api/qsos/{endpoint}`   log a QSO to Wavelog, or send it to the program of a logger
+//!   endpoint (see `shackhub_core::qso::NewQso`)
 //! - `GET  /api/qsos/{endpoint}/stations` the station locations of its accounts
 //! - `GET  /api/qsos/{endpoint}/lookup?account=&radio=&mode=&call=&callbook=` what Wavelog knows
 //! - `GET  /api/qsos`               QSOs that are not in Wavelog yet
@@ -53,12 +54,14 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::Extension;
 use axum::{Json, Router};
-use shackhub_core::config::{Endpoint, Feedback, Mapping, Memory, Profile, Role, Surface, User};
+use shackhub_core::config::{
+    Endpoint, Feedback, LogFormat, Mapping, Memory, Profile, Role, Surface, User,
+};
 use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
 use shackhub_core::panel_edit::{self, PanelDoc};
 use shackhub_core::profile_edit;
-use shackhub_core::qso::NewQso;
+use shackhub_core::qso::{self, NewQso, Waiting};
 use shackhub_core::state::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -809,12 +812,62 @@ fn json_or_why<T: serde::Serialize>(r: Result<T, String>) -> Response {
     }
 }
 
+/// Into Wavelog, or to another logging program if the endpoint is a logger.
 async fn log_qso(
     State(api): State<Api>,
     Path(endpoint): Path<String>,
     Json(q): Json<NewQso>,
 ) -> Response {
+    let profile = api
+        .read_profile()
+        .and_then(|t| Profile::from_yaml(&t).map_err(|e| e.to_string()));
+    match profile {
+        Err(e) => return json_or_why::<()>(Err(e)),
+        Ok(p) => {
+            if let Some(Endpoint::Logger {
+                send_to, send_as, ..
+            }) = p.endpoints.get(&endpoint)
+            {
+                let to = send_to.as_deref().filter(|_| p.is_enabled(&endpoint));
+                return json_or_why(send_to_logger(&api, &endpoint, to, *send_as, q).await);
+            }
+        }
+    }
     json_or_why(api.wavelog(&endpoint, |r| Ask::Log(Box::new(q), r)).await)
+}
+
+async fn send_to_logger(
+    api: &Api,
+    name: &str,
+    to: Option<&str>,
+    format: LogFormat,
+    q: NewQso,
+) -> Result<Waiting, String> {
+    let to = to.ok_or_else(|| format!("“{name}” has no address to send QSOs to, or is off"))?;
+    let q = NewQso { station: 0, ..q };
+    let state = api
+        .ask(ApiRequest::GetState)
+        .await
+        .map_err(|_| "ShackHub is not running".to_string())?;
+    let status = shackhub_core::wavelog::status_from(&q.radio, |k| state.get(k).cloned(), None)
+        .ok_or_else(|| format!("“{}” has not reported its frequency yet", q.radio))?;
+    let mode = state.get(&format!("radio.{}.rx1.mode", q.radio));
+    let mode = mode.map(|m| m.to_string()).unwrap_or_default();
+    let now = crate::wavelog_client::unix_now();
+    let w = qso::build(
+        &q,
+        crate::qso_store::Store::new_id(),
+        name,
+        &status,
+        &mode,
+        now,
+    )?;
+    crate::logger_client::send_qso(to, &qso::datagram(format, &w)).await?;
+    api.hub.log(&format!(
+        "{name}: QSO sent to {to}: {} {} {}",
+        w.call, w.band, w.mode
+    ));
+    Ok(w)
 }
 
 async fn qso_stations(State(api): State<Api>, Path(endpoint): Path<String>) -> Response {

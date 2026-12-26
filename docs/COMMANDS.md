@@ -269,9 +269,11 @@ no connection to the broker commands are dropped, not sent later.
 
 ## Contest loggers (`kind: logger`)
 
-N1MM Logger+ / DXLog.net XML broadcasts over UDP, read only. `listen` is one
+N1MM Logger+ / DXLog.net XML broadcasts over UDP; its keys are read only. `listen` is one
 address or a list (default `0.0.0.0:12060` for the broadcasts and
-`0.0.0.0:12040` for N1MM Rotor). `my_locator` gives the bearings.
+`0.0.0.0:12040` for N1MM Rotor). `my_locator` gives the bearings. `send_to`
+(`host:port`) and `send_as` (`n1mm` or `adif`) let a panel's `log_qso` control
+send QSOs to the program.
 
 | Key | From | Notes |
 |---|---|---|
