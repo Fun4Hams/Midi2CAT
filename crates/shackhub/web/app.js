@@ -883,6 +883,7 @@ function buildMapping() {
       if (num(f.min.value) !== undefined) action.step.min = num(f.min.value);
       if (num(f.max.value) !== undefined) action.step.max = num(f.max.value);
       if (f.accel.checked) action.step.acceleration = {};
+      if (f.follow_step.checked) action.step.min_from = STEP_KEY;
       break;
     }
     case "cycle": action = { cycle: { key, values: f.values.value.split(",").map((s) => s.trim()).filter(Boolean) } }; break;
@@ -993,6 +994,7 @@ function formable(m) {
   if (k === "script") return false;
   if (k === "step") {
     if (typeof v.base !== "number" || v.mode_key || v.snap) return false;
+    if (v.min_from && v.min_from !== STEP_KEY) return false;
     if (v.acceleration && !same(v.acceleration, ACCEL_DEFAULT) && Object.keys(v.acceleration).length) return false;
   }
   return true;
@@ -1051,7 +1053,7 @@ function editMapping(name) {
     case "step":
       f.key.value = v.key; f.step.value = v.base;
       f.min.value = v.min ?? ""; f.max.value = v.max ?? "";
-      f.accel.checked = !!v.acceleration; break;
+      f.accel.checked = !!v.acceleration; f.follow_step.checked = !!v.min_from; break;
     case "cycle": f.key.value = v.key; f.values.value = v.values.join(", "); break;
     case "raw": f.endpoint.value = v.endpoint; f.command.value = v.command; break;
     case "mqtt_publish": f.endpoint.value = v.endpoint; f.topic.value = v.topic; f.payload.value = v.payload; f.retain.checked = !!v.retain; break;
@@ -1191,6 +1193,8 @@ const RADIO_TYPES = {
   rigctld_server: { label: "CAT proxy: serve rigctld to WSJT-X, Log4OM, fldigi, …", kind: "rigctld_server", name: "cat_proxy" },
 };
 const RADIO_KINDS = ["tci", "rigctld", "kenwood", "icom"];
+// The tuning step chosen with a panel's "Step size" control.
+const STEP_KEY = "var.step";
 
 // The first port from 4532 no other CAT proxy or local rigctld uses.
 function proxyPort(name) {
