@@ -121,7 +121,7 @@ const panelEditor = (() => {
     const whole = logged.length === radios().length;
     for (const r of whole && logged.length ? [R] : logged.map((r) => "radio." + r)) {
       const more = whole || logged.length < 2 ? "" : ` ${r.slice(6)}`;
-      ready.push(["Log QSO" + more, { type: "log_qso", size: [6, 4], label: "Log QSO" + more }, null, { key: `${r}.rx1.vfo.a.freq` }]);
+      ready.push(["Log QSO" + more, { type: "log_qso", size: [6, 5], label: "Log QSO" + more }, null, { key: `${r}.rx1.vfo.a.freq` }]);
     }
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {

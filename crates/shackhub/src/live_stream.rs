@@ -116,6 +116,10 @@ pub type TciSource = (String, u32);
 pub trait TciReader<T>: Send {
     /// A text command.
     fn text(&mut self, _name: &str, _args: &str) {}
+    /// Called twice a second: a command to send, if something is missing.
+    fn ask(&mut self) -> Option<String> {
+        None
+    }
     /// A binary frame. False: it is not one of ours.
     fn frame(&mut self, frame: &[u8], feed: &Feed<TciSource, T>) -> bool;
 }
@@ -177,6 +181,9 @@ pub async fn run_tci<T, R>(
                         let end = async { while let Some(Ok(_)) = rx.next().await {} };
                         let _ = timeout(Duration::from_secs(1), end).await;
                         return;
+                    }
+                    if let Some(q) = reader.ask() {
+                        if tx.send(Message::text(q)).await.is_err() { break; }
                     }
                     let quiet = heard.elapsed() > Duration::from_secs(4);
                     if quiet {

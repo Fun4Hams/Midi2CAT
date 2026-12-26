@@ -350,6 +350,9 @@ rate the radio is set to, and computes 12 rows per second
 `/api/spectrum/{endpoint}/{receiver}` (any logged-in user), only the part and
 the resolution it shows; a slow page skips rows. `mirror: true` swaps left and
 right for a radio that sends I and Q the other way round.
+Where the signal data belongs (`dds`) comes from the connection for the
+controls too, as Thetis sends signal data ahead of messages. If there is no
+`dds` after a change of frequency, the radio is asked for it.
 
 An `audio` control plays the receive audio of the receiver in its feedback
 key (`radio.<name>.rx<n>.…`) in the browser; it needs no mapping. A TCI radio
