@@ -901,6 +901,7 @@ async fn starters() -> Json<serde_json::Value> {
                         Endpoint::AntennaSwitch(_) => "antenna_switch",
                         Endpoint::AntennaGenius { .. } => "antenna_genius",
                         Endpoint::Logger { .. } => "logger",
+                        Endpoint::DxCluster { .. } => "dx_cluster",
                         Endpoint::Wavelog { .. } => "wavelog",
                         Endpoint::RigctldServer { .. } => "rigctld_server",
                         _ => "http",
@@ -1139,6 +1140,7 @@ async fn ws_session(api: Api, mut socket: WebSocket, page: PanelPage) {
         "profile": profile,
         "logs": api.hub.recent_logs(),
         "panels": api.hub.panels(),
+        "spots": api.hub.spots_snapshot(),
     });
     if socket
         .send(Message::Text(hello.to_string().into()))

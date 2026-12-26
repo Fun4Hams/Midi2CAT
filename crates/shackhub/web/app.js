@@ -125,10 +125,14 @@ function onEvent(ev) {
       (ev.logs || []).forEach((l) => (typeof l === "string" ? miniLog(l) : miniLog(l.text, l.at)));
       renderStatus(); renderRadio(); renderMappings(); renderState(); updateKeyList(); fillEndpoints(); renderDevices(); fromProfile();
       renderSelector();
+      panels.spots(ev.spots || [], true);
       panels.hello(ev.panels || {});
       break;
     case "panel":
       panels.show(ev.panel, ev.control, ev.show);
+      break;
+    case "spots":
+      panels.spots(ev.spots);
       break;
     case "mic":
       panels.mic(ev);
@@ -217,7 +221,7 @@ function renderRadio() {
   radioTimer = setTimeout(() => {
     radioTimer = null;
     const radios = Object.entries(app.profile?.endpoints || {})
-      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "antenna_switch", "logger", "wavelog"].includes(e.kind))
+      .filter(([, e]) => ["tci", "rigctld", "kenwood", "icom", "rotctld", "antenna_genius", "antenna_switch", "logger", "dx_cluster", "wavelog"].includes(e.kind))
       .map(([n]) => n);
     const el = $("#radio-summary");
     if (!radios.length) { el.innerHTML = '<p class="muted">No radio endpoints.</p>'; return; }
@@ -271,6 +275,12 @@ function renderRadio() {
         const brg = g("entry.call") ? g("entry.bearing") : g("last.bearing");
         return `<div class="radio"><div class="rname">${esc(r)} · logger</div>
           <div class="freq">${call ? esc(call) + (brg !== undefined ? ` <span class="muted">${Math.round(brg)}°</span>` : "") : '<span class="muted">no QSO yet</span>'}</div><div class="tags">${tags.join("")}</div></div>`;
+      }
+      if (app.profile.endpoints[r].kind === "dx_cluster") {
+        const call = g("last.call"), by = g("last.spotter"), text = g("last.comment");
+        return `<div class="radio"><div class="rname">${esc(r)} · DX cluster</div>
+          <div class="freq">${call ? `${esc(call)} <span class="muted">${fmtFreq(g("last.freq"))}</span>` : '<span class="muted">no spot yet</span>'}</div>
+          ${call ? `<div class="muted">${esc([by && "de " + by, text].filter(Boolean).join(": "))}</div>` : ""}</div>`;
       }
       if (app.profile.endpoints[r].kind === "rotctld") {
         const az = g("rot.az"), el = g("rot.el"), taz = g("rot.target.az");
@@ -1190,6 +1200,7 @@ const RADIO_TYPES = {
   antenna_switch: { label: "Antenna switch over MQTT or HTTP (4x4 and others)", kind: "antenna_switch", name: "antennas" },
   antenna_genius: { label: "4O3A Antenna Genius (antenna switch)", kind: "antenna_genius", name: "antennas" },
   logger: { label: "N1MM Logger+ / DXLog.net (UDP broadcasts)", kind: "logger", name: "logger" },
+  dx_cluster: { label: "DX cluster (spots in the spectrum)", kind: "dx_cluster", name: "dxcluster" },
   wavelog: { label: "Wavelog (radio status and QSY)", kind: "wavelog", name: "wavelog" },
   mqtt: { label: "MQTT broker", kind: "mqtt", name: "mqtt" },
   http: { label: "HTTP service", kind: "http", name: "http" },
@@ -1272,6 +1283,7 @@ function endpointSummary(c, name) {
     case "antenna_switch": return [`Antenna switch ${(c.ports || []).length}x${(c.antennas || []).length}`, c.url];
     case "wavelog": return [label, `${c.url} · ${Object.keys(c.accounts || {}).length} account(s), ${Object.keys(c.radios || {}).length} radio(s)`];
     case "logger": return [label, "UDP " + [].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", ") + (c.my_locator ? `, ${c.my_locator}` : "")];
+    case "dx_cluster": return [label, `${c.address} as ${c.call}`];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
@@ -1459,6 +1471,16 @@ function openRadioForm(name, cfg) {
         <input name="listen" value="${esc([].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).join(", "))}"></label>
       <label data-t="logger">My locator (for bearings, optional)
         <input name="my_locator" value="${esc(c.my_locator || "")}" placeholder="JN58td" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?"></label>
+      <label data-t="dx_cluster">Address (host:port)
+        <input name="dx_address" value="${esc(c.kind === "dx_cluster" ? c.address : "")}" placeholder="cluster.example.org:7300"></label>
+      <label data-t="dx_cluster">Your callsign for the login
+        <input name="dx_call" value="${esc(c.kind === "dx_cluster" ? c.call : "")}" placeholder="DL1ABC-2" spellcheck="false" autocapitalize="characters"></label>
+      <label data-t="dx_cluster">Password (optional)
+        <input name="dx_password" type="password" autocomplete="new-password" value="${esc(c.kind === "dx_cluster" ? c.password || "" : "")}"></label>
+      <label data-t="dx_cluster">Show spots for (minutes)
+        <input name="dx_age" type="number" min="1" max="1440" value="${esc(c.max_age_min || 30)}"></label>
+      <label data-t="dx_cluster">Commands after the login, one per line (optional)
+        <textarea name="dx_commands" rows="2" spellcheck="false">${esc((c.kind === "dx_cluster" && c.commands || ["sh/dx 50"]).join("\n"))}</textarea></label>
       <label data-t="wavelog">Wavelog address
         <input name="wl_url" value="${esc(c.kind === "wavelog" ? c.url : "https://")}" placeholder="https://log.example.org"></label>
       <label data-t="wavelog">Accounts, one per line: <code>name = API key</code> (wl2_… for API v2)
@@ -1503,6 +1525,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="rotctld">Start Hamlib first, e.g. <code>rotctld -m &lt;model&gt; -r &lt;port&gt;</code>; it listens on port 4533. Map a knob or the jog wheel to <code>rot.target.az</code>, buttons to <code>rot.stop</code> or <code>rot.park</code>, and show <code>rot.az</code> on a display.</p>
       <p class="note" data-t="antenna_genius">The Antenna Genius listens on port 9007. To switch antennas with the band, add a sync rule from the radio's <code>rx1.band</code> to this switch's <code>port.a.band</code> in the profile (see Commands → keys); the Antenna Genius then picks the antennas you set up for that band.</p>
       <p class="note" data-t="logger">In N1MM+: Config → Configure Ports… → Broadcast Data: tick Radio, Contacts and Lookup and add this computer's address with port 12060; for the rotor, run N1MM Rotor with this computer on port 12040. The logger is read only. To turn the antenna to the station being logged, add a sync rule from this endpoint's <code>rotor.az</code> (or <code>entry.bearing</code>) to the rotator's <code>rot.target.az</code>.</p>
+      <p class="note" data-t="dx_cluster">Any telnet DX cluster (DXSpider, CC Cluster, AR-Cluster) or the Reverse Beacon Network. Its spots appear in the <b>Spectrum</b> of your panels; click one to tune to it. A cluster takes each callsign only once: if your logger is logged in there too, add a number here, such as <code>DL1ABC-2</code>. <code>sh/dx 50</code> fetches the latest spots at the start; filters go here too, in the cluster's own words. ShackHub never sends spots.</p>
       <p class="note" data-t="wavelog">Create the API key in Wavelog under your account → API keys: a v1 key needs <b>read+write</b>, a v2 key (wl2_…) needs the <b>radio:write</b> scope. Each radio shows up in Wavelog under its name. For QSY (clicking a spot tunes the radio), Wavelog's page in your browser calls <code>&lt;QSY address&gt;/&lt;radio&gt;</code>: with a v1 key ShackHub registers it itself; with a v2 key enter it in Wavelog's radio settings (shown as <code>cat_url</code> in the Commands state view). Which radio reports to which account can be switched on the Overview.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
@@ -1681,6 +1704,11 @@ function endpointFromForm(f) {
       const l = val("listen").split(/[\s,]+/).filter(Boolean);
       c.listen = l.length === 1 ? l[0] : l; c.my_locator = val("my_locator") || null; break;
     }
+    case "dx_cluster":
+      c.address = val("dx_address"); c.call = val("dx_call").toUpperCase(); c.password = f.dx_password.value || undefined;
+      c.max_age_min = Number(f.dx_age.value) || 30;
+      c.commands = f.dx_commands.value.split("\n").map((x) => x.trim()).filter(Boolean);
+      break;
     case "wavelog": {
       c.url = val("wl_url");
       c.accounts = {};

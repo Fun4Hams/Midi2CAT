@@ -90,6 +90,7 @@ An *endpoint* is anything that receives commands and/or provides state.
 | `mqtt`       | MQTT 3.1.1/5           | subscriptions           | antenna switch, rotator, amp, power |
 | `antenna_switch` | MQTT or HTTP(S)    | topic or polled path    | any antenna switch, by templates for topic, path and payload |
 | `http`       | HTTP(S)                | optional polling, JSON pointer | REST devices and services |
+| `dx_cluster` | TCP (telnet)           | pushed by the cluster   | spots for the spectrum, read only |
 | `internal`   | –                      | –                       | variables, layers, timers |
 
 Each radio endpoint translates between the **canonical radio parameters**
@@ -342,6 +343,12 @@ right for a radio that sends I and Q the other way round.
 Where the signal data belongs (`dds`) comes from the connection for the
 controls too, as Thetis sends signal data ahead of messages. If there is no
 `dds` after a change of frequency, the radio is asked for it.
+
+Spots from `dx_cluster` endpoints are not state: the hub keeps the latest one
+per cluster, call and band (at most 2000) and sends them to pages as `spots`
+events, all of them in `hello`. The page draws those in view and drops them
+after the cluster's `max_age_min`. `hide_spots: true` leaves them out of a
+spectrum.
 
 An `audio` control plays the receive audio of the receiver in its feedback
 key (`radio.<name>.rx<n>.…`) in the browser; it needs no mapping. A TCI radio

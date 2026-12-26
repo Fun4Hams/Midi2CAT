@@ -13,6 +13,7 @@ pub mod commands;
 pub mod config;
 pub mod curve;
 pub mod default_panel;
+pub mod dxcluster;
 pub mod encoder;
 pub mod engine;
 pub mod expr;

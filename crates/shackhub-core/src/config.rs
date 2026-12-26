@@ -506,6 +506,9 @@ pub struct PanelControl {
     /// Spectrum: the radio sends the frequencies the wrong way round.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirror: bool,
+    /// Spectrum: leave out the spots from DX clusters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_spots: bool,
     /// Audio and microphone: how the sound travels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codec: Option<SoundCodec>,
@@ -634,6 +637,24 @@ pub enum Endpoint {
         listen: Surfaces,
         #[serde(default)]
         my_locator: Option<String>,
+    },
+    /// DX cluster or Reverse Beacon Network over telnet (read only). Its
+    /// spots appear in the spectrum of web panels. Keys are listed in
+    /// `shackhub_core::dxcluster`.
+    DxCluster {
+        /// `host:port`
+        address: String,
+        /// The callsign to log in with. A cluster takes each one only once,
+        /// so next to a logger use another SSID, e.g. `DL1ABC-2`.
+        call: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<String>,
+        /// Sent after the login, e.g. filters.
+        #[serde(default = "default_cluster_commands")]
+        commands: Vec<String>,
+        /// Spots disappear after this many minutes.
+        #[serde(default = "default_spot_age")]
+        max_age_min: u32,
     },
     /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
     /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,
@@ -873,6 +894,14 @@ pub struct WavelogRadio {
     /// Output power in W, as a formula, e.g. `= {radio.ftx1.tx.power}`.
     #[serde(default)]
     pub power: Option<String>,
+}
+
+fn default_cluster_commands() -> Vec<String> {
+    vec!["sh/dx 50".into()]
+}
+
+fn default_spot_age() -> u32 {
+    30
 }
 
 fn default_logger_listen() -> Surfaces {
@@ -2030,6 +2059,17 @@ impl Profile {
                             p.name
                         ));
                     }
+                }
+            }
+        }
+        for (name, e) in &self.endpoints {
+            if let Endpoint::DxCluster { address, call, .. } = e {
+                if !crate::dxcluster::is_call(call) {
+                    errors.push(format!("endpoint {name}: call must be your callsign"));
+                }
+                let port = address.rsplit_once(':').map(|(_, p)| p.parse::<u16>());
+                if !matches!(port, Some(Ok(_))) {
+                    errors.push(format!("endpoint {name}: address must be host:port"));
                 }
             }
         }

@@ -36,6 +36,11 @@ pub enum Event {
     },
     /// An MQTT bridge (re)connected: publish the full state.
     BridgeUp(String),
+    /// New spots from a DX cluster.
+    Spots {
+        cluster: String,
+        spots: Vec<shackhub_core::dxcluster::Spot>,
+    },
     /// Protocol traffic, shown with `--verbose`.
     Traffic(String),
     Api(crate::api::ApiRequest),
@@ -254,6 +259,10 @@ impl Generation {
                 .map(|n| (n.clone(), "surface"))
                 .chain(profile.endpoints.keys().map(|n| (n.clone(), "endpoint"))),
         );
+        hub.keep_spots(|n| {
+            profile.is_enabled(n)
+                && matches!(profile.endpoints.get(n), Some(Endpoint::DxCluster { .. }))
+        });
         for name in &profile.disabled {
             let kind = if profile.surfaces.contains_key(name) {
                 "surface"
@@ -343,6 +352,24 @@ impl Generation {
                 )),
                 Endpoint::Logger { listen, my_locator } => tokio::spawn(crate::logger_client::run(
                     name, listen.0, my_locator, rx, ev,
+                )),
+                Endpoint::DxCluster {
+                    address,
+                    call,
+                    password,
+                    commands,
+                    max_age_min,
+                } => tokio::spawn(crate::dxcluster_client::run(
+                    name,
+                    crate::dxcluster_client::Config {
+                        address,
+                        call,
+                        password,
+                        commands,
+                        max_age_min,
+                    },
+                    rx,
+                    ev,
                 )),
                 Endpoint::Wavelog {
                     url,
@@ -704,6 +731,10 @@ async fn serve(
                         ctx.engine.handle_state(&key, value, now)
                     }
                     Event::Log(s) => { ctx.log(&s); Vec::new() }
+                    Event::Spots { cluster, spots } => {
+                        ctx.hub.spots(&cluster, spots);
+                        Vec::new()
+                    }
                     Event::Remote { endpoint, key, value } => {
                         if verbose {
                             crate::console::line(format!("MQTT {endpoint} set {key} = {value}"));

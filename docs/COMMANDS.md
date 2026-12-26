@@ -287,6 +287,17 @@ address or a list (default `0.0.0.0:12060` for the broadcasts and
 Bearings are great-circle bearings from `my_locator` to the station's
 locator (4, 6 or 8 characters), in whole degrees.
 
+## DX cluster (`kind: dx_cluster`)
+
+Spots from a telnet DX cluster or the Reverse Beacon Network, read only. Needs
+`address` (`host:port`) and `call`; `password`, `commands` (default `sh/dx 50`)
+and `max_age_min` (default 30) are optional.
+
+| Key | Notes |
+|---|---|
+| `last.call`, `last.freq`, `last.band` | the latest spot; the frequency in Hz |
+| `last.spotter`, `last.comment` | who sent it, and the text |
+
 ## Wavelog (`kind: wavelog`)
 
 Reports radios to Wavelog accounts and takes QSY requests. Keys of the
