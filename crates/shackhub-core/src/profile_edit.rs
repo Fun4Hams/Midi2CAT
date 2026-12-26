@@ -2,7 +2,7 @@
 //! Text edits of a profile file that keep the user's comments and layout:
 //! add a mapping (e.g. from MIDI-learn) or remove one by name.
 
-use crate::config::{Action, Feedback, Mapping, Profile};
+use crate::config::{Action, Feedback, Mapping, Memory, Profile};
 use serde_json::Value as Json;
 
 /// One mapping as a YAML list item in compact flow style:
@@ -269,6 +269,13 @@ fn map_entry_range(lines: &[&str], section: &str, name: &str) -> Option<(usize, 
         if t.starts_with('#') || t.starts_with('-') {
             return None;
         }
+        if t.starts_with('"') {
+            // The name itself may contain a colon.
+            return serde_json::Deserializer::from_str(t)
+                .into_iter::<String>()
+                .next()?
+                .ok();
+        }
         let (k, _) = t.split_once(':')?;
         Some(k.trim().trim_matches(['"', '\'']).to_string())
     };
@@ -442,11 +449,57 @@ pub fn check_listen(listen: &str) -> Result<(), String> {
 pub fn set_server_listen(text: &str, listen: &str) -> Result<String, String> {
     check_listen(listen)?;
     let line = format!("server: {{ listen: \"{}\" }}", listen.trim());
+    set_top_line(text, "server", line)
+}
+
+/// Set `iaru_region: 1`, 2 or 3.
+pub fn set_iaru_region(text: &str, region: u8) -> Result<String, String> {
+    set_top_line(text, "iaru_region", format!("iaru_region: {region}"))
+}
+
+/// Store a memory. `was` is the name it had before; without it the name
+/// must be new.
+pub fn set_memory(
+    text: &str,
+    was: Option<&str>,
+    name: &str,
+    memory: &Memory,
+) -> Result<String, String> {
+    memory.check(name)?;
+    let taken = Profile::from_yaml(text)
+        .map_err(|e| e.to_string())?
+        .memories
+        .contains_key(name);
+    if taken && was != Some(name) {
+        return Err(format!("there is already a memory '{name}'"));
+    }
+    let line = |indent: &str| {
+        let v = clean(serde_json::to_value(memory).unwrap_or(Json::Null));
+        vec![format!("{indent}{}: {}", scalar(name), flow(&v))]
+    };
+    let new = match was {
+        // Replaced where it stands.
+        Some(was) => {
+            let lines: Vec<&str> = text.lines().collect();
+            let (first, last, indent) = map_entry_range(&lines, "memories", was)
+                .ok_or_else(|| format!("there is no memory '{was}' any more"))?;
+            let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+            out.splice(first..last, line(&" ".repeat(indent)));
+            out.join("\n")
+        }
+        None => put_map_entry(text, "memories", name, line)?,
+    };
+    finish(new.lines().map(String::from).collect())
+}
+
+/// Set a top-level entry that fits on one line, in the place it has or
+/// after `name:`.
+fn set_top_line(text: &str, key: &str, line: String) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     if let Some(first) = lines
         .iter()
-        .position(|l| l.trim_end() == "server:" || l.starts_with("server: "))
+        .position(|l| l.trim_end() == format!("{key}:") || l.starts_with(&format!("{key}: ")))
     {
         let mut last = first + 1;
         while last < lines.len() && (lines[last].starts_with(' ') || lines[last].trim().is_empty())
@@ -584,6 +637,47 @@ fn replace_feedback(text: &str, index: usize, f: &Feedback) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memories_are_stored_renamed_and_removed() {
+        let m = |f: f64| Memory {
+            freq: f,
+            mode: Some("USB".into()),
+            filter: None,
+        };
+        let s = "name: t # mine\n\nmappings: []\n";
+        let s = set_memory(s, None, "Net 20 m", &m(14.2e6)).unwrap();
+        let s = set_memory(&s, None, "14:00 \"DX\"", &m(14.195e6)).unwrap();
+        let s = set_memory(&s, None, "7.100", &m(7.1e6)).unwrap();
+        assert!(s.contains("  Net 20 m: { "), "{s}");
+        assert!(s.contains("# mine"));
+        let names = |s: &str| {
+            let p = Profile::from_yaml(s).unwrap();
+            p.memories.keys().cloned().collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(names(&s), "14:00 \"DX\"|7.100|Net 20 m");
+        assert!(set_memory(&s, None, "7.100", &m(1e6)).is_err());
+        assert!(set_memory(&s, Some("7.100"), "Net 20 m", &m(1e6)).is_err());
+        assert!(set_memory(&s, Some("gone"), "x", &m(1e6)).is_err());
+        assert!(set_memory(&s, None, "a{b}", &m(1e6)).is_err());
+        let s = set_memory(&s, Some("14:00 \"DX\""), "DX", &m(14.195e6)).unwrap();
+        assert_eq!(names(&s), "7.100|DX|Net 20 m");
+        let mut s = set_memory(&s, Some("DX"), "DX", &m(14.19e6)).unwrap();
+        for n in ["7.100", "Net 20 m", "DX"] {
+            s = remove_map_entry(&s, "memories", n).unwrap();
+        }
+        assert_eq!(names(&s), "");
+        assert_eq!(names(&set_memory(&s, None, "x", &m(1e6)).unwrap()), "x");
+    }
+
+    #[test]
+    fn region_is_one_line() {
+        let s = set_iaru_region("name: t\nmappings: []\n", 2).unwrap();
+        assert_eq!(s, "name: t\niaru_region: 2\nmappings: []\n");
+        let s = set_iaru_region(&s, 3).unwrap();
+        assert_eq!(s, "name: t\niaru_region: 3\nmappings: []\n");
+        assert!(set_iaru_region(&s, 4).is_err());
+    }
 
     const BASE: &str = r#"name: Test
 surfaces:

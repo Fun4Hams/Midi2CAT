@@ -532,7 +532,8 @@ impl Ctx {
             }
         }
         let now = self.now();
-        let mut fx = self.engine.refresh_all(None, now);
+        let mut fx = self.engine.note_memories(now);
+        fx.extend(self.engine.refresh_all(None, now));
         let bridged: Vec<String> = self
             .engine
             .profile()

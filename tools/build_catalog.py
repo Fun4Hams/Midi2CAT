@@ -22,6 +22,7 @@ KEYS = [
     ("rx1.vfo.b.freq", "Frequency of VFO B of receiver 1 (TCI: second channel)", "Hz", ALL),
     ("rx2.vfo.a.freq", "Frequency of receiver 2", "Hz", TCI),
     ("rx1.vfo.a.if", "IF offset of the channel (read only)", "Hz", TCI),
+    ("rx1.memory", "The memory VFO A is on, by its name (see `memories:` in the profile); set it to recall one", "text", ALL),
     ("rx1.mode", "Operating mode", "LSB, USB, CWL, CWU, AM, SAM, DSB, FM, NFM, DIGL, DIGU, DRM, SPEC; Yaesu also RTTYL, RTTYU, AMN, PSK, DIGFM, C4FM", ALL),
     ("rx2.mode", "Mode of receiver 2 / Yaesu sub band", "as rx1.mode", ["tci", "kenwood"]),
     ("rx1.filter.low", "Lower filter edge", "Hz", TCI),
@@ -196,7 +197,7 @@ TCI_CMDS = [
 # --- Icom CI-V ------------------------------------------------------------------
 # Keys the icom endpoint supports (added to their kinds below).
 ICOM_KEYS = {
-    "rx1.vfo.a.freq", "rx1.mode", "volume", "rx1.rf_gain", "rx1.nr", "rx1.nb", "rx1.anf",
+    "rx1.vfo.a.freq", "rx1.mode", "rx1.memory", "volume", "rx1.rf_gain", "rx1.nr", "rx1.nb", "rx1.anf",
     "rx1.split", "tx.ptt", "tx.drive", "rx1.meter.s", "tx.meter.power", "tx.meter.swr",
 }
 # Raw CI-V commands (hex: command, sub-command, data), as on the IC-7300,

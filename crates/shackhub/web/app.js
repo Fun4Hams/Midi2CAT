@@ -28,7 +28,7 @@ function showTab(name) {
   if (name === "state") renderState();
   if (name === "commands") renderCommands();
   if (name === "devices") loadDevicePorts();
-  if (name === "settings") { loadServer(); loadUsers(); }
+  if (name === "settings") { loadServer(); loadUsers(); $("#region").value = app.profile?.iaru_region || 1; }
   panels.shown(name === "panels");
 }
 
@@ -1969,6 +1969,12 @@ async function loadServer() {
   }));
   $("#srv-save").addEventListener("click", saveServer);
 }
+
+$("#region").addEventListener("change", async () => {
+  const r = await api("PUT", "/api/region", Number($("#region").value));
+  setMsg($("#region-msg"), r.ok && r.data.ok, r.ok && r.data.ok ? "Saved" : r.data.message || r.data);
+  refreshProfile();
+});
 
 async function saveServer() {
   const addr = $("#srv-addr").value.trim();
