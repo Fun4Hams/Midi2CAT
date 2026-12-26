@@ -23,8 +23,9 @@ surfaces:
       ptt:    { type: button, at: [9, 2], size: [3, 3], label: PTT, color: "#d92d2d" }
       volume: { type: fader, at: [0, 5], size: [9, 1], label: Volume }
       swr:    { type: meter, at: [9, 5], size: [3, 1], label: SWR, range: [1, 3], warn: 2 }
-      drive:  { type: fader, at: [0, 6], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
+      drive:  { type: fader, at: [0, 6], size: [6, 1], label: Drive, unit: "%", range: [0, 100] }
       band:   { type: selector, at: [0, 7], size: [12, 1], label: Band, choices: [160m, 80m, 60m, 40m, 30m, 20m, 17m, 15m, 12m, 10m, 6m], names: [160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6] }
+      step:   { type: selector, at: [6, 6], size: [6, 1], label: Step, choices: [0, 10, 100, 500, 1000, 10000], names: [Auto, 10 Hz, 100 Hz, 500 Hz, 1 kHz, 10 kHz] }
     layouts:
       phone:
         columns: 6
@@ -36,8 +37,9 @@ surfaces:
           power:  { at: [0, 7], size: [3, 3] }
           ptt:    { at: [3, 7], size: [3, 3] }
           volume: { at: [0, 10], size: [6, 1] }
-          drive:  { at: [0, 11], size: [6, 1] }
+          drive:  { at: [0, 11], size: [3, 1] }
           band:   { at: [0, 12], size: [6, 2] }
+          step:   { at: [3, 11], size: [3, 1] }
 mappings:
   - input: { surface: "@P", control: freq }
     control: { kind: relative }
@@ -47,12 +49,16 @@ mappings:
         mode_key: "radio.@R.rx1.mode"
         base: { default: 100, CW: 10, AM: 1000, FM: 2500 }
         snap: true
+        min_from: var.step
   - input: { surface: "@P", control: mode }
     control: { kind: choice }
     action: { set: { key: "radio.@R.rx1.mode" } }
   - input: { surface: "@P", control: band }
     control: { kind: choice }
     action: { set: { key: "radio.@R.rx1.band" } }
+  - input: { surface: "@P", control: step }
+    control: { kind: choice }
+    action: { set: { key: var.step } }
   - input: { surface: "@P", control: ptt }
     control: { kind: button }
     action: { set: { key: "radio.@R.tx.ptt", value: "{pressed}" } }
@@ -66,6 +72,7 @@ feedback:
   - { key: "radio.@R.rx1.vfo.a.freq", output: { surface: "@P", control: freq } }
   - { key: "radio.@R.rx1.mode", output: { surface: "@P", control: mode } }
   - { key: "radio.@R.rx1.band", output: { surface: "@P", control: band } }
+  - { key: var.step, output: { surface: "@P", control: step } }
   - { key: "radio.@R.tx.ptt", output: { surface: "@P", control: ptt } }
   - { key: "radio.@R.rx1.meter.s", output: { surface: "@P", control: smeter } }
   - { key: "radio.@R.tx.meter.power", output: { surface: "@P", control: power } }
@@ -80,7 +87,7 @@ surfaces:
   "@P":
     kind: web
     controls:
-      radio: { type: selector, at: [9, 6], size: [3, 1], label: Radio, choices: @L }
+      radio: { type: selector, at: [0, 8], size: [12, 1], label: Radio, choices: @L }
     layouts: { phone: { columns: 6, controls: { radio: { at: [3, 3], size: [3, 1] } } } }
 mappings:
   - input: { surface: "@P", control: radio }
@@ -89,6 +96,47 @@ mappings:
 feedback:
   - { key: "var.@S", output: { surface: "@P", control: radio } }
 "#;
+
+/// Added when a radio sends its signal, below the frequency. `@T` is that
+/// radio, `@N` the label. Not on phones: the panel fits their screen without
+/// scrolling, and the signal is a lot of data for a mobile connection.
+const SPECTRUM: &str = r#"
+surfaces:
+  "@P":
+    kind: web
+    controls:
+      spectrum: { type: spectrum, at: [0, 2], size: [12, 4], label: "@N" }
+mappings:
+  - input: { surface: "@P", control: spectrum }
+    control: { kind: choice }
+    action: { set: { key: "radio.@T.rx1.vfo.a.freq" } }
+feedback:
+  - { key: "radio.@T.rx1.vfo.a.freq", output: { surface: "@P", control: spectrum } }
+"#;
+
+/// Put the controls of `more` on the panel `name` too.
+fn merge(panel: &mut Profile, more: Profile, name: &str) {
+    if let (
+        Some(Surface::Web {
+            controls, layouts, ..
+        }),
+        Some(Surface::Web {
+            controls: extra,
+            layouts: places,
+            ..
+        }),
+    ) = (panel.surfaces.get_mut(name), more.surfaces.get(name))
+    {
+        controls.extend(extra.clone());
+        for (screen, l) in layouts.iter_mut() {
+            if let Some(p) = places.get(screen) {
+                l.controls.extend(p.controls.clone());
+            }
+        }
+    }
+    panel.mappings.extend(more.mappings);
+    panel.feedback.extend(more.feedback);
+}
 
 /// Add the built-in panel to a profile that has radios but no web panel.
 pub fn add(profile: &mut Profile) {
@@ -130,11 +178,18 @@ pub fn add(profile: &mut Profile) {
     }
     // An SDR program's volume is an amplitude: even steps for the ear need
     // the log curve. A transceiver's AF gain is a knob position already.
-    let all_tci = profile
-        .endpoints
+    let tci: Vec<&String> = radios
         .iter()
-        .filter(|(n, _)| radios.contains(n))
-        .all(|(_, e)| matches!(e, Endpoint::Tci { .. }));
+        .filter(|r| matches!(profile.endpoints.get(*r), Some(Endpoint::Tci { .. })))
+        .collect();
+    let all_tci = tci.len() == radios.len();
+    // Only TCI brings the signal itself. Beside other radios the spectrum
+    // stays with the one that has it, and says which one that is.
+    let (scope, scope_label) = match tci.first() {
+        Some(_) if all_tci => (radio.clone(), "Spectrum".to_string()),
+        Some(first) => (first.to_string(), format!("Spectrum {first}")),
+        None => Default::default(),
+    };
     let curve = if all_tci {
         "{ log: { range_db: 60 } }"
     } else {
@@ -153,6 +208,8 @@ pub fn add(profile: &mut Profile) {
             .replace("@R", &radio)
             .replace("@P", &name)
             .replace("@C", curve)
+            .replace("@T", &scope)
+            .replace("@N", &scope_label)
             .replace("@S", selector.unwrap_or_default())
             .replace("@L", &serde_json::json!(choices).to_string());
         Profile::from_yaml(&format!("{head}{text}"))
@@ -161,34 +218,26 @@ pub fn add(profile: &mut Profile) {
         return;
     };
     if selector.is_some() {
-        if let Ok(button) = parse(RADIO_SELECTOR) {
-            if let (
-                Some(Surface::Web {
-                    controls, layouts, ..
-                }),
-                Some(Surface::Web {
-                    controls: more,
-                    layouts: places,
-                    ..
-                }),
-            ) = (panel.surfaces.get_mut(&name), button.surfaces.get(&name))
-            {
-                controls.extend(more.clone());
-                // Room for the button.
-                if let Some(c) = controls.get_mut("drive") {
-                    c.size.0 = 9;
-                }
-                for (screen, l) in layouts.iter_mut() {
-                    if let Some(p) = places.get(screen) {
-                        l.controls.extend(p.controls.clone());
-                    }
+        if let Ok(more) = parse(RADIO_SELECTOR) {
+            merge(&mut panel, more, &name);
+            // Room for it on the phone.
+            if let Some(Surface::Web { layouts, .. }) = panel.surfaces.get_mut(&name) {
+                for l in layouts.values_mut() {
                     if let Some(c) = l.controls.get_mut("swr") {
                         c.size.1 = 1;
                     }
                 }
             }
-            panel.mappings.extend(button.mappings);
-            panel.feedback.extend(button.feedback);
+        }
+    }
+    if !scope.is_empty() {
+        if let Ok(more) = parse(SPECTRUM) {
+            if let Some(Surface::Web { controls, .. }) = panel.surfaces.get_mut(&name) {
+                for c in controls.values_mut().filter(|c| c.at.1 >= 2) {
+                    c.at.1 += 4;
+                }
+            }
+            merge(&mut panel, more, &name);
         }
     }
     profile.surfaces.extend(panel.surfaces);
@@ -246,17 +295,23 @@ mod tests {
         assert_eq!(v["surfaces"], serde_json::json!({}));
         assert_eq!(v["mappings"], serde_json::json!([]));
         assert_eq!(v["builtin_panel"]["name"], "transceiver");
-        assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 6);
+        assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 8);
     }
 
     #[test]
-    fn nothing_overlaps_on_the_phone() {
-        for radios in ["sdr", "sdr two"] {
-            let list: Vec<String> = radios
-                .split(' ')
-                .map(|r| format!("{r}: {{ kind: tci, url: \"ws://x\" }}"))
-                .collect();
-            let p = with(&format!("endpoints: {{ {} }}", list.join(", ")));
+    fn nothing_overlaps() {
+        let (tci, rig) = (
+            "{ kind: tci, url: \"ws://x\" }",
+            "{ kind: rigctld, address: \"x:1\" }",
+        );
+        for (radios, scope) in [
+            (format!("a: {tci}"), Some("radio.a.")),
+            (format!("a: {tci}, b: {tci}"), Some("radio.$panel_radio.")),
+            (format!("a: {rig}, b: {tci}"), Some("radio.b.")),
+            (format!("a: {rig}"), None),
+            (format!("a: {rig}, b: {rig}"), None),
+        ] {
+            let p = with(&format!("endpoints: {{ {radios} }}"));
             p.validate().unwrap();
             let Some(Surface::Web {
                 controls, layouts, ..
@@ -264,8 +319,26 @@ mod tests {
             else {
                 panic!()
             };
+            // The spectrum is there for the radio that has one.
+            let key = p
+                .feedback
+                .iter()
+                .find(|f| f.output.control.as_deref() == Some("spectrum"))
+                .and_then(|f| f.key.clone());
+            assert_eq!(key, scope.map(|r| format!("{r}rx1.vfo.a.freq")));
+            assert_eq!(controls.contains_key("spectrum"), scope.is_some());
+            let mut used = std::collections::BTreeSet::new();
+            for (n, c) in controls {
+                assert!(c.at.0 + c.size.0 <= 12, "{n}");
+                for x in c.at.0..c.at.0 + c.size.0 {
+                    for y in c.at.1..c.at.1 + c.size.1 {
+                        assert!(used.insert((x, y)), "{n} at {x},{y}");
+                    }
+                }
+            }
             for (screen, l) in layouts {
-                assert_eq!(l.controls.len(), controls.len(), "{screen:?}");
+                let all = controls.keys().filter(|c| *c != "spectrum");
+                assert!(l.controls.keys().eq(all), "{screen:?}");
                 let mut used = std::collections::BTreeSet::new();
                 for p in l.controls.values() {
                     for x in p.at.0..p.at.0 + p.size.0 {
@@ -298,6 +371,33 @@ mod tests {
         assert_eq!(add(10_000_000.0, 3000.0), Some(17_075_002.0));
         // Nothing below zero.
         assert_eq!(add(-100_000_000.0, 4000.0), None);
+    }
+
+    #[test]
+    fn the_step_size_is_followed() {
+        use crate::engine::{Effect, Engine, PanelInput};
+        use crate::state::Value;
+        let mut e = Engine::new(with("endpoints: { sdr: { kind: tci, url: \"ws://x\" } }"));
+        assert_eq!(e.state().get("var.step"), Some(&Value::Number(0.0)));
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("USB".into()), 0.0);
+        e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(7_074_000.0), 0.0);
+        let mut now = 0.0;
+        for (step, hz) in [
+            ("0", 100.0),
+            ("500", 500.0),
+            ("10000", 10_000.0),
+            ("0", 100.0),
+        ] {
+            now += 5000.0;
+            e.handle_panel("transceiver", "step", PanelInput::Choose(step.into()), now);
+            e.handle_state("radio.sdr.rx1.vfo.a.freq", Value::Number(7_070_000.0), now);
+            let fx = e.handle_panel("transceiver", "freq", PanelInput::Turn(1), now + 1000.0);
+            let to = fx.iter().find_map(|f| match f {
+                Effect::Set { value, .. } => value.as_f64(),
+                _ => None,
+            });
+            assert_eq!(to, Some(7_070_000.0 + hz), "step {step}");
+        }
     }
 
     #[test]

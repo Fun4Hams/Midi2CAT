@@ -555,8 +555,9 @@ like a controller: same mappings, same TX safety rules.
 
 ![A panel with frequency, meters, PTT, rotator, spectrum and waterfall, band map, memories and antenna switch](docs/images/panel.png)
 
-ShackHub shows a ready-made panel for your radio in the **Panels** tab. The
-controls need a login (**Settings → Accounts**), and PTT an account that may
+ShackHub shows a ready-made panel for your radio in the **Panels** tab, with
+spectrum and waterfall if the radio is connected over TCI. It is there as long
+as you have no panel of your own. The controls need a login (**Settings → Accounts**), and PTT an account that may
 transmit; viewers can only watch. PTT transmits while you hold it, and lets go
 when you release it, leave the page or lose the connection.
 
