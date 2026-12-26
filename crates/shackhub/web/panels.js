@@ -58,6 +58,8 @@ const panels = (() => {
     const l = surface.layouts || {};
     return l[kind] || { columns: surface.grid?.columns ?? 12, controls: surface.controls || {} };
   }
+  // About how wide a column is, in pixels.
+  const cellOf = (kind, columns) => ({ phone: 350, tablet: 740 }[kind] ?? 960) / columns;
   window.addEventListener("resize", () => { if (online) draw(); });
 
   const full = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -94,6 +96,7 @@ const panels = (() => {
   const input = (control, what) => send({ t: "panel", panel: name, control, ...what });
   function letGo() {
     for (const release of [...held.values()]) release();
+    down.clear();
   }
   const onScreen = () => visible && !document.hidden;
   setInterval(() => { if (onScreen() && online) send({ t: "alive" }); }, ALIVE_MS);
@@ -159,8 +162,10 @@ const panels = (() => {
       e.addEventListener("click", (ev) => { if (ev.detail === 0 && !ctx.tx) { press(); release(); } });
     }
     e.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    if (c.hotkey) e.append(el("kbd", "pc-key", c.hotkey));
     return {
       el: e,
+      hotkey: ctx.enabled && c.hotkey ? { name: c.hotkey.toLowerCase(), press, release } : null,
       show(s) {
         // A button with a state has it in its color; on/off need no words.
         const plain = typeof s.value === "boolean" && /^(on|off|true|false)$/i.test(s.text ?? "");
@@ -447,6 +452,48 @@ const panels = (() => {
     };
   }
 
+  // One of several: a button for each choice, or a list where they don't fit.
+  function selector(id, c, ctx) {
+    const list = c.choices || [], names = list.map((v, i) => c.names?.[i] ?? v);
+    const [w, h] = c.size || [1, 1], per = Math.max(1, Math.ceil(list.length / h));
+    const longest = Math.max(1, ...names.map((n) => n.length));
+    const e = el("div", "pc pc-selector");
+    const label = el("span", "pc-label", c.label ?? id);
+    const choose = (i) => input(id, { choose: list[i] });
+    e.setAttribute("role", "group");
+    e.setAttribute("aria-label", c.label ?? id);
+    if (longest * 9 + 10 > (w * ctx.cell) / per) {
+      const pick = el("select");
+      pick.setAttribute("aria-label", c.label ?? id);
+      names.forEach((n, i) => { const o = el("option", "", n); o.value = i; pick.append(o); });
+      pick.disabled = !ctx.enabled;
+      let now = -1;
+      pick.addEventListener("change", () => { const i = pick.selectedIndex; pick.selectedIndex = now; choose(i); });
+      e.classList.add("listed");
+      e.append(label, pick);
+      return { el: e, show(s) { now = s.choice ?? -1; pick.selectedIndex = now; } };
+    }
+    const box = el("div", "pc-choices");
+    box.style.setProperty("--per", per);
+    const all = names.map((n, i) => {
+      const b = el("button", "", n);
+      b.type = "button";
+      b.disabled = !ctx.enabled;
+      b.addEventListener("click", () => choose(i));
+      box.append(b);
+      return b;
+    });
+    e.title = c.label ?? id;
+    if (w - per * 0.7 >= 1) e.append(label);
+    e.append(box);
+    return {
+      el: e,
+      show(s) {
+        all.forEach((b, i) => { b.classList.toggle("on", i === s.choice); b.setAttribute("aria-pressed", i === s.choice); });
+      },
+    };
+  }
+
   function display(id, c) {
     const e = el("div", "pc pc-display");
     if (c.label) e.append(el("span", "pc-label", c.label));
@@ -464,7 +511,35 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, display, led };
+
+  // ---------------------------------------------------------- the keyboard
+  // A control can have a key of its own (`hotkey`). It works while the panel
+  // is on screen and nothing is being typed, and is held like a button.
+  const down = new Map(); // physical key -> function that lets go
+  window.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) { // the release may never arrive
+      for (const release of down.values()) release();
+      down.clear();
+      return;
+    }
+    if (ev.defaultPrevented || !onScreen() || !online || editor) return;
+    if (ev.target.closest?.("input, select, textarea, [contenteditable]")) return;
+    const name = ev.key === " " ? "space" : ev.key.toLowerCase();
+    const k = [...views.values()].map((v) => v.hotkey).find((h) => h?.name === name);
+    if (!k) return;
+    ev.preventDefault();
+    if (ev.repeat || down.has(ev.code)) return;
+    down.set(ev.code, k.release);
+    k.press();
+  });
+  window.addEventListener("keyup", (ev) => {
+    const release = down.get(ev.code);
+    if (!release) return;
+    ev.preventDefault(); // or the button with the focus would be clicked too
+    down.delete(ev.code);
+    release();
+  });
 
   // ---------------------------------------------------------- drawing
   function rights(maps) {
@@ -589,13 +664,13 @@ const panels = (() => {
       const place = layout.controls[id];
       if (!place) continue; // not on this screen
       const maps = mapped(panel, id);
-      const ctx = { maps, light: hasLight(panel, id), ...rights(maps) };
+      const ctx = { maps, light: hasLight(panel, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
       const v = KINDS[c.type](id, { ...c, size: place.size }, ctx);
       v.color = c.color;
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (v.el.tagName === "BUTTON") v.el.disabled = true;
@@ -631,8 +706,8 @@ const panels = (() => {
       if (only) { $("#panel-note").textContent = "No connection to ShackHub. Trying again…"; $("#panel-note").classList.remove("hidden"); }
     },
     // For the editor: draw a control that does nothing, and take over the grid.
-    build(id, c, maps, feedback) {
-      return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), enabled: true });
+    build(id, c, maps, feedback, kind, columns) {
+      return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), cell: cellOf(kind, columns), enabled: true });
     },
     layoutOf,
     only,

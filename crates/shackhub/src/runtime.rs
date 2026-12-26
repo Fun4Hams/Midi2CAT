@@ -520,7 +520,9 @@ impl Ctx {
         }
         self.hub.clear_panels();
         panel_status(&profile, &self.hub);
-        self.engine = Engine::new(profile);
+        let mut engine = Engine::new(profile);
+        engine.continue_from(&mut self.engine);
+        self.engine = engine;
         for (k, v) in old_state {
             self.engine.seed_state(&k, v);
         }

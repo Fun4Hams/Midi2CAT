@@ -85,7 +85,7 @@ struct MappingRt {
 }
 
 /// What a control on a web panel sends.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PanelInput {
     Press(bool),
     /// Position of a fader or knob, 0..1.
@@ -94,6 +94,8 @@ pub enum PanelInput {
     Turn(i32),
     /// Change the value by exactly this much, e.g. one digit of a frequency.
     Add(f64),
+    /// One of a selector's choices.
+    Choose(String),
 }
 
 /// What the matched control delivered.
@@ -152,6 +154,14 @@ pub struct Engine {
     /// True while a button is released that was not allowed to transmit:
     /// it must not end somebody else's transmission.
     tx_untouched: bool,
+    /// Where each receiver last was on a band: (`radio.x.rx1`, band).
+    band_spots: HashMap<(String, &'static str), BandSpot>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BandSpot {
+    hz: f64,
+    mode: Option<String>,
 }
 
 struct BridgeRt {
@@ -168,6 +178,39 @@ fn band_key(key: &str) -> Option<String> {
     let base = key.strip_suffix(".vfo.a.freq")?;
     let rx = base.rsplit('.').next()?;
     (key.starts_with("radio.") && rx.starts_with("rx")).then(|| format!("{base}.band"))
+}
+
+/// `radio.x.rx1` for `radio.x.rx1.<name>`.
+fn receiver_of<'a>(key: &'a str, name: &str) -> Option<&'a str> {
+    let base = key.strip_suffix(name)?.strip_suffix('.')?;
+    let rx = base.rsplit('.').next()?;
+    (key.starts_with("radio.") && rx.starts_with("rx")).then_some(base)
+}
+
+/// Where to start on a band nobody has been on yet: a voice frequency that is
+/// inside the band in all three IARU regions, or CW where there is no voice.
+fn band_start(band: &str) -> Option<(&'static str, f64)> {
+    const START: &[(&str, f64)] = &[
+        ("2200m", 136_500.0),
+        ("630m", 475_000.0),
+        ("160m", 1_850_000.0),
+        ("80m", 3_700_000.0),
+        ("60m", 5_354_000.0),
+        ("40m", 7_100_000.0),
+        ("30m", 10_120_000.0),
+        ("20m", 14_200_000.0),
+        ("17m", 18_130_000.0),
+        ("15m", 21_250_000.0),
+        ("12m", 24_950_000.0),
+        ("10m", 28_500_000.0),
+        ("6m", 50_150_000.0),
+        ("4m", 70_200_000.0),
+        ("2m", 144_300_000.0),
+        ("70cm", 432_200_000.0),
+        ("23cm", 1_296_200_000.0),
+    ];
+    let want = band.trim().to_ascii_lowercase().replace(' ', "");
+    START.iter().find(|(b, _)| *b == want).copied()
 }
 
 /// The amateur band of a frequency in Hz, "" outside them. The edges cover
@@ -298,6 +341,7 @@ impl Engine {
             tx_allowed: true,
             tx_refused: false,
             tx_untouched: false,
+            band_spots: HashMap::new(),
             profile,
             state,
             rt,
@@ -369,7 +413,26 @@ impl Engine {
             if m.input.control.as_deref() != Some(control) || !m.input.surface.contains(surface) {
                 continue;
             }
-            let hit = match (&m.control, input) {
+            if let (Control::Choice {}, PanelInput::Choose(choice)) = (&m.control, &input) {
+                if !self.offers(surface, control, choice) {
+                    continue;
+                }
+                if let Some(cond) = &m.when {
+                    if !eval_condition(&resolve_vars(cond, &self.state), &self.state) {
+                        continue;
+                    }
+                }
+                let action = chosen(&m.action, choice);
+                let ctx = Ctx {
+                    pressed: true,
+                    value: choice.parse().ok(),
+                    now,
+                    ..Default::default()
+                };
+                self.run_action(idx, &action, ctx, &mut fx);
+                continue;
+            }
+            let hit = match (&m.control, input.clone()) {
                 (Control::Button { .. }, PanelInput::Press(p)) => Hit {
                     raw: if p { 127 } else { 0 },
                     norm: if p { 1.0 } else { 0.0 },
@@ -397,6 +460,12 @@ impl Engine {
         }
         self.current_surface = None;
         fx
+    }
+
+    /// Whether a selector has this choice.
+    fn offers(&self, surface: &str, control: &str, choice: &str) -> bool {
+        let c = self.profile.panel_control(surface, Some(control));
+        matches!(c, Ok(Some(c)) if c.choices.iter().any(|x| x == choice))
     }
 
     /// Run `f` for someone who may (or may not) key a transmitter. Without
@@ -580,6 +649,10 @@ impl Engine {
         self.run_sync(key, now, fx);
         self.run_automations(key, now, fx);
         self.feedback_for(key, now, fx);
+        if let Some(rx) = receiver_of(key, "vfo.a.freq").or(receiver_of(key, "mode")) {
+            let rx = rx.to_string();
+            self.note_band_spot(&rx);
+        }
         // The band follows the frequency: `radio.<name>.rx1.band`.
         if let Some(k) = band_key(key) {
             let hz = self.state.get(key).and_then(Value::as_f64).unwrap_or(0.0);
@@ -996,6 +1069,7 @@ impl Engine {
                 };
                 self.run_action(idx, &m.action, ctx, fx);
             }
+            Control::Choice {} => {} // see handle_panel()
             Control::Relative { .. } => {
                 let ticks = match hit.ticks {
                     Some(n) => n,
@@ -1312,6 +1386,10 @@ impl Engine {
     }
 
     fn set_key(&mut self, key: &str, mut value: Value, now: f64, fx: &mut Vec<Effect>) {
+        if let Some(rx) = receiver_of(key, "band") {
+            self.go_to_band(rx, &value.to_string(), now, fx);
+            return;
+        }
         if self.tx_untouched && is_tx_key(key) {
             return;
         }
@@ -1366,6 +1444,72 @@ impl Engine {
         if changed {
             self.state_changed(key, now, fx);
         }
+    }
+
+    /// Remember where a receiver is on its band.
+    fn note_band_spot(&mut self, rx: &str) {
+        let Some(hz) = self
+            .state
+            .get(&format!("{rx}.vfo.a.freq"))
+            .and_then(Value::as_f64)
+        else {
+            return;
+        };
+        let band = band_of(hz);
+        if !band.is_empty() {
+            let mode = self.state.get(&format!("{rx}.mode")).map(|m| m.to_string());
+            self.band_spots
+                .insert((rx.to_string(), band), BandSpot { hz, mode });
+        }
+    }
+
+    /// Setting `radio.x.rx1.band` goes back to where the receiver last was
+    /// on that band, with the mode it had there.
+    fn go_to_band(&mut self, rx: &str, band: &str, now: f64, fx: &mut Vec<Effect>) {
+        let Some((band, start)) = band_start(band) else {
+            fx.push(Effect::Log(format!("{rx}.band: '{band}' is not a band")));
+            return;
+        };
+        let get = |k: &str| self.state.get(&format!("{rx}.{k}")).map(|v| v.to_string());
+        if get("band").as_deref() == Some(band) {
+            return;
+        }
+        let radio = rx.rsplit_once('.').map_or(rx, |(r, _)| r);
+        let on = |k: &str| {
+            self.state
+                .get(&format!("{radio}.tx.{k}"))
+                .is_some_and(Value::as_bool)
+        };
+        if on("ptt") || on("tune") {
+            fx.push(Effect::Log(format!(
+                "{rx}: the band cannot change while transmitting"
+            )));
+            return;
+        }
+        let mode = get("mode");
+        let spot = self
+            .band_spots
+            .get(&(rx.to_string(), band))
+            .cloned()
+            .unwrap_or_else(|| BandSpot {
+                hz: start,
+                // Voice is LSB below 10 MHz, except on 60 m.
+                mode: match mode.as_deref() {
+                    Some("LSB" | "USB") if start < 10e6 && band != "60m" => Some("LSB".into()),
+                    Some("LSB" | "USB") => Some("USB".into()),
+                    _ => None,
+                },
+            });
+        // First the frequency: a radio may bring a mode of its own along.
+        self.set_key(&format!("{rx}.vfo.a.freq"), Value::Number(spot.hz), now, fx);
+        if let Some(m) = spot.mode.filter(|m| Some(m) != mode.as_ref()) {
+            self.set_key(&format!("{rx}.mode"), Value::Text(m), now, fx);
+        }
+    }
+
+    /// Take over what the engine before knew, after the profile changed.
+    pub fn continue_from(&mut self, old: &mut Engine) {
+        self.band_spots = std::mem::take(&mut old.band_spots);
     }
 
     /// Another radio's PTT or TUNE key that is on, if any.
@@ -1424,6 +1568,15 @@ impl Engine {
             if let Some(v) = value {
                 show.insert("value".into(), serde_json::json!(v));
                 show.insert("on".into(), v.as_bool().into());
+            }
+            if let Some(v) = value.filter(|_| !c.choices.is_empty()) {
+                let v = format_value(Some(v), None);
+                let same = |x: &String| x.eq_ignore_ascii_case(&v);
+                let family = |x: &String| mode_family(x) == mode_family(&v);
+                let at = c.choices.iter().position(same);
+                if let Some(n) = at.or_else(|| c.choices.iter().position(family)) {
+                    show.insert("choice".into(), n.into());
+                }
             }
             if let Some(led) = &o.led {
                 if let Some(on) = &led.on_when {
@@ -1813,6 +1966,31 @@ fn action_key(a: &Action) -> Option<&str> {
         Action::Toggle(key) => Some(key),
         _ => None,
     }
+}
+
+/// The action with a selector's choice in the place of `{value}`.
+fn chosen(a: &Action, choice: &str) -> Action {
+    let put = |t: &String| t.replace("{value}", choice);
+    let mut a = a.clone();
+    match &mut a {
+        Action::Set { value, .. } => {
+            *value = Some(value.as_ref().map_or_else(|| choice.to_string(), put));
+        }
+        Action::Select { to, .. } => *to = put(to),
+        Action::Raw { command, .. } => *command = put(command),
+        Action::MqttPublish { payload, .. } => *payload = put(payload),
+        Action::HttpRequest { path, body, .. } => {
+            *path = put(path);
+            *body = body.as_ref().map(put);
+        }
+        Action::Macro(list) => {
+            for x in list {
+                *x = chosen(x, choice);
+            }
+        }
+        _ => {}
+    }
+    a
 }
 
 /// Whether an action uses `$selector` variables.

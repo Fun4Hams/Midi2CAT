@@ -269,7 +269,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector` (can be operated),
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -277,10 +277,31 @@ S units, and `warn: 2` makes the scale red from there on (S9 by default for
 dBm). A `frequency` with a `step` action also tunes digit by digit, past
 `base` and `snap`; `min` and `max` still count. Changing a panel does not restart any connection.
 
+A `selector` offers several values, as buttons or, where they do not fit, as a
+list. Its mapping has `control: { kind: choice }`, and `{value}` in the action
+is what was chosen (`set` needs no `value` then):
+
+```yaml
+      mode: { type: selector, at: [0, 3], size: [6, 1], choices: [LSB, USB, CWU], names: [LSB, USB, CW] }
+  # ...
+  - input: { surface: shack, control: mode }
+    control: { kind: choice }
+    action: { set: { key: "radio.$radio.rx1.mode" } }
+```
+
+`select: { name: radio, to: "{value}" }` switches a selector of the profile.
+`hotkey: space` (or `f1`, `a`, …) lets a key on the keyboard work a button or
+switch, held like the button itself.
+
+Setting `radio.<name>.rx1.band` (e.g. `20m`), from a panel or any other
+control, tunes to the frequency and mode last used on that band since
+ShackHub started, or to a usual voice frequency. It is refused while that
+radio transmits.
+
 A profile with a radio but no web panel gets a built-in transceiver panel
-(`shackhub-core/src/default_panel.rs`): frequency, mode, PTT, meters, volume
+(`shackhub-core/src/default_panel.rs`): frequency, band, mode, PTT, meters, volume
 and drive. It exists in memory only. With several radios it uses the `radio`
-selector, or a selector of its own (`var.panel_radio`) with a button to
+selector, or a selector of its own (`var.panel_radio`) to
 switch. The first `kind: web` surface in the profile replaces it.
 `/api/profile` lists it apart from the file's content, as `builtin_panel`.
 
@@ -549,7 +570,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   messages), then live events: MIDI in/out, state changes, protocol traffic,
   messages, status and profile changes. MIDI-learn runs in the browser on
   these events. Web panels use it both ways: the page sends
-  `{"t":"panel","panel":"shack","control":"ptt","press":true}` (or `value` 0..1,
+  `{"t":"panel","panel":"shack","control":"ptt","press":true}` (or `value` 0..1, `choose`,
   `turn` in steps, or `add` to change by an exact amount) and `{"t":"alive"}` every second while it holds something;
   it gets `{"t":"panel", …, "show":{…}}` and, if refused, `{"t":"refused", …}`.
 - Profile edits from the UI are text edits that keep comments and layout

@@ -100,9 +100,10 @@ impl PanelClients {
             },
             _ => {}
         }
+        let release = input == PanelInput::Press(false);
         let (new, refused) =
             engine.with_tx_right(tx, |e| e.handle_panel(panel, control, input, now));
-        let refused = refused && input != PanelInput::Press(false);
+        let refused = refused && !release;
         self.note(client, &new, now);
         fx.extend(new);
         let r = if refused {
@@ -307,6 +308,161 @@ feedback:
     ) -> (Vec<(String, Value)>, Result<(), String>) {
         let (fx, res) = p.input(e, who, r, "shack", control, PanelInput::Press(down), now);
         (sets(&fx), res)
+    }
+
+    #[test]
+    fn a_selector_sets_what_is_chosen() {
+        let mut e = Engine::new(
+            Profile::from_yaml(
+                r#"
+endpoints: { sdr: { kind: tci, url: "ws://x" }, ftx: { kind: rigctld, address: "x:1" } }
+selectors: { radio: [sdr, ftx] }
+surfaces:
+  shack:
+    kind: web
+    controls:
+      mode: { type: selector, at: [0, 0], choices: [LSB, CWU] }
+      band: { type: selector, at: [1, 0], choices: [40m, 20m] }
+      ant: { type: selector, at: [2, 0], choices: [1, 2], names: [Beam, Dipole] }
+      radio: { type: selector, at: [3, 0], choices: [sdr, ftx] }
+      raw: { type: selector, at: [4, 0], choices: [a, b] }
+mappings:
+  - { input: { surface: shack, control: mode }, control: { kind: choice }, action: { set: { key: "radio.$radio.rx1.mode" } } }
+  - { input: { surface: shack, control: band }, control: { kind: choice }, action: { set: { key: "radio.$radio.rx1.band" } } }
+  - { input: { surface: shack, control: ant }, control: { kind: choice }, action: { set: { key: var.ant, value: "{value}" } } }
+  - { input: { surface: shack, control: radio }, control: { kind: choice }, action: { select: { name: radio, to: "{value}" } } }
+  - { input: { surface: shack, control: raw }, control: { kind: choice }, action: { raw: { endpoint: sdr, command: "x:{value};" } } }
+feedback:
+  - { key: "radio.$radio.rx1.mode", output: { surface: shack, control: mode } }
+  - { key: var.ant, output: { surface: shack, control: ant } }
+"#,
+            )
+            .unwrap(),
+        );
+        e.profile().validate().unwrap();
+        let mut p = PanelClients::default();
+        let mut choose = |e: &mut Engine, r, c: &str, v: &str| {
+            let (fx, r) = p.input(e, 1, r, "shack", c, PanelInput::Choose(v.into()), 1.0);
+            (fx, r)
+        };
+        let chosen = |fx: &[Effect]| {
+            fx.iter().find_map(|f| match f {
+                Effect::Panel { show, .. } => Some(show["choice"].clone()),
+                _ => None,
+            })
+        };
+        let text = |s: &str| Value::Text(s.into());
+        let (fx, _) = choose(&mut e, NO_TX, "mode", "CWU");
+        assert_eq!(sets(&fx), [("radio.sdr.rx1.mode".to_string(), text("CWU"))]);
+        // The radio calls it something else.
+        let fx = e.handle_state("radio.sdr.rx1.mode", text("CW"), 9.0);
+        assert_eq!(chosen(&fx), Some(1.into()));
+        // Only what the panel offers.
+        assert!(sets(&choose(&mut e, NO_TX, "mode", "FM").0).is_empty());
+        assert!(choose(&mut e, VIEWER, "mode", "LSB").1.is_err());
+        // Numbers need no quotes and stay numbers.
+        let (fx, _) = choose(&mut e, NO_TX, "ant", "2");
+        assert_eq!(chosen(&fx), Some(1.into()));
+        assert_eq!(e.state().get("var.ant"), Some(&Value::Number(2.0)));
+        // A raw command could transmit.
+        assert!(choose(&mut e, NO_TX, "raw", "a").1.is_err());
+        let (fx, _) = choose(&mut e, ALL, "raw", "b");
+        assert!(fx
+            .iter()
+            .any(|f| matches!(f, Effect::Raw { command, .. } if command == "x:b;")));
+        choose(&mut e, NO_TX, "radio", "ftx").1.unwrap();
+        let (fx, _) = choose(&mut e, NO_TX, "band", "40m");
+        assert_eq!(
+            sets(&fx),
+            [(
+                "radio.ftx.rx1.vfo.a.freq".to_string(),
+                Value::Number(7_100_000.0)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_band_comes_back_where_it_was_left() {
+        let (mut e, _) = setup();
+        let (f, m) = ("radio.sdr.rx1.vfo.a.freq", "radio.sdr.rx1.mode");
+        let text = |s: &str| Value::Text(s.into());
+        let go = |e: &mut Engine, band: &str, now| {
+            sets(&e.set_external("radio.sdr.rx1.band", text(band), now))
+        };
+        e.handle_state(m, text("USB"), 0.0);
+        e.handle_state(f, Value::Number(14_074_000.0), 0.0);
+        // Never been there: a usual frequency and sideband.
+        assert_eq!(
+            go(&mut e, "40m", 1e4),
+            [
+                (f.to_string(), Value::Number(7_100_000.0)),
+                (m.to_string(), text("LSB"))
+            ]
+        );
+        e.handle_state(m, text("CW"), 2e4);
+        e.handle_state(f, Value::Number(7_030_000.0), 2e4);
+        assert_eq!(
+            go(&mut e, "20m", 3e4),
+            [
+                (f.to_string(), Value::Number(14_074_000.0)),
+                (m.to_string(), text("USB"))
+            ]
+        );
+        assert_eq!(go(&mut e, "20m", 4e4), []);
+        // The memory outlives a change of the profile.
+        let mut n = Engine::new(e.profile().clone());
+        for (k, v) in e.state().iter() {
+            n.seed_state(k, v.clone());
+        }
+        n.continue_from(&mut e);
+        // Not in the middle of a transmission, and only real bands.
+        n.handle_state("radio.sdr.tx.ptt", Value::Bool(true), 5e4);
+        assert_eq!(go(&mut n, "40m", 5e4), []);
+        n.handle_state("radio.sdr.tx.ptt", Value::Bool(false), 6e4);
+        assert_eq!(go(&mut n, "41m", 6e4), []);
+        assert_eq!(
+            go(&mut n, "40m", 6e4),
+            [
+                (f.to_string(), Value::Number(7_030_000.0)),
+                (m.to_string(), text("CW"))
+            ]
+        );
+    }
+
+    #[test]
+    fn every_band_has_a_start_inside_it() {
+        for b in [
+            "2200m", "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m",
+            "6m", "4m", "2m", "70cm", "23cm",
+        ] {
+            let mut e = Engine::new(Profile::from_yaml(PROFILE).unwrap());
+            e.set_external("radio.sdr.rx1.band", Value::Text(b.into()), 0.0);
+            assert_eq!(
+                e.state().get("radio.sdr.rx1.band"),
+                Some(&Value::Text(b.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn mistakes_in_selectors_and_hotkeys_are_named() {
+        let bad = |controls: &str| {
+            let y = format!("surfaces: {{ p: {{ kind: web, controls: {{ {controls} }} }} }}");
+            Profile::from_yaml(&y)
+                .and_then(|p| p.validate())
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(bad("a: { type: selector, at: [0, 0] }").contains("needs `choices`"));
+        assert!(
+            bad("a: { type: selector, at: [0, 0], choices: [1, 2], names: [x] }")
+                .contains("one name for each")
+        );
+        assert!(bad("a: { type: led, at: [0, 0], hotkey: a }").contains("only buttons"));
+        assert!(
+            bad("a: { type: button, at: [0, 0], hotkey: F1 }, b: { type: button, at: [1, 0], hotkey: f1 }")
+                .contains("already belongs to 'a'")
+        );
     }
 
     #[test]

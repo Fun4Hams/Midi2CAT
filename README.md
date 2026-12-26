@@ -443,9 +443,10 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
 
 - **Overview:** connections of surfaces and endpoints, the radio's
   frequency, mode and TX state, recent messages.
-- **Panels:** operate the radio in the browser: frequency, mode, PTT, volume,
+- **Panels:** operate the radio in the browser: frequency, band, mode, PTT, volume,
   drive and meters, on a PC, tablet or phone. ShackHub shows a ready-made
-  panel for your radio; with several radios, a button switches between them.
+  panel for your radio; with several radios, you choose between them there.
+  Choosing a band returns to the frequency and mode you last used on it.
   Turn the mouse wheel over a digit, or swipe it up and down, to tune by that
   digit; + and − use the step of the mode, or a digit you clicked. PTT transmits while you hold it, and lets go
   when you release it, leave the page or lose the connection. The controls
@@ -458,6 +459,8 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   press **Save**. Ctrl (⌘ on a Mac) with C, X, V and Z copies, cuts, pastes
   and undoes, also from one panel to another. Meters and displays show live values
   while you edit. **New panel** adds another one.
+  Buttons can have a key on the keyboard, for example the space bar for PTT:
+  it works while the panel is on screen and you are not typing in a field.
   **Phone** and **Tablet** in the editor give those screens an arrangement of
   their own, with fewer controls if you like; **Same as computer** drops it.
   **Open alone** shows a panel at its own address, `/panel/<name>`, without
