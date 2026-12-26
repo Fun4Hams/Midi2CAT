@@ -455,7 +455,7 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   drag them into place (others swap with them or make room), pull the corner
   to resize, and click one to choose its
   label, color, what it does and what it shows. Nothing changes until you
-  press **Save**. **New panel** adds another one. Panels are stored in the
+  press **Save**; meters and displays already show live values. **New panel** adds another one. Panels are stored in the
   profile, see [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
 - **Devices:** your controllers and radios, each with its connection state
   and, when it is not connected, the reason (for example the MIDI ports that

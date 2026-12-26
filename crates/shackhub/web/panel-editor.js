@@ -10,7 +10,8 @@ const panelEditor = (() => {
   let name = "";
   let selected = null;
   let undo = [], changing = "";
-  let live = ""; // panel whose values are shown meanwhile
+  let shown = {}; // control -> what it shows now, saved or not
+  let other = null; // control whose key is typed by hand
   let views = new Map(); // control -> { box, view }
 
   const el = (tag, cls, text) => {
@@ -105,12 +106,14 @@ const panelEditor = (() => {
     changing = what;
     run();
     bar();
+    preview(80);
   }
   function back() {
     if (!undo.length) return;
     [doc, selected] = JSON.parse(undo.pop());
     changing = "";
     drawAll();
+    preview(0);
   }
   const overlaps = (id, [x, y], [w, h]) => Object.entries(controls()).some(([o, c]) => {
     const [cw, ch] = c.size || [1, 1];
@@ -175,6 +178,65 @@ const panelEditor = (() => {
     drawAll();
   }
 
+  // ---------------------------------------------------------- live values
+  // The bridge says what the controls show, also those not saved yet.
+  let previewTimer = 0;
+  function preview(wait = 400) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      const mine = doc;
+      if (!mine) return;
+      if (!document.hidden && $("#tab-panels").classList.contains("active")) {
+        const r = await api("POST", "/api/panel-preview/" + encodeURIComponent(name), mine).catch(() => null);
+        if (doc !== mine) { if (doc) preview(); return; }
+        if (r?.ok) {
+          shown = r.data;
+          for (const [id, { view }] of views) view.show(shown[id] || {});
+          hint();
+        }
+      }
+      preview();
+    }, wait);
+  }
+  // What meters, displays and LEDs can show, with a fitting scale.
+  function sources() {
+    const R = radio();
+    if (!radios().length) return [];
+    return [
+      ["S meter", `${R}.rx1.meter.s`, { unit: "dBm", range: [-127, -33], warn: -73 }, "{K:int} dBm"],
+      ["Power", `${R}.tx.meter.power`, { unit: "W", range: [0, 100] }, "{K:int} W"],
+      ["SWR", `${R}.tx.meter.swr`, { range: [1, 3], warn: 2 }, "{K:1}"],
+      ["Volume", `${R}.volume`, {}],
+      ["Drive", `${R}.tx.drive`, { unit: "%", range: [0, 100] }, "{K:int} %"],
+      ["Frequency", `${R}.rx1.vfo.a.freq`],
+      ["Mode", `${R}.rx1.mode`],
+      ["Band", `${R}.rx1.band`],
+      ["Transmitting", `${R}.tx.ptt`],
+      ["Tuning", `${R}.tx.tune`],
+    ].map(([title, key, scale, tpl]) => ({ title, key, scale, text: tpl?.replace("K", key) }));
+  }
+  function sourcesFor(type) {
+    const all = sources();
+    if (type === "led") return all.slice(8);
+    if (type.endsWith("meter")) return all.slice(0, 5);
+    return all.slice(0, 8).filter((x) => x.title !== "Volume");
+  }
+  // The rule of a source on a control: meters need the number, displays
+  // want it with its unit.
+  const ruleOf = (type, src) => (type === "display" && src.text ? { text: src.text } : { key: src.key });
+  const sourceOf = (type, f) => sourcesFor(type).find((x) => f && (f.key === x.key || (type === "display" && x.text && f.text === x.text)));
+  function fitScale(c, src) {
+    for (const k of ["unit", "range", "warn"]) delete c[k];
+    Object.assign(c, copy(src.scale));
+  }
+  function hint() {
+    const h = $("#pe-hint");
+    if (!h || !controls()[selected]) return;
+    const f = showOf(selected)[0], s = shown[selected] || {};
+    const empty = f?.key ? s.value === undefined : f?.text ? s.text === undefined || s.text.includes("--") : false;
+    h.textContent = empty ? "No value yet. Is the radio connected, and does it send this?" : "";
+  }
+
   // ---------------------------------------------------------- the grid
   function place(id) {
     const { box } = views.get(id), c = controls()[id], [x, y] = c.at, [w, h] = c.size || [1, 1];
@@ -187,7 +249,7 @@ const panelEditor = (() => {
     const view = panels.build(id, c, mapOf(id), showOf(id));
     view.el.inert = true;
     if (c.color) view.el.style.setProperty("--c", c.color);
-    view.show(panels.last(live, id));
+    view.show(shown[id] || {});
     const grip = el("span", "pe-grip");
     box.append(view.el, grip);
     box.dataset.edit = id;
@@ -469,6 +531,34 @@ const panelEditor = (() => {
     if (shows.length > 1 || f?.when) {
       s.append(el("p", "note", "What it shows is set by rules in the Profile tab. They stay as they are."));
     } else {
+      const ask = ["meter", "analog_meter", "display", "led"].includes(c.type);
+      const src = ask && sourceOf(c.type, f), what = c.type === "led" ? "On while" : "What it shows";
+      const typed = !ask || other === id || (!!f && !src);
+      if (ask) {
+        const pick = el("select");
+        for (const [v, t] of [["", "Choose…"], ...sourcesFor(c.type).map((x) => [x.key, x.title]), ["*", c.type === "led" ? "Something else…" : "Another value…"]]) {
+          const o = el("option", "", t);
+          o.value = v;
+          pick.append(o);
+        }
+        pick.value = src && !typed ? src.key : typed ? "*" : "";
+        pick.addEventListener("change", () => {
+          other = pick.value === "*" ? id : null;
+          const to = sourcesFor(c.type).find((x) => x.key === pick.value);
+          if (to || !pick.value) {
+            edit("source", () => {
+              setShow(id, to ? ruleOf(c.type, to) : null);
+              if (to && c.type.endsWith("meter")) fitScale(c, to);
+              if (to && ["Meter", "Display", "LED", ...sourcesFor(c.type).map((x) => x.title)].includes(c.label)) c.label = to.title;
+            });
+          }
+          sheet();
+        });
+        const l = field(what, pick), h = el("small", "muted");
+        h.id = "pe-hint";
+        l.append(h);
+        s.append(l);
+      }
       const now = f ? f.key ?? f.text ?? "" : "";
       const set = (v) => edit("shows", () => {
         const more = { ...(f?.output || {}) };
@@ -480,7 +570,7 @@ const panelEditor = (() => {
       // Refreshing the sheet on leaving the field keeps `f` up to date.
       const i = text(now, set, { list: "key-list", spellcheck: false, placeholder: c.type === "display" ? "key, or text with {key}" : "key" });
       i.addEventListener("change", resheet);
-      s.append(field(c.type === "led" ? "On while" : "What it shows", i, c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ""));
+      if (typed) s.append(field(ask ? "Key" : what, i, c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
       if (["led", "button"].includes(c.type)) {
         const lit = text(f?.output.led?.on_when, (v) => edit("lit", () => {
           let g = showOf(id)[0];
@@ -489,7 +579,7 @@ const panelEditor = (() => {
           else { delete g.output.led; if (g.key === undefined && g.text === "") setShow(id, null); }
         }), { spellcheck: false, placeholder: "radio.….rx1.band == 40m" });
         lit.addEventListener("change", resheet);
-        s.append(field("Lit when (optional)", lit));
+        if (typed) s.append(field(c.type === "led" ? "Or: on when" : "Lit when (optional)", lit));
       }
     }
 
@@ -512,6 +602,7 @@ const panelEditor = (() => {
       s.append(row);
     }
     const foot = el("div", "actions");
+    hint();
     foot.append(button("Duplicate", () => duplicate(id)), button("Remove", () => removeControl(id), "danger"));
     s.append(foot);
   }
@@ -565,20 +656,24 @@ const panelEditor = (() => {
     drawGrid();
     sheet();
   }
-  function begin(n, d, from, values = n) {
+  // `like`: the panel that shows the same until the first answer.
+  function begin(n, d, from, like = n) {
     name = n;
-    live = values;
+    other = null;
     doc = d;
     was = from;
     selected = null;
     undo = [];
     changing = "";
-    panels.edit({ show(panel, control, s) { if (panel === live) views.get(control)?.view.show(s); } });
+    shown = Object.fromEntries(Object.keys(controls()).map((id) => [id, panels.last(like, id)]));
+    panels.edit({ show() {} }); // values come from `preview`
+    preview(0);
     $("#tab-panels").classList.add("editing");
     drawAll();
   }
   function close(show) {
     doc = null;
+    clearTimeout(previewTimer);
     views.clear();
     delete $("#panel-names").dataset.editing;
     $("#panel").classList.remove("editing");
@@ -645,6 +740,8 @@ const panelEditor = (() => {
       const what = `“${c.label || id}”`, does = doing(id), bad = (t) => { select(id); return `${what}: ${t}`; };
       if (!["", "own", "select"].includes(does) && !keyOf(id)) return bad("choose what it changes");
       if (does === "cycle" && !mapOf(id)[0].action.cycle.values.length) return bad("list the values");
+      if (["meter", "analog_meter", "display", "led"].includes(c.type) && !showOf(id).some((f) => f.key || f.text || f.output.led?.on_when)) return bad("choose what it shows");
+      if (POSSIBLE[c.type] && does === "" && !showOf(id).length) return bad("choose what it does");
       if (c.range && c.range[0] === c.range[1]) return bad("From and To must differ");
     }
     return "";

@@ -277,6 +277,7 @@ mod tests {
             needed_role(&Method::DELETE, "/api/panels/shack"),
             Role::Admin
         );
+        assert_eq!(needed_role(&post, "/api/panel-preview/shack"), Role::Admin);
         assert_eq!(needed_role(&get, "/api/users"), Role::Admin);
         assert_eq!(needed_role(&put, "/api/server"), Role::Admin);
         assert!(Role::Admin > Role::Operator && Role::Operator > Role::Viewer);

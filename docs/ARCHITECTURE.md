@@ -290,7 +290,8 @@ shared with another surface stays as it is. Editing the built-in panel
 starts from `GET /api/panel-template` and saves it as a panel of your own.
 `GET`, `PUT` and `DELETE /api/panels/{name}` read, save and remove a panel
 (admins only). `PUT` also takes the state the edit started from (`was`), and
-refuses to save if the panel changed in the file meanwhile.
+refuses to save if the panel changed in the file meanwhile. While editing,
+`POST /api/panel-preview/{name}` returns what the unsaved panel would show now.
 
 ### 3.7 MQTT bridge (state ↔ MQTT)
 

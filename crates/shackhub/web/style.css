@@ -300,10 +300,11 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pe-box.selected .pe-grip { background: linear-gradient(135deg, transparent 50%, var(--accent) 50%); opacity: 1; }
 .panel-sheet label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .panel-sheet label input[type=color] { width: 60px; height: 32px; padding: 2px; }
+.panel-sheet input, .panel-sheet select { min-width: 0; max-width: 100%; }
 .panel-sheet .note { margin: 0; font-size: 12px; color: var(--muted); }
 .pe-head { display: flex; justify-content: space-between; align-items: center; }
 .pe-head b { text-transform: capitalize; }
-.pe-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pe-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pe-palette { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 900px) {
   #tab-panels.editing .panel-work { grid-template-columns: minmax(0, 1fr); }

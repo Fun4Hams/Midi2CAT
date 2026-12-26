@@ -4,10 +4,12 @@
 //! place and its comments.
 
 use crate::config::{Feedback, Mapping, Profile, Surface};
+use crate::engine::{Effect, Engine};
 use crate::profile_edit::{
     clean, feedback_yaml, finish, flow, insert_item_text, is_section_item, mapping_yaml,
     put_map_entry, remove_map_entry_text, scalar, section_items,
 };
+use crate::state::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -294,6 +296,47 @@ pub fn write(
     finish(out.lines().map(String::from).collect())
 }
 
+/// What the controls of a panel that is being edited would show now:
+/// control → values. Rules that are not finished yet show nothing.
+pub fn preview<'a>(
+    text: &str,
+    name: &str,
+    doc: &PanelDoc,
+    state: impl IntoIterator<Item = (&'a String, &'a Value)>,
+) -> Result<BTreeMap<String, Json>, String> {
+    let mut p = Profile::from_yaml(text).map_err(|e| e.to_string())?;
+    let (surface, _) = normal::<Surface>(name, &doc.surface)?;
+    p.surfaces = [(name.to_string(), surface)].into_iter().collect();
+    p.mappings.clear();
+    p.sync.clear();
+    // Rules shared with other surfaces are not part of `doc`.
+    p.feedback.retain(|f| {
+        f.output.surface.iter().count() > 1 && f.output.surface.iter().any(|s| s == name)
+    });
+    p.feedback.extend(
+        doc.feedback
+            .iter()
+            .filter_map(|f| Some(normal::<Feedback>("feedback", f).ok()?.0)),
+    );
+    for (s, choices) in &doc.selectors {
+        if !p.selectors.contains_key(s) {
+            p.selectors.insert(s.clone(), choices.clone());
+        }
+    }
+    let mut engine = Engine::new(p);
+    for (k, v) in state {
+        engine.seed_state(k, v.clone());
+    }
+    let shows = engine.refresh_all(Some(name), 0.0);
+    Ok(shows
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Panel { control, show, .. } => Some((control, show)),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Remove the panel with its mappings and feedback.
 pub fn remove(text: &str, name: &str) -> Result<String, String> {
     if read(text, name)?.is_none() {
@@ -380,6 +423,29 @@ feedback:
   - { key: radio.sdr.volume, output: { surface: [other, shack], control: vol } }
   - { key: radio.sdr.tx.ptt, output: { surface: shack, control: ptt } }
 "#;
+
+    #[test]
+    fn preview_shows_what_is_not_saved_yet() {
+        let mut d = read(BASE, "shack").unwrap().unwrap();
+        d.surface["controls"]["s"] =
+            json!({ "type": "analog_meter", "at": [0, 1], "unit": "dBm", "range": [-127, -27] });
+        d.surface["controls"]["new"] = json!({ "type": "display", "at": [4, 1] });
+        let out = |c: &str| json!({ "surface": "shack", "control": c });
+        d.feedback
+            .push(json!({ "key": "radio.sdr.rx1.meter.s", "output": out("s") }));
+        d.feedback.push(json!({ "key": "", "output": out("new") }));
+        let state = BTreeMap::from([
+            ("radio.sdr.rx1.meter.s".to_string(), Value::Number(-77.0)),
+            ("radio.sdr.volume".to_string(), Value::Number(0.25)),
+        ]);
+        let shows = preview(BASE, "shack", &d, &state).unwrap();
+        assert_eq!(shows["s"]["pos"], 0.5);
+        assert_eq!(
+            shows["vol"]["pos"], 0.25,
+            "from a rule shared with another panel"
+        );
+        assert!(shows["new"].get("value").is_none());
+    }
 
     #[test]
     fn unchanged_is_untouched() {

@@ -158,6 +158,7 @@ pub async fn serve(
             axum::routing::put(put_surface).delete(delete_surface),
         )
         .route("/api/panel-template", get(panel_template))
+        .route("/api/panel-preview/{name}", post(panel_preview))
         .route(
             "/api/panels/{name}",
             get(get_panel).put(put_panel).delete(delete_panel),
@@ -555,6 +556,25 @@ async fn get_panel(State(api): State<Api>, Path(name): Path<String>) -> impl Int
     match api.read_profile().and_then(|t| panel_edit::read(&t, &name)) {
         Ok(Some(p)) => Json(p).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => outcome(Err(e)).into_response(),
+    }
+}
+
+/// What the panel in the editor would show, before it is saved.
+async fn panel_preview(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(doc): Json<PanelDoc>,
+) -> impl IntoResponse {
+    let state = match api.ask(ApiRequest::GetState).await {
+        Ok(s) => s,
+        Err(code) => return code.into_response(),
+    };
+    match api
+        .read_profile()
+        .and_then(|t| panel_edit::preview(&t, &name, &doc, &state))
+    {
+        Ok(shows) => Json(shows).into_response(),
         Err(e) => outcome(Err(e)).into_response(),
     }
 }
