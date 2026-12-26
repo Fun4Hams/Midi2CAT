@@ -321,6 +321,8 @@ pub enum PanelControlType {
     AnalogMeter,
     /// Frequency display.
     Frequency,
+    /// One of several choices, e.g. bands or modes.
+    Selector,
 }
 
 impl PanelControlType {
@@ -339,6 +341,7 @@ impl PanelControlType {
             Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
             Self::Fader => matches!(c, Control::Absolute { .. }),
             Self::Frequency => matches!(c, Control::Relative { .. }),
+            Self::Selector => matches!(c, Control::Choice {}),
             Self::Display | Self::Led | Self::Meter | Self::AnalogMeter => false,
         }
     }
@@ -368,6 +371,37 @@ pub struct PanelControl {
     /// The values at the two ends of a knob, fader or meter (default 0..1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(f64, f64)>,
+    /// Selectors: the values to choose from.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "scalars"
+    )]
+    pub choices: Vec<String>,
+    /// Selectors: what is written on the choices, if not the values.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "scalars"
+    )]
+    pub names: Vec<String>,
+    /// Buttons and switches: the key on the keyboard that works them, as
+    /// browsers call it, in lower case: `space`, `f1`, `a`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
+}
+
+/// A list of texts in which numbers and true/false need no quotes. (Inside
+/// a tagged enum the YAML reader has settled their type already.)
+fn scalars<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Vec::<serde_json::Value>::deserialize(d)?
+        .into_iter()
+        .map(|v| match v {
+            serde_json::Value::String(s) => Ok(s),
+            serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Ok(v.to_string()),
+            _ => Err(serde::de::Error::custom("expected a text or a number")),
+        })
+        .collect()
 }
 
 fn one_cell() -> (u16, u16) {
@@ -925,6 +959,8 @@ pub enum Control {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         encoding: Option<RelativeEncoding>,
     },
+    /// A `selector` on a web panel; `{value}` in the action is the choice.
+    Choice {},
 }
 
 fn default_long_ms() -> u32 {
@@ -1258,7 +1294,7 @@ impl Profile {
 
     /// The panel control a mapping or feedback rule names on this surface.
     /// `None` for other surfaces, which do not take a control name.
-    fn panel_control(
+    pub(crate) fn panel_control(
         &self,
         surface: &str,
         control: Option<&str>,
@@ -1312,8 +1348,27 @@ impl Profile {
                     }
                 }
             }
+            let mut keys = BTreeMap::new();
             for (c, p) in controls {
                 let label = format!("panel {name}: control '{c}'");
+                if p.kind == PanelControlType::Selector {
+                    if p.choices.is_empty() {
+                        errors.push(format!("{label}: a selector needs `choices`"));
+                    }
+                } else if !p.choices.is_empty() {
+                    errors.push(format!("{label}: only a selector has `choices`"));
+                }
+                if !p.names.is_empty() && p.names.len() != p.choices.len() {
+                    errors.push(format!("{label}: `names` needs one name for each choice"));
+                }
+                if let Some(k) = &p.hotkey {
+                    if !matches!(p.kind, PanelControlType::Button | PanelControlType::Switch) {
+                        errors.push(format!("{label}: only buttons and switches have a hotkey"));
+                    }
+                    if let Some(other) = keys.insert(k.to_lowercase(), c) {
+                        errors.push(format!("{label}: hotkey {k} already belongs to '{other}'"));
+                    }
+                }
                 if p.size.0 == 0 || p.size.1 == 0 {
                     errors.push(format!("{label}: size must be at least [1, 1]"));
                 }
@@ -1368,7 +1423,7 @@ impl Profile {
                         m.input.control.as_deref().unwrap_or_default()
                     )),
                     Ok(Some(c)) if !c.kind.accepts(&m.control) => errors.push(format!(
-                        "{label}: control '{}' does not fit this mapping: use kind button for buttons and switches, absolute for faders, relative for frequency displays, either of the two for knobs",
+                        "{label}: control '{}' does not fit this mapping: use kind button for buttons and switches, absolute for faders, relative for frequency displays, either of the two for knobs, choice for selectors",
                         m.input.control.as_deref().unwrap_or_default()
                     )),
                     Ok(_) => {}
@@ -1708,7 +1763,7 @@ impl Profile {
                     "{label}: select: no selector '{name}' (add it under `selectors:`)"
                 )),
                 Some(list)
-                    if !matches!(to.as_str(), "next" | "prev" | "previous")
+                    if !matches!(to.as_str(), "next" | "prev" | "previous" | "{value}")
                         && !list.iter().any(|c| c == to) =>
                 {
                     errors.push(format!(

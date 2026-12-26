@@ -17,13 +17,14 @@ surfaces:
     title: Transceiver
     controls:
       freq:   { type: frequency, at: [0, 0], size: [9, 2] }
-      mode:   { type: button, at: [9, 0], size: [3, 2], label: Mode }
+      mode:   { type: selector, at: [9, 0], size: [3, 2], label: Mode, choices: [LSB, USB, CWU, AM, DIGU], names: [LSB, USB, CW, AM, DIG] }
       smeter: { type: analog_meter, at: [0, 2], size: [5, 3], label: S, unit: dBm, range: [-127, -33], warn: -73 }
       power:  { type: analog_meter, at: [5, 2], size: [4, 3], label: Power, unit: W, range: [0, 100] }
       ptt:    { type: button, at: [9, 2], size: [3, 3], label: PTT, color: "#d92d2d" }
       volume: { type: fader, at: [0, 5], size: [9, 1], label: Volume }
       swr:    { type: meter, at: [9, 5], size: [3, 1], label: SWR, range: [1, 3], warn: 2 }
       drive:  { type: fader, at: [0, 6], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
+      band:   { type: selector, at: [0, 7], size: [12, 1], label: Band, choices: [160m, 80m, 60m, 40m, 30m, 20m, 17m, 15m, 12m, 10m, 6m], names: [160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6] }
     layouts:
       phone:
         columns: 6
@@ -36,6 +37,7 @@ surfaces:
           ptt:    { at: [3, 7], size: [3, 3] }
           volume: { at: [0, 10], size: [6, 1] }
           drive:  { at: [0, 11], size: [6, 1] }
+          band:   { at: [0, 12], size: [6, 2] }
 mappings:
   - input: { surface: "@P", control: freq }
     control: { kind: relative }
@@ -46,8 +48,11 @@ mappings:
         base: { default: 100, CW: 10, AM: 1000, FM: 2500 }
         snap: true
   - input: { surface: "@P", control: mode }
-    control: { kind: button }
-    action: { cycle: { key: "radio.@R.rx1.mode", values: [LSB, USB, CWU, AM, DIGU] } }
+    control: { kind: choice }
+    action: { set: { key: "radio.@R.rx1.mode" } }
+  - input: { surface: "@P", control: band }
+    control: { kind: choice }
+    action: { set: { key: "radio.@R.rx1.band" } }
   - input: { surface: "@P", control: ptt }
     control: { kind: button }
     action: { set: { key: "radio.@R.tx.ptt", value: "{pressed}" } }
@@ -60,6 +65,7 @@ mappings:
 feedback:
   - { key: "radio.@R.rx1.vfo.a.freq", output: { surface: "@P", control: freq } }
   - { key: "radio.@R.rx1.mode", output: { surface: "@P", control: mode } }
+  - { key: "radio.@R.rx1.band", output: { surface: "@P", control: band } }
   - { key: "radio.@R.tx.ptt", output: { surface: "@P", control: ptt } }
   - { key: "radio.@R.rx1.meter.s", output: { surface: "@P", control: smeter } }
   - { key: "radio.@R.tx.meter.power", output: { surface: "@P", control: power } }
@@ -69,17 +75,17 @@ feedback:
 "##;
 
 /// Added when the panel can switch radios.
-const RADIO_BUTTON: &str = r#"
+const RADIO_SELECTOR: &str = r#"
 surfaces:
   "@P":
     kind: web
     controls:
-      radio: { type: button, at: [9, 6], size: [3, 1], label: Radio }
+      radio: { type: selector, at: [9, 6], size: [3, 1], label: Radio, choices: @L }
     layouts: { phone: { columns: 6, controls: { radio: { at: [3, 3], size: [3, 1] } } } }
 mappings:
   - input: { surface: "@P", control: radio }
-    control: { kind: button }
-    action: { select: { name: @S, to: next } }
+    control: { kind: choice }
+    action: { select: { name: @S, to: "{value}" } }
 feedback:
   - { key: "var.@S", output: { surface: "@P", control: radio } }
 "#;
@@ -147,14 +153,15 @@ pub fn add(profile: &mut Profile) {
             .replace("@R", &radio)
             .replace("@P", &name)
             .replace("@C", curve)
-            .replace("@S", selector.unwrap_or_default());
+            .replace("@S", selector.unwrap_or_default())
+            .replace("@L", &serde_json::json!(choices).to_string());
         Profile::from_yaml(&format!("{head}{text}"))
     };
     let Ok(mut panel) = parse(PANEL) else {
         return;
     };
     if selector.is_some() {
-        if let Ok(button) = parse(RADIO_BUTTON) {
+        if let Ok(button) = parse(RADIO_SELECTOR) {
             if let (
                 Some(Surface::Web {
                     controls, layouts, ..
@@ -239,7 +246,7 @@ mod tests {
         assert_eq!(v["surfaces"], serde_json::json!({}));
         assert_eq!(v["mappings"], serde_json::json!([]));
         assert_eq!(v["builtin_panel"]["name"], "transceiver");
-        assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 5);
+        assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 6);
     }
 
     #[test]

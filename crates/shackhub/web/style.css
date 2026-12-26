@@ -273,6 +273,19 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-digits:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: 6px; }
 .pc-keys { display: flex; flex-direction: column-reverse; gap: 6px; align-self: stretch; }
 .pc-keys button { flex: 1; width: 44px; padding: 0; font-size: 20px; touch-action: none; }
+.pc-selector { flex-direction: row; align-items: stretch; gap: 10px; padding: 6px; }
+.pc-selector > .pc-label { align-self: center; padding-left: 6px; }
+.pc-choices { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(var(--per), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+.pc-choices button { min-width: 0; padding: 0; border-radius: 7px; font: 600 14px var(--mono); overflow: hidden; }
+.pc-choices button.on { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.pc-selector.listed { flex-direction: column; justify-content: center; gap: 4px; padding: 6px 12px; }
+.pc-selector.listed > .pc-label { align-self: flex-start; padding: 0; }
+.pc-selector select { width: 100%; font-weight: 600; }
+.pc-selector.locked { opacity: .6; }
+.pc-button { position: relative; }
+.pc-key { display: none; position: absolute; right: 6px; top: 6px; font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.pc-button.on .pc-key { color: #fff; border-color: rgba(255, 255, 255, .5); }
+@media (hover: hover) { .pc-key { display: block; } }
 .pc-display { align-items: center; }
 .pc-display .pc-text { color: var(--c); font: 600 clamp(14px, 30cqh, 34px) var(--mono); white-space: nowrap; }
 .pc-led { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }

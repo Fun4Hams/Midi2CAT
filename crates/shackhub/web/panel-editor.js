@@ -53,6 +53,7 @@ const panelEditor = (() => {
     if (all.radio?.length > 1) return "radio";
     return Object.keys(all).find((s) => all[s].length > 1 && all[s].every((x) => kinds.includes(x)));
   }
+  const choicesOf = (s) => [...((app.profile?.selectors || {})[s] || (doc.selectors || {})[s] || [])];
   function radio() {
     const s = radioSelector();
     return "radio." + (s ? "$" + s : radios()[0] || "radio");
@@ -67,12 +68,14 @@ const panelEditor = (() => {
   function palette() {
     const R = radio();
     const curve = logVolume() ? { log: { range_db: 60 } } : undefined;
-    const button = { kind: "button" };
+    const button = { kind: "button" }, choice = { kind: "choice" };
     const mode = `${R}.rx1.mode`, freq = `${R}.rx1.vfo.a.freq`;
     const ready = [
       ["Frequency", { type: "frequency", size: [6, 2] }, [{ kind: "relative" }, { step: { key: freq, mode_key: mode, base: { default: 100, CW: 10, AM: 1000, FM: 2500 }, snap: true } }], { key: freq }],
       ["PTT (hold)", { type: "button", size: [2, 2], label: "PTT", color: "#d92d2d" }, [button, { set: { key: `${R}.tx.ptt`, value: "{pressed}" } }], { key: `${R}.tx.ptt` }],
       ["Tune (on/off)", { type: "button", size: [2, 1], label: "TUNE", color: "#d92d2d" }, [button, { toggle: `${R}.tx.tune` }], { key: `${R}.tx.tune` }],
+      ["Bands", { type: "selector", size: [12, 1], label: "Band", choices: ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"], names: ["160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"] }, [choice, { set: { key: `${R}.rx1.band` } }], { key: `${R}.rx1.band` }],
+      ["Modes", { type: "selector", size: [6, 1], label: "Mode", choices: ["LSB", "USB", "CWU", "AM", "DIGU"], names: ["LSB", "USB", "CW", "AM", "DIG"] }, [choice, { set: { key: mode } }], { key: mode }],
       ["Mode, next", { type: "button", size: [2, 2], label: "Mode" }, [button, { cycle: { key: mode, values: ["LSB", "USB", "CWU", "AM", "DIGU"] } }], { key: mode }],
       ["One mode", { type: "button", size: [1, 1], label: "USB" }, [button, { set: { key: mode, value: "USB" } }], { text: "", led: { on_when: `${mode} == USB` } }],
       ["Go to frequency", { type: "button", size: [2, 1], label: "40 m" }, [button, { set: { key: freq, value: "7100000" } }], { text: "", led: { on_when: `${R}.rx1.band == 40m` } }],
@@ -84,11 +87,13 @@ const panelEditor = (() => {
       ["Band", { type: "display", size: [2, 1], label: "Band" }, null, { key: `${R}.rx1.band` }],
     ];
     if (radioSelector() || radios().length > 1) {
+      ready.push(["Radios", { type: "selector", size: [4, 1], label: "Radio", choices: [] }, [choice, { select: { name: "", to: "{value}" } }], { key: "" }]);
       ready.push(["Next radio", { type: "button", size: [2, 1], label: "Radio" }, [button, { select: { name: "", to: "next" } }], { key: "" }]);
     }
     const plain = [
       ["Button", { type: "button", size: [2, 1], label: "Button" }],
       ["Switch", { type: "switch", size: [2, 1], label: "Switch" }],
+      ["Selector", { type: "selector", size: [4, 1], label: "Selector", choices: ["1", "2", "3"] }],
       ["Knob", { type: "knob", size: [2, 2], label: "Knob" }],
       ["Fader", { type: "fader", size: [4, 1], label: "Fader" }],
       ["Display", { type: "display", size: [2, 1], label: "Display" }],
@@ -164,6 +169,7 @@ const panelEditor = (() => {
             (doc.selectors ||= {})[s] = radios();
           }
           map[1].select.name = s;
+          if (c.type === "selector") controls()[id].choices = choicesOf(s);
           show = { key: "var." + s };
         }
         setMap(id, map[0], map[1]);
@@ -301,7 +307,7 @@ const panelEditor = (() => {
     const c = controls()[id];
     const box = views.get(id)?.box ?? el("div", "pe-box");
     box.textContent = "";
-    const view = panels.build(id, { ...c, size: spots()[id].size }, mapOf(id), showOf(id));
+    const view = panels.build(id, { ...c, size: spots()[id].size }, mapOf(id), showOf(id), screen, cols());
     view.el.inert = true;
     if (c.color) view.el.style.setProperty("--c", c.color);
     view.show(shown[id] || {});
@@ -459,35 +465,41 @@ const panelEditor = (() => {
   // ---------------------------------------------------------- the side sheet
   const DOES = {
     hold: "On while held", toggle: "Switch on / off", set: "Set a value", cycle: "Next of a list",
-    select: "Switch radios", value: "Set by position", step: "Turn up / down", own: "Written in the profile",
+    select: "Switch radios", choose: "Set what is chosen", value: "Set by position", step: "Turn up / down", own: "Written in the profile",
   };
   const POSSIBLE = {
     button: ["hold", "toggle", "set", "cycle", "select"], switch: ["toggle"], fader: ["value"],
-    knob: ["value", "step"], frequency: ["step"],
+    selector: ["choose", "select"], knob: ["value", "step"], frequency: ["step"],
   };
   function doing(id) {
     const maps = mapOf(id);
     if (!maps.length) return "";
     const a = maps[0].action, kind = maps[0].control.kind;
     if (maps.length > 1 || Object.keys(a).length !== 1) return "own";
+    if (kind === "choice") return a.select ? "select" : a.set && [undefined, null, "{value}"].includes(a.set.value) ? "choose" : "own";
     if (a.set) return kind === "absolute" ? (a.set.value === undefined ? "value" : "own") : a.set.value === "{pressed}" ? "hold" : "set";
     return ["toggle", "cycle", "select", "step"].find((k) => a[k] !== undefined) || "own";
   }
   function setDoing(id, does) {
-    const old = mapOf(id)[0], key = keyOf(id) || "";
+    const old = mapOf(id)[0], key = keyOf(id) || "", c = controls()[id];
+    const choice = { kind: "choice" }, radios = radioSelector() || "radio";
     const button = { kind: "button" };
     const [control, action] = {
       hold: [button, { set: { key, value: "{pressed}" } }],
       toggle: [button, { toggle: key }],
       set: [button, { set: { key, value: "1" } }],
       cycle: [button, { cycle: { key, values: [] } }],
-      select: [button, { select: { name: radioSelector() || "radio", to: "next" } }],
+      choose: [choice, { set: { key } }],
+      select: c.type === "selector" ? [choice, { select: { name: radios, to: "{value}" } }] : [button, { select: { name: radios, to: "next" } }],
       value: [{ kind: "absolute", ...(controls()[id].range ? { range: controls()[id].range } : {}) }, { set: { key } }],
       step: [{ kind: "relative" }, { step: { key, base: 1 } }],
     }[does] || [];
     setMap(id, control, action);
     if (action && old?.when) mapOf(id)[0].when = old.when;
-    if (does === "select") setShow(id, { key: "var." + (radioSelector() || "radio") });
+    if (does === "select") {
+      setShow(id, { key: "var." + radios });
+      if (c.type === "selector") { c.choices = choicesOf(radios); delete c.names; }
+    }
   }
   function keyOf(id) {
     const a = mapOf(id)[0]?.action;
@@ -561,6 +573,15 @@ const panelEditor = (() => {
         k.addEventListener("change", resheet);
         s.append(field("What it changes", k, "A key from the State or Commands tab"));
       }
+      if (c.type === "selector" && !(c.choices || []).some((x) => /[,=]/.test(x)) && !(c.names || []).some((x) => /[,=]/.test(x))) {
+        const now = (c.choices || []).map((v, i) => ((c.names?.[i] ?? v) === v ? v : `${v} = ${c.names[i]}`)).join(", ");
+        s.append(field("Choices", text(now, (v) => edit("choices", () => {
+          const list = v.split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([x]) => x);
+          c.choices = list.map(([x]) => x);
+          c.names = list.map(([x, n]) => n || x);
+          if (String(c.names) === String(c.choices)) delete c.names;
+        }), { spellcheck: false }), "With commas. To write something else on a choice: CWU = CW"));
+      }
       if (does === "set") s.append(field("Value", text(a.set.value, (v) => edit("value", () => { a.set.value = v.trim(); }), { spellcheck: false })));
       if (does === "cycle") s.append(field("Values", text(a.cycle.values.join(", "), (v) => edit("values", () => { a.cycle.values = v.split(",").map((x) => x.trim()).filter(Boolean); }), { spellcheck: false }), "In order, with commas"));
       if (does === "step" && typeof a.step.base !== "object") s.append(field("Step", text(a.step.base, (v) => edit("step", () => { a.step.base = Number(v) || 1; }), { type: "number", step: "any" })));
@@ -581,6 +602,19 @@ const panelEditor = (() => {
         }));
         s.append(field("Scale", sel));
       }
+    }
+
+    if (["button", "switch"].includes(c.type)) {
+      const k = text(c.hotkey, () => {}, { placeholder: "Press a key", readOnly: true });
+      k.addEventListener("keydown", (ev) => {
+        if (["Tab", "Shift", "Control", "Alt", "Meta", "AltGraph"].includes(ev.key) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+        ev.preventDefault();
+        const key = ["Backspace", "Delete", "Escape"].includes(ev.key) ? "" : ev.key === " " ? "space" : ev.key.toLowerCase();
+        k.value = key;
+        edit("hotkey", () => setOr(c, "hotkey", key));
+      });
+      const tx = /\.tx\.(ptt|tune)"/.test(JSON.stringify(mapOf(id)));
+      s.append(field("Key on the keyboard", k, "Click here and press it; Delete clears it." + (tx ? " It transmits like the button, from anywhere on the panel." : "")));
     }
 
     const shows = showOf(id), f = shows[0];
@@ -852,6 +886,8 @@ const panelEditor = (() => {
     for (const [id, c] of Object.entries(controls())) {
       const what = `“${c.label || id}”`, does = doing(id), bad = (t) => { select(id); return `${what}: ${t}`; };
       if (!["", "own", "select"].includes(does) && !keyOf(id)) return bad("choose what it changes");
+      if (c.type === "selector" && !(c.choices || []).length) return bad("list the choices");
+      if (c.hotkey && Object.entries(controls()).some(([o, x]) => o !== id && x.hotkey === c.hotkey)) return bad(`the key ${c.hotkey} is used twice`);
       if (does === "cycle" && !mapOf(id)[0].action.cycle.values.length) return bad("list the values");
       if (["meter", "analog_meter", "display", "led"].includes(c.type) && !showOf(id).some((f) => f.key || f.text || f.output.led?.on_when)) return bad("choose what it shows");
       if (POSSIBLE[c.type] && does === "" && !showOf(id).length) return bad("choose what it does");

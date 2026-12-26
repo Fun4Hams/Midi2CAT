@@ -910,6 +910,8 @@ enum PageInput {
     Turn(i32),
     /// One digit of a number: ±10, ±1000 …
     Add(f64),
+    /// One of a selector's choices.
+    Choose(String),
 }
 
 /// One connected page. Dropping it (however the connection ended) releases
@@ -963,6 +965,7 @@ impl PanelPage {
                     PageInput::Value(v) => PanelInput::Value(v),
                     PageInput::Turn(n) => PanelInput::Turn(n.clamp(-50, 50)),
                     PageInput::Add(x) => PanelInput::Add(x),
+                    PageInput::Choose(c) => PanelInput::Choose(c),
                 },
                 reply: reply.clone(),
             },
