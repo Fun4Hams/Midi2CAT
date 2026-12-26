@@ -91,7 +91,9 @@ faders with a motor follow it too. **Save mapping**, and try it.
 
 **Panels** shows a ready-made control panel for your radio. Add an account
 under **Settings → Accounts** first: the controls need a login, and PTT an
-account that may transmit. **Edit** makes the panel your own, see
+account that may transmit. With a radio connected over TCI, **Listen** plays
+its sound in the browser; for a transceiver with USB sound, choose its sound
+device under **Devices → Edit** first. **Edit** makes the panel your own, see
 [Web panels](../README.md#web-panels).
 
 ## 8. Start automatically

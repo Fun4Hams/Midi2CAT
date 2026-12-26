@@ -800,7 +800,8 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
    layouts, band map, memories, rotator, antenna switch with its lock against
    PTT, spectrum and waterfall over TCI. *Done.* Receive audio over
    TCI and from USB sound devices, transmit audio from the browser's
-   microphone. *Done.* Logging QSOs in Wavelog. *Done.*
+   microphone. *Done.* Logging QSOs in Wavelog and other logging programs,
+   DX cluster spots. *Done.*
 
 ## 10. Questions answered, and open ones
 
