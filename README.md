@@ -452,7 +452,8 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   need a login (**Settings → Accounts**), and PTT an account that may
   transmit.
   **Edit** (for admins) opens the panel editor: add controls from the list,
-  drag them into place, pull the corner to resize, and click one to choose its
+  drag them into place (others swap with them or make room), pull the corner
+  to resize, and click one to choose its
   label, color, what it does and what it shows. Nothing changes until you
   press **Save**. **New panel** adds another one. Panels are stored in the
   profile, see [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).

@@ -215,14 +215,77 @@ const panelEditor = (() => {
   }
   const bottom = () => Math.max(0, ...Object.values(controls()).map((c) => c.at[1] + (c.size?.[1] ?? 1)));
 
+  const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  const around = (list) => {
+    const x = Math.min(...list.map((r) => r[0])), y = Math.min(...list.map((r) => r[1]));
+    return [x, y, Math.max(...list.map((r) => r[0] + r[2])) - x, Math.max(...list.map((r) => r[1] + r[3])) - y];
+  };
+  // `id` goes to `me`, and the controls there go together to the nearest free
+  // spot between their place and the one `id` left. Null if they don't fit.
+  function swap(was, id, me) {
+    const rest = Object.keys(was).filter((o) => o !== id), away = rest.filter((o) => hit(me, was[o]));
+    if (!away.length) return null;
+    const fixed = [me, ...rest.filter((o) => !away.includes(o)).map((o) => was[o])];
+    const group = around(away.map((o) => was[o])), all = around([was[id], group]);
+    let best = null;
+    for (let y = all[1]; y <= all[1] + all[3] - group[3]; y++) {
+      for (let x = all[0]; x <= all[0] + all[2] - group[2]; x++) {
+        const dx = x - group[0], dy = y - group[1], far = Math.abs(dx) + Math.abs(dy);
+        if (best && best.far <= far) continue;
+        const moved = away.map((o) => [was[o][0] + dx, was[o][1] + dy, was[o][2], was[o][3]]);
+        if (!moved.some((r) => fixed.some((f) => hit(r, f)))) best = { far, moved };
+      }
+    }
+    return best && { ...was, [id]: me, ...Object.fromEntries(away.map((o, n) => [o, best.moved[n]])) };
+  }
+  // Where every control goes when `id` takes the place `at`: the ones in its
+  // way swap places with it if they fit there, else they move down.
+  // `was` is the layout before the move: { id: [x, y, w, h] }.
+  function arrange(was, id, at, size) {
+    const me = [...at, ...size], rest = Object.keys(was).filter((o) => o !== id);
+    const away = rest.filter((o) => hit(me, was[o]));
+    if (!away.length) return { ...was, [id]: me };
+    if (String(size) === String(was[id].slice(2))) {
+      // Roughly on the other one is enough: try the places close by too.
+      const group = around(away.map((o) => was[o])), near = [];
+      const rx = Math.floor(Math.max(size[0], group[2]) / 2), ry = Math.floor(Math.max(size[1], group[3]) / 2);
+      for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) near.push([dx, dy]);
+      near.sort((a, b) => Math.abs(a[0]) + Math.abs(a[1]) - Math.abs(b[0]) - Math.abs(b[1]));
+      for (const [dx, dy] of near) {
+        const x = at[0] + dx, y = at[1] + dy;
+        const r = x >= 0 && y >= 0 && x + size[0] <= cols() && swap(was, id, [x, y, ...size]);
+        if (r) return r;
+      }
+    }
+    const out = { [id]: me };
+    for (const o of rest.sort((a, b) => was[a][1] - was[b][1] || was[a][0] - was[b][0])) {
+      const r = [...was[o]];
+      for (let f; (f = Object.values(out).find((x) => hit(r, x)));) r[1] = f[1] + f[3];
+      out[o] = r;
+    }
+    return out;
+  }
+  const layout = () => Object.fromEntries(Object.entries(controls()).map(([o, c]) => [o, [...c.at, ...(c.size || [1, 1])]]));
+  // The layout before the move that is going on, so that controls it only
+  // passes over return to their place.
+  let before = null;
   function moveTo(id, at, size, what) {
-    const c = controls()[id];
     size = [Math.max(1, Math.min(cols(), size[0])), Math.max(1, Math.min(20, size[1]))];
     at = [Math.max(0, Math.min(cols() - size[0], at[0])), Math.max(0, Math.min(99, at[1]))];
-    if (overlaps(id, at, size)) return false;
-    if (String([at, size]) === String([c.at, c.size || [1, 1]])) return true;
-    change(what, () => { c.at = at; c.size = size; });
-    place(id);
+    const now = layout();
+    if (what !== changing || before?.what !== what) before = { what, was: now };
+    const next = arrange(before.was, id, at, size);
+    if (Object.values(next).some((r) => r[1] > 99)) return false;
+    const moved = Object.keys(next).filter((o) => String(next[o]) !== String(now[o]));
+    if (!moved.length) return true;
+    change(what, () => {
+      for (const o of moved) {
+        const [x, y, w, h] = next[o], c = controls()[o];
+        c.at = [x, y];
+        if (o === id) c.size = [w, h];
+      }
+    });
+    moved.forEach(place);
     return true;
   }
   function drag(box, id) {
@@ -462,7 +525,7 @@ const panelEditor = (() => {
       for (const item of list) box.append(button(item[0], () => insert(item)));
       s.append(box);
     }
-    s.append(el("p", "note", "Drag a control to move it, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes."));
+    s.append(el("p", "note", "Drag a control to move it, also onto another one to take its place, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes."));
   }
 
   // ---------------------------------------------------------- the toolbar
