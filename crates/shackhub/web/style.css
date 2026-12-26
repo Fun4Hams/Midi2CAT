@@ -432,3 +432,10 @@ a.button:hover { border-color: var(--muted); }
   .pc-analog svg { width: calc(100% + 12px); margin: 0 -6px; }
   .pc-analog text { font-size: 15px; }
 }
+.switch-sides { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; }
+.switch-sides fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; }
+.switch-sides legend { padding: 0 6px; }
+.switch-sides .count { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
+.switch-sides .count input { width: 5em; }
+.switch-sides .port { display: grid; grid-template-columns: 1.6em 1fr; align-items: center; margin-top: 8px; }
+.switch-sides .note { grid-column: 1 / -1; margin: 0; }

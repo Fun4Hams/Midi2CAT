@@ -1536,7 +1536,6 @@ function openRadioForm(name, cfg) {
 }
 
 // An antenna switch: what to send, and which radio is on which port.
-const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 const SWITCH_TALK = {
   mqtt: { url: "mqtt://192.168.1.10:1883", set: "shack/antenna/{port}/set", payload: "", state: "shack/antenna/{port}/state", json: "" },
   http: { url: "http://192.168.1.50", set: "/set?port={port}&antenna={antenna}", payload: "", state: "/status", json: "/ports/{port}" },
@@ -1549,12 +1548,15 @@ function antennaSwitchFields(name, cfg) {
         <input name="as_url" value="${esc(c.url)}" pattern="(mqtt|https?)://.+" title="mqtt://… or http://…" spellcheck="false"></label>
       <label ${T}>User name (optional) <input name="as_user" value="${esc(c.username || "")}"></label>
       <label ${T}>Password (optional) <input name="as_password" type="password" autocomplete="new-password" value="${esc(c.password || "")}"></label>
-      <label ${T}>Antennas, in the switch's order (comma separated)
-        <input name="as_antennas" value="${esc(c.antennas.join(", "))}" placeholder="Beam, Dipole, Vertical, Loop"></label>
-      <label ${T}>Radio ports of the switch
-        <input name="as_count" type="number" min="1" max="16" value="${cfg ? c.ports.length : 4}"></label>
-      <div ${T} class="wl-radios"><div class="muted">Radio on each port. ShackHub never switches it while it transmits, and keeps PTT off while it switches.</div>
-        <div class="form-grid" id="as-ports" data-ports="${esc(JSON.stringify(cfg ? c.ports : switchRadios(name)))}"></div></div>
+      <div ${T} class="switch-sides">
+        <fieldset><legend>Transceivers</legend>
+          <label class="count">Number of transceivers <input name="as_count" type="number" min="1" max="16" value="${cfg ? c.ports.length : 4}"></label>
+          <div id="as-ports" data-values="${esc(JSON.stringify(cfg ? c.ports : switchRadios(name)))}"></div></fieldset>
+        <fieldset><legend>Antennas</legend>
+          <label class="count">Number of antennas <input name="as_ants" type="number" min="1" max="32" value="${c.antennas.length}"></label>
+          <div id="as-antennas" data-values="${esc(JSON.stringify(c.antennas))}"></div></fieldset>
+        <p class="note">Any transceiver can go to any antenna, one at a time. ShackHub never switches a transceiver that is transmitting, and keeps its PTT off while it switches.</p>
+      </div>
       <label ${T}><span>Command: <span data-talk="mqtt">topic</span><span data-talk="http">path</span></span>
         <input name="as_set" value="${esc(c.set)}" spellcheck="false"></label>
       <label ${T}><span data-talk="mqtt">Message (empty = the antenna's number)</span><span data-talk="http">Body (optional; sends a POST, else GET)</span>
@@ -1570,13 +1572,24 @@ const switchRadios = (self) => Object.entries(app.profile?.endpoints || {}).filt
 function antennaSwitchEvents(f) {
   const box = $("#as-ports", f), radios = switchRadios(null);
   const choices = [...radios, ...Object.keys(app.profile?.selectors || {}).filter((s) => app.profile.selectors[s].every((x) => radios.includes(x))).map((s) => "$" + s)];
-  let picked = JSON.parse(box.dataset.ports);
-  const ports = () => {
-    $$("select", box).forEach((s, i) => { picked[i] = s.value; });
-    const n = Math.min(16, Math.max(1, Number(f.as_count.value) || 1));
-    box.innerHTML = Array.from({ length: n }, (_, i) => `<label>Port ${i + 1}
-      <select name="as_port">${opts([["", "– no radio of ShackHub –"], ...new Set([...choices, picked[i]].filter(Boolean))].map((x) => Array.isArray(x) ? x : [x, x]), picked[i] || "")}</select></label>`).join("");
+  // One field for each port of a side. What was entered comes back when the
+  // number goes down and up again.
+  const side = (count, box, field) => {
+    const values = JSON.parse(box.dataset.values);
+    const draw = () => {
+      $$("select, input", box).forEach((el, i) => { values[i] = el.value; });
+      const n = Math.min(+count.max, Math.max(1, Number(count.value) || 1));
+      box.innerHTML = Array.from({ length: n }, (_, i) => `<label class="port"><b>${i + 1}</b> ${field(i, values[i])}</label>`).join("");
+    };
+    count.oninput = draw;
+    draw();
   };
+  side(f.as_count, box, (i, radio = "") => {
+    const all = [...new Set([...choices, radio].filter(Boolean))].map((x) => [x, x]);
+    return `<select name="as_port" aria-label="Transceiver ${i + 1}">${opts([["", "other, not in ShackHub"], ...all], radio)}</select>`;
+  });
+  side(f.as_ants, $("#as-antennas", f), (i, antenna) =>
+    `<input name="as_antenna" required aria-label="Antenna ${i + 1}" value="${esc(antenna ?? `Antenna ${i + 1}`)}">`);
   let talk = switchTalk(f.as_url.value);
   const words = () => {
     const now = switchTalk(f.as_url.value);
@@ -1588,9 +1601,7 @@ function antennaSwitchEvents(f) {
     talk = now;
     $$("[data-talk]", f).forEach((el) => el.classList.toggle("hidden", el.dataset.talk !== now));
   };
-  f.as_count.oninput = ports;
   f.as_url.oninput = words;
-  ports();
   words();
 }
 
@@ -1647,7 +1658,7 @@ function endpointFromForm(f) {
     case "antenna_switch": {
       const some = (n) => val(n) || undefined;
       Object.assign(c, { url: val("as_url"), username: some("as_user"), password: f.as_password.value || undefined,
-        antennas: list(f.as_antennas.value), ports: $$("[name=as_port]", f).map((s) => s.value),
+        antennas: $$("[name=as_antenna]", f).map((x) => x.value.trim()), ports: $$("[name=as_port]", f).map((s) => s.value),
         set: val("as_set"), payload: some("as_payload"), state: some("as_state"), json: some("as_json"), shared: f.as_shared.checked || undefined });
       break;
     }
