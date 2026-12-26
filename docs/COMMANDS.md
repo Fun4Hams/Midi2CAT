@@ -201,6 +201,8 @@ endpoints:
 |---|---|---|
 | `rot.az`, `rot.el` | `p` | the position the rotator reports, degrees; setting one turns like the target |
 | `rot.target.az`, `rot.target.el` | `P az el` | where to turn; map the jog wheel or a knob here |
+| `rot.heading` | | where the antenna points as a compass heading, 0..360 (read only) |
+| `rot.target.heading` | `P az el` | compass heading to turn to. Works whether the rotator counts 0..360, -180..180 or 0..450, and takes the short way its limits allow; `stop` stops |
 | `rot.stop`, `rot.park` | `S`, `K` | true = stop / park |
 | `rot.move` | `M dir speed` | `CW`, `CCW`, `UP`, `DOWN` until `rot.stop` |
 | `rot.speed` | | speed for `rot.move`, 1..100 (default 50) |

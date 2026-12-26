@@ -372,6 +372,8 @@ pub enum PanelControlType {
     BandMap,
     /// The list of memories.
     Memories,
+    /// A compass that shows and turns a rotator.
+    Rotator,
 }
 
 impl PanelControlType {
@@ -390,7 +392,9 @@ impl PanelControlType {
             Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
             Self::Fader => matches!(c, Control::Absolute { .. }),
             Self::Frequency => matches!(c, Control::Relative { .. }),
-            Self::Selector | Self::BandMap | Self::Memories => matches!(c, Control::Choice {}),
+            Self::Selector | Self::BandMap | Self::Memories | Self::Rotator => {
+                matches!(c, Control::Choice {})
+            }
             Self::Display | Self::Led | Self::Meter | Self::AnalogMeter => false,
         }
     }

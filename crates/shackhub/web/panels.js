@@ -674,6 +674,139 @@ const panels = (() => {
       show(s) { for (const [n, row] of rows) row.classList.toggle("on", n === s.text); },
     };
   }
+  // A compass: the needle is where the antenna points, the open mark where it
+  // turns to. Click or drag to a direction and let go to turn there.
+  function rotator(id, c, ctx) {
+    const NS = "http://www.w3.org/2000/svg";
+    const e = el("div", "pc pc-rotator" + (ctx.enabled && ctx.maps.length ? " works" : ""));
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 200 200");
+    const add = (tag, attrs, text) => {
+      const n = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (text !== undefined) n.textContent = text;
+      svg.append(n);
+      return n;
+    };
+    const point = (deg, r) => {
+      const a = (deg * Math.PI) / 180;
+      return [100 + r * Math.sin(a), 100 - r * Math.cos(a)].map((n) => +n.toFixed(1));
+    };
+    add("circle", { class: "rose", cx: 100, cy: 100, r: 78 });
+    const dead = add("path", { class: "dead", d: "" });
+    for (let d = 0; d < 360; d += 10) {
+      const [x1, y1] = point(d, 78), [x2, y2] = point(d, d % 30 ? 74 : 69);
+      add("line", { class: "mark", x1, y1, x2, y2 });
+    }
+    for (const [i, t] of ["N", "E", "S", "W"].entries()) {
+      const [x, y] = point(i * 90, 89);
+      add("text", { x, y: y + 5 }, t);
+    }
+    const arrow = (cls, d) => { const n = add("path", { class: cls + " hidden", d }); n.style.transformOrigin = "100px 100px"; return n; };
+    const target = arrow("target", "M100 24L92 38H108Z");
+    const needle = arrow("needle", "M100 34L107 104H93Z");
+    add("circle", { class: "hub", cx: 100, cy: 100, r: 9 });
+    const aim = arrow("aim", "M100 100V26M93 37L100 24L107 37");
+    const value = el("span", "pc-value", "–"), says = el("span", "pc-says");
+    const head = el("div", "pc-head"), foot = el("div", "pc-head");
+    head.append(el("span", "pc-label", c.label ?? id), value);
+    const stop = el("button", "small", "Stop");
+    stop.type = "button";
+    stop.disabled = !(ctx.enabled && ctx.maps.length);
+    stop.addEventListener("click", () => { cancel(); input(id, { choose: "stop" }); });
+    foot.append(says, stop);
+    e.append(head, svg, foot);
+
+    // The rotator this control turns, e.g. radio.rotor.rot
+    const base = () => (ctx.maps[0]?.action?.set?.key ?? "")
+      .replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").replace(/\.target\.heading$/, "");
+    const now = (k) => {
+      const v = app.state.get(`${base()}.${k}`);
+      return v === undefined || v === "" || !Number.isFinite(+v) ? undefined : +v;
+    };
+    const deg = (v) => `${Math.round(v) % 360}°`;
+    const NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    const turn = (n, v) => {
+      n.classList.toggle("hidden", v === undefined);
+      if (v !== undefined) n.style.transform = `rotate(${v}deg)`;
+    };
+    // Where it can point: false within the gap between its two ends.
+    const reaches = (h) => {
+      const lo = now("min_az"), hi = now("max_az");
+      return lo === undefined || hi === undefined || [-2, -1, 0, 1, 2].some((n) => h + 360 * n >= lo && h + 360 * n <= hi);
+    };
+    let heading, aimed = null;
+    function paint() {
+      const to = now("target.heading"), moving = isOn(app.state.get(`${base()}.moving`)), up = now("el");
+      turn(needle, heading);
+      const off = to === undefined || heading === undefined ? 0 : Math.abs(((to - heading + 540) % 360) - 180);
+      turn(target, off > 2 ? to : undefined);
+      turn(aim, aimed ?? undefined);
+      value.textContent = heading === undefined ? "–" : `${deg(heading)} ${NAMES[Math.round(heading / 45) % 8]}`;
+      says.textContent = aimed !== null ? (reaches(aimed) ? `Turn to ${deg(aimed)}` : `Can't reach ${deg(aimed)}`)
+        : moving && off > 2 ? `Turning to ${deg(to)}` : moving ? "Turning" : up && Math.round(up) ? `Elevation ${Math.round(up)}°` : "";
+      stop.classList.toggle("danger", moving);
+      const lo = now("min_az"), hi = now("max_az");
+      const gap = lo !== undefined && hi !== undefined && hi - lo < 359.5 && hi > lo;
+      if (gap) {
+        const [x1, y1] = point(hi, 78), [x2, y2] = point(lo, 78);
+        dead.setAttribute("d", `M100 100L${x1} ${y1}A78 78 0 ${360 - (hi - lo) > 180 ? 1 : 0} 1 ${x2} ${y2}Z`);
+      } else dead.setAttribute("d", "");
+      svg.setAttribute("aria-valuenow", heading === undefined ? 0 : Math.round(heading) % 360);
+      svg.setAttribute("aria-valuetext", [value.textContent, says.textContent].filter(Boolean).join(", "));
+    }
+    const cancel = () => { aimed = null; paint(); };
+    const go = () => {
+      const h = aimed;
+      cancel();
+      if (h === null) return;
+      if (reaches(h)) input(id, { choose: String(h) }); else problem(`The rotator can't point to ${deg(h)}.`);
+    };
+    if (ctx.enabled && ctx.maps.length) {
+      svg.setAttribute("role", "slider");
+      svg.setAttribute("tabindex", "0");
+      svg.setAttribute("aria-label", `${c.label ?? id}: arrow keys pick a direction, Enter turns there`);
+      svg.setAttribute("aria-valuemin", 0);
+      svg.setAttribute("aria-valuemax", 359);
+      // The middle is no direction: letting go there turns nothing.
+      const at = (ev) => {
+        const r = svg.getBoundingClientRect(), size = Math.min(r.width, r.height);
+        const x = ev.clientX - r.left - r.width / 2, y = ev.clientY - r.top - r.height / 2;
+        const far = Math.hypot(x, y) / size;
+        return far < 0.08 || far > 0.75 ? null : Math.round((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360;
+      };
+      let finger = null;
+      svg.addEventListener("pointerdown", (ev) => {
+        if (ev.button || finger !== null) return;
+        finger = ev.pointerId;
+        svg.setPointerCapture(finger);
+        aimed = at(ev);
+        paint();
+      });
+      svg.addEventListener("pointermove", (ev) => { if (ev.pointerId === finger) { aimed = at(ev); paint(); } });
+      svg.addEventListener("pointerup", (ev) => { if (ev.pointerId === finger) { finger = null; aimed = at(ev); go(); } });
+      svg.addEventListener("pointercancel", (ev) => { if (ev.pointerId === finger) { finger = null; cancel(); } });
+      svg.addEventListener("keydown", (ev) => {
+        const by = { ArrowRight: 5, ArrowUp: 1, ArrowLeft: -5, ArrowDown: -1 }[ev.key];
+        if (by) aimed = (Math.round(aimed ?? now("target.heading") ?? heading ?? 0) + by + 360) % 360;
+        else if (ev.key === "Enter" && aimed !== null) { ev.preventDefault(); return go(); }
+        else if (ev.key === "Escape" && aimed !== null) { finger = null; aimed = null; }
+        else return;
+        ev.preventDefault();
+        paint();
+      });
+      svg.addEventListener("blur", () => { if (finger === null) cancel(); });
+    }
+    return {
+      el: e,
+      show(s) {
+        heading = s.value === undefined || s.value === "" || !Number.isFinite(+s.value) ? undefined : +s.value;
+        paint();
+      },
+      watches: (key) => key.startsWith(base() + "."),
+      again: paint,
+    };
+  }
   function problem(message) {
     const n = $("#panel-note");
     n.textContent = message;
@@ -700,7 +833,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, rotator, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // A control can have a key of its own (`hotkey`). It works while the panel
@@ -859,7 +992,7 @@ const panels = (() => {
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories", "rotator"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (v.el.tagName === "BUTTON") v.el.disabled = true;
@@ -877,6 +1010,10 @@ const panels = (() => {
       (shows[panel] ||= {})[control] = s;
       if (editor) editor.show(panel, control, s);
       else if (panel === name) apply(control);
+    },
+    // For controls that show more than one value.
+    state(key) {
+      for (const v of views.values()) if (v.watches?.(key)) v.again();
     },
     refused(control, message) {
       if (editor) return;

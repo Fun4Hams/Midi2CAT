@@ -269,7 +269,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator` (can be operated),
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -318,6 +318,11 @@ A `band_map` shows the band plan of the region (`web/bandplan.json`,
 simplified from the IARU documents) around the value of its feedback key, a
 frequency. Its mapping is a `choice` too: `{value}` is the frequency in Hz
 that was clicked.
+
+A `rotator` is a compass for a rotctld endpoint: its feedback key is
+`radio.<name>.rot.heading`, its `choice` mapping sets
+`radio.<name>.rot.target.heading`. `{value}` is a heading, 0..360, or `stop`.
+The endpoint picks the azimuth within the rotator's limits.
 
 A profile with a radio but no web panel gets a built-in transceiver panel
 (`shackhub-core/src/default_panel.rs`): frequency, band, mode, PTT, meters, volume
