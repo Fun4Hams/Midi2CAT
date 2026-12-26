@@ -125,6 +125,7 @@ const panelEditor = (() => {
       const more = whole || logged.length < 2 ? "" : ` ${r.slice(6)}`;
       ready.push(["Log QSO" + more, { type: "log_qso", size: [6, 5], label: "Log QSO" + more }, null, { key: `${r}.rx1.vfo.a.freq` }]);
     }
+    if (endpointsOf("dx_cluster").some((d) => app.profile.endpoints[d].send_spots)) ready.push(["Send spot", { type: "send_spot", size: [4, 4], label: "Send spot" }, null, { key: `${R}.rx1.vfo.a.freq` }]);
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {
       const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
@@ -811,7 +812,7 @@ const panelEditor = (() => {
       // Refreshing the sheet on leaving the field keeps `f` up to date.
       const i = text(now, set, { list: "key-list", spellcheck: false, placeholder: c.type === "display" ? "key, or text with {key}" : "key" });
       i.addEventListener("change", resheet);
-      if (typed) s.append(field(c.type === "audio" ? "Which receiver it plays" : ["microphone", "log_qso"].includes(c.type) ? "Which radio it is for" : ask ? "Key" : what, i, c.type === "audio" ? "Any key of that receiver, like radio.….rx1.vfo.a.freq" : ["microphone", "log_qso"].includes(c.type) ? "Any key of that radio, like radio.….tx.ptt" : c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
+      if (typed) s.append(field(c.type === "audio" ? "Which receiver it plays" : ["microphone", "log_qso", "send_spot"].includes(c.type) ? "Which radio it is for" : ask ? "Key" : what, i, c.type === "audio" ? "Any key of that receiver, like radio.….rx1.vfo.a.freq" : ["microphone", "log_qso", "send_spot"].includes(c.type) ? "Any key of that radio, like radio.….tx.ptt" : c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
       if (["led", "button"].includes(c.type)) {
         const lit = text(f?.output.led?.on_when, (v) => edit("lit", () => {
           let g = showOf(id)[0];

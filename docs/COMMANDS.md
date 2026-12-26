@@ -291,9 +291,10 @@ locator (4, 6 or 8 characters), in whole degrees.
 
 ## DX cluster (`kind: dx_cluster`)
 
-Spots from a telnet DX cluster or the Reverse Beacon Network, read only. Needs
-`address` (`host:port`) and `call`; `password`, `commands` (default `sh/dx 50`)
-and `max_age_min` (default 30) are optional.
+Spots from a telnet DX cluster or the Reverse Beacon Network. Needs `address`
+(`host:port`) and `call`; `password`, `commands` (default `sh/dx 50`) and
+`max_age_min` (default 30) are optional. `send_spots: true` lets operators send
+spots from a panel (`send_spot`). The keys are read only.
 
 | Key | Notes |
 |---|---|

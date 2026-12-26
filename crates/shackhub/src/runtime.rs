@@ -125,6 +125,8 @@ pub enum EndpointCmd {
     },
     /// For a Wavelog endpoint, from a page's QSO form.
     Wavelog(crate::wavelog_client::Ask),
+    /// For a DX cluster, from a page.
+    Spot(crate::dxcluster_client::Ask),
 }
 
 /// Where MIDI for a surface goes.
@@ -363,6 +365,7 @@ impl Generation {
                     password,
                     commands,
                     max_age_min,
+                    send_spots,
                 } => tokio::spawn(crate::dxcluster_client::run(
                     name,
                     crate::dxcluster_client::Config {
@@ -371,6 +374,7 @@ impl Generation {
                         password,
                         commands,
                         max_age_min,
+                        send_spots,
                     },
                     rx,
                     ev,
@@ -955,6 +959,13 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
             // way back: that tells the page.
             if let Some(tx) = ctx.gen.as_ref().and_then(|g| g.endpoints.get(&endpoint)) {
                 let _ = tx.send(EndpointCmd::Wavelog(ask));
+            }
+            Vec::new()
+        }
+        ApiRequest::Spot { cluster, ask } => {
+            // As above.
+            if let Some(tx) = ctx.gen.as_ref().and_then(|g| g.endpoints.get(&cluster)) {
+                let _ = tx.send(EndpointCmd::Spot(ask));
             }
             Vec::new()
         }

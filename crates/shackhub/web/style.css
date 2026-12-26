@@ -356,6 +356,11 @@ dialog.voice p { min-height: 20px; margin: 14px 0; }
 .q-also:empty { display: none; }
 .q-also label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; min-height: 24px; }
 .q-also input { width: auto; }
+.pc-spotting { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.pc-spotting .q-rows .q-call { grid-column: span 5; }
+.pc-spotting .q-text { grid-column: span 7; }
+.pc-spotting code { font: 13px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.pc-spotting .pc-says { margin: 0; min-height: 18px; white-space: normal !important; }
 .pc-qso .pc-says { flex: 1 0 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; }
 .pc-qso .bad, .q-list .bad { color: var(--bad); }
 .pc-qso .pc-actions button, .pc-qso .pc-actions a { padding: 5px 12px; font-size: 14px; }

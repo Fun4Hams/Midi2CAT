@@ -413,6 +413,8 @@ pub enum PanelControlType {
     Microphone,
     /// A form that logs QSOs to Wavelog.
     LogQso,
+    /// A form that sends spots to DX clusters.
+    SendSpot,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -435,6 +437,7 @@ impl PanelControlType {
                 | Self::Audio
                 | Self::Microphone
                 | Self::LogQso
+                | Self::SendSpot
         )
     }
 
@@ -455,7 +458,8 @@ impl PanelControlType {
             | Self::AntennaSwitch
             | Self::Audio
             | Self::Microphone
-            | Self::LogQso => false,
+            | Self::LogQso
+            | Self::SendSpot => false,
         }
     }
 }
@@ -662,8 +666,7 @@ pub enum Endpoint {
         #[serde(default, skip_serializing_if = "LogFormat::is_n1mm")]
         send_as: LogFormat,
     },
-    /// DX cluster or Reverse Beacon Network over telnet (read only). Its
-    /// spots appear in the spectrum of web panels. Keys are listed in
+    /// DX cluster or Reverse Beacon Network over telnet. Its spots appear in the spectrum of web panels. Keys are listed in
     /// `shackhub_core::dxcluster`.
     DxCluster {
         /// `host:port`
@@ -679,6 +682,9 @@ pub enum Endpoint {
         /// Spots disappear after this many minutes.
         #[serde(default = "default_spot_age")]
         max_age_min: u32,
+        /// Operators may send spots there from a panel. Off unless set.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        send_spots: bool,
     },
     /// Hamlib rotctld (antenna rotator): `rot.az`, `rot.el` (position),
     /// `rot.target.az` / `rot.target.el` (turn to), `rot.stop`, `rot.park`,

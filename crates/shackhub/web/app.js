@@ -1285,7 +1285,7 @@ function endpointSummary(c, name) {
     case "antenna_switch": return [`Antenna switch ${(c.ports || []).length}x${(c.antennas || []).length}`, c.url];
     case "wavelog": return [label, `${c.url} · ${Object.keys(c.accounts || {}).length} account(s), ${Object.keys(c.radios || {}).length} radio(s)`];
     case "logger": return [label, [[].concat(c.listen || ["0.0.0.0:12060", "0.0.0.0:12040"]).filter((l) => l !== "off").join(", "), c.send_to && `QSOs to ${c.send_to}`, c.my_locator].filter(Boolean).join(", ")];
-    case "dx_cluster": return [label, `${c.address} as ${c.call}`];
+    case "dx_cluster": return [label, `${c.address} as ${c.call}${c.send_spots ? ", spots may be sent" : ""}`];
     case "kenwood": return [label, c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")];
     case "icom": return [label, (c.address || (c.serial ? `${c.serial.port} @ ${c.serial.baud} baud` : "")) + `, CI-V ${c.civ_address || "94"}`];
     case "mqtt": return [label, c.url];
@@ -1487,6 +1487,7 @@ function openRadioForm(name, cfg) {
         <input name="dx_age" type="number" min="1" max="1440" value="${esc(c.max_age_min || 30)}"></label>
       <label data-t="dx_cluster">Commands after the login, one per line (optional)
         <textarea name="dx_commands" rows="2" spellcheck="false">${esc((c.kind === "dx_cluster" && c.commands || ["sh/dx 50"]).join("\n"))}</textarea></label>
+      <label data-t="dx_cluster" class="check"><input type="checkbox" name="dx_send" ${c.send_spots ? "checked" : ""}> Spots may be sent here from a panel, to the whole world under this callsign</label>
       <label data-t="wavelog">Wavelog address
         <input name="wl_url" value="${esc(c.kind === "wavelog" ? c.url : "https://")}" placeholder="https://log.example.org"></label>
       <label data-t="wavelog">Accounts, one per line: <code>name = API key</code> (wl2_… for API v2)
@@ -1532,7 +1533,7 @@ function openRadioForm(name, cfg) {
       <p class="note" data-t="antenna_genius">The Antenna Genius listens on port 9007. To switch antennas with the band, add a sync rule from the radio's <code>rx1.band</code> to this switch's <code>port.a.band</code> in the profile (see Commands → keys); the Antenna Genius then picks the antennas you set up for that band.</p>
       <p class="note" data-t="logger">In N1MM+: Config → Configure Ports… → Broadcast Data: tick Radio, Contacts and Lookup and add this computer's address with port 12060; for the rotor, run N1MM Rotor with this computer on port 12040. To turn the antenna to the station being logged, add a sync rule from this endpoint's <code>rotor.az</code> (or <code>entry.bearing</code>) to the rotator's <code>rot.target.az</code>.</p>
       <p class="note" data-t="logger">To log from a panel (control <b>Log QSO</b>), enter where the program listens, usually port 2333. N1MM+: Configure Ports… → WSJT/JTDX Setup, enable the UDP settings with port 2333. Log4OM: an inbound UDP connection of type ADIF on port 2333. HRD Logbook: QSO Forwarding, receive WSJT-X QSOs on port 2333. The program does not confirm a QSO, so check that the first one arrives.</p>
-      <p class="note" data-t="dx_cluster">Any telnet DX cluster (DXSpider, CC Cluster, AR-Cluster) or the Reverse Beacon Network. Its spots appear in the <b>Spectrum</b> of your panels; click one to tune to it. A cluster takes each callsign only once: if your logger is logged in there too, add a number here, such as <code>DL1ABC-2</code>. <code>sh/dx 50</code> fetches the latest spots at the start; filters go here too, in the cluster's own words. ShackHub never sends spots.</p>
+      <p class="note" data-t="dx_cluster">Any telnet DX cluster (DXSpider, CC Cluster, AR-Cluster) or the Reverse Beacon Network. Its spots appear in the <b>Spectrum</b> of your panels; click one to tune to it. A cluster takes each callsign only once: if your logger is logged in there too, add a number here, such as <code>DL1ABC-2</code>. <code>sh/dx 50</code> fetches the latest spots at the start; filters go here too, in the cluster's own words. To send spots, tick the box above and add the control <b>Send spot</b> to a panel. The Reverse Beacon Network takes none.</p>
       <p class="note" data-t="wavelog">Create the API key in Wavelog under your account → API keys: a v1 key needs <b>read+write</b>, a v2 key (wl2_…) needs the <b>radio:write</b> scope, and to log QSOs from a panel also <b>qso:write</b>, <b>station:read</b> and <b>lookup:read</b>. Each radio shows up in Wavelog under its name. For QSY (clicking a spot tunes the radio), Wavelog's page in your browser calls <code>&lt;QSY address&gt;/&lt;radio&gt;</code>: with a v1 key ShackHub registers it itself; with a v2 key enter it in Wavelog's radio settings (shown as <code>cat_url</code> in the Commands state view). Which radio reports to which account can be switched on the Overview.</p>
       <p class="note" data-t="tci">In Thetis: Setup → Network → enable the TCI server (default port 50001).</p>
     </div>
@@ -1714,7 +1715,7 @@ function endpointFromForm(f) {
     }
     case "dx_cluster":
       c.address = val("dx_address"); c.call = val("dx_call").toUpperCase(); c.password = f.dx_password.value || undefined;
-      c.max_age_min = Number(f.dx_age.value) || 30;
+      c.max_age_min = Number(f.dx_age.value) || 30; c.send_spots = f.dx_send.checked || undefined;
       c.commands = f.dx_commands.value.split("\n").map((x) => x.trim()).filter(Boolean);
       break;
     case "wavelog": {
