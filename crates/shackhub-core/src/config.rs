@@ -575,6 +575,8 @@ pub enum Endpoint {
         #[serde(default = "default_poll_ms")]
         poll_ms: u64,
     },
+    /// Any antenna switch that takes its commands over MQTT or HTTP.
+    AntennaSwitch(AntennaSwitch),
     /// N1MM Logger+ / DXLog.net UDP broadcasts (read only). Keys are listed
     /// in `shackhub_core::logger`. `listen` is one address or a list; the
     /// default takes N1MM's broadcasts (12060) and rotor commands (12040).
@@ -820,6 +822,115 @@ pub struct WavelogRadio {
 
 fn default_logger_listen() -> Surfaces {
     Surfaces(vec!["0.0.0.0:12060".into(), "0.0.0.0:12040".into()])
+}
+
+fn default_switch_poll_ms() -> u64 {
+    1000
+}
+
+fn is_default_switch_poll(ms: &u64) -> bool {
+    *ms == default_switch_poll_ms()
+}
+
+/// `port.<n>.ant` switches radio port n (from 1) to an antenna (from 1,
+/// 0 = none), `port.<n>.at` is where it is, `antenna.<n>` the names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AntennaSwitch {
+    /// `mqtt://host:1883`, or `http://host` of the switch itself.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Names, in the order of the switch's antenna numbers.
+    pub antennas: Vec<String>,
+    /// The radio on each port, in the order of the ports; empty = none of
+    /// ShackHub's radios.
+    pub ports: Vec<String>,
+    /// Topic or path of a command, with `{port}`, `{antenna}`, `{name}`.
+    pub set: String,
+    /// MQTT: the antenna's number if not given. HTTP: sent as a POST, without
+    /// it the command is a GET.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
+    /// Topic or path where the switch reports the antenna of a port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Pointer into a JSON report, e.g. `/ports/{port}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json: Option<String>,
+    /// HTTP: how often to read `state`.
+    #[serde(
+        default = "default_switch_poll_ms",
+        skip_serializing_if = "is_default_switch_poll"
+    )]
+    pub poll_ms: u64,
+    /// Several radios may use one antenna (receive splitter).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+}
+
+impl AntennaSwitch {
+    pub fn is_mqtt(&self) -> bool {
+        self.url.starts_with("mqtt://")
+    }
+
+    fn check(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut need = |ok: bool, what: &str| {
+            if !ok {
+                errors.push(what.to_string());
+            }
+        };
+        let http = self.url.starts_with("http://") || self.url.starts_with("https://");
+        let mqtt = self.is_mqtt();
+        need(
+            http || mqtt,
+            "url must start with mqtt://, http:// or https://",
+        );
+        let named = self.antennas.iter().all(|a| !a.trim().is_empty());
+        need(
+            !self.antennas.is_empty() && named,
+            "antennas needs a name for each antenna",
+        );
+        need(
+            !self.ports.is_empty(),
+            "ports needs an entry for each radio port",
+        );
+        let command = format!("{} {}", self.set, self.payload.as_deref().unwrap_or(""));
+        let which = command.contains("{antenna}") || command.contains("{name}");
+        // Over MQTT the number is the payload if there is none.
+        let which = which || mqtt && self.payload.is_none();
+        need(
+            !self.set.trim().is_empty(),
+            "set needs the topic or path that switches",
+        );
+        need(which, "set or payload must contain {antenna} or {name}");
+        let several = self.ports.len() > 1;
+        need(
+            !several || command.contains("{port}"),
+            "set or payload must contain {port}",
+        );
+        if let Some(state) = &self.state {
+            let report = format!("{state} {}", self.json.as_deref().unwrap_or(""));
+            need(
+                !several || report.contains("{port}"),
+                "state or json must contain {port}",
+            );
+            need(
+                !mqtt || !state.contains(['+', '#']),
+                "state must be a plain topic with {port}",
+            );
+        }
+        need(
+            !mqtt || !self.set.contains(['+', '#']),
+            "set must be a plain topic",
+        );
+        let pointer = self.json.as_deref().is_none_or(|j| j.starts_with('/'));
+        need(pointer, "json must start with /, e.g. /ports/{port}");
+        errors
+    }
 }
 
 fn default_poll_ms() -> u64 {
@@ -1823,6 +1934,17 @@ impl Profile {
                 }
             }
         }
+        for (name, e) in &self.endpoints {
+            if let Endpoint::AntennaSwitch(s) = e {
+                let label = format!("endpoint {name}");
+                errors.extend(s.check().iter().map(|e| format!("{label}: {e}")));
+                for r in s.ports.iter().filter(|r| !r.is_empty()) {
+                    if r == name || !self.has_radio(r) {
+                        errors.push(format!("{label}: there is no radio '{r}'"));
+                    }
+                }
+            }
+        }
         // A poll's name becomes part of a key: catch a path typed in its place.
         for (name, e) in &self.endpoints {
             if let Endpoint::Http { poll, .. } = e {
@@ -2037,6 +2159,42 @@ mod tests {
         let text = include_str!("../../../examples/two-radios-xtouch-one.yaml");
         let p = Profile::from_yaml(text).expect("example must be valid");
         assert_eq!(p.selectors["radio"], ["thetis", "ftx1"]);
+    }
+
+    #[test]
+    fn antenna_switches_are_checked() {
+        let check = |more: &str| {
+            let y = format!("endpoints:\n  sdr: {{ kind: tci, url: \"ws://x\" }}\n  sw: {{ kind: antenna_switch, antennas: [A, B], {more} }}\n");
+            Profile::from_yaml(&y).map_or_else(|e| e.to_string(), |_| String::new())
+        };
+        let two = r#"url: "mqtt://x", ports: [sdr, ""]"#;
+        assert_eq!(check(&format!(r#"{two}, set: "a/{{port}}""#)), "");
+        assert_eq!(
+            check(r#"url: "http://x", ports: [sdr], set: "/{antenna}", state: "/s""#),
+            ""
+        );
+        for (more, why) in [
+            (format!(r#"{two}, set: "a""#), "must contain {port}"),
+            (
+                format!(r#"{two}, set: "a/{{port}}", state: "s""#),
+                "state or json",
+            ),
+            (
+                format!(r#"{two}, set: "a/{{port}}", state: "+/{{port}}""#),
+                "plain topic",
+            ),
+            (
+                r#"url: "http://x", ports: [sdr], set: "/on""#.into(),
+                "{antenna} or {name}",
+            ),
+            (
+                r#"url: "mqtt://x", ports: [ftx], set: "a""#.into(),
+                "no radio 'ftx'",
+            ),
+            (r#"url: "x", ports: [], set: "a""#.into(), "url must start"),
+        ] {
+            assert!(check(&more).contains(why), "{more}: {}", check(&more));
+        }
     }
 
     #[test]

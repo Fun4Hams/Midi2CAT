@@ -234,6 +234,39 @@ Band names come from `band list`. The ports are read every `poll_ms` (500 ms)
 and after each change. Raw commands are sent without the `C<n>|` prefix, e.g.
 `raw: { endpoint: ag, command: "output set 1 state=1" }`.
 
+## Antenna switch over MQTT or HTTP (`kind: antenna_switch`)
+
+Any switch, any number of radio ports and antennas:
+
+```yaml
+antennas:
+  kind: antenna_switch
+  url: "mqtt://192.168.1.10:1883"        # or http://… of the switch
+  antennas: [Beam, Dipole, Vertical, Loop]
+  ports: [sdr, ftx1, "", ""]             # the radio on each port, "" = none
+  set: "shack/antenna/{port}/set"        # topic, or path for HTTP
+  payload: "{antenna}"                   # MQTT default; HTTP: POST body, without it a GET
+  state: "shack/antenna/{port}/state"    # optional: where the switch reports
+  # json: "/ports/{port}"                # pointer into a JSON report
+  # poll_ms: 1000                        # HTTP: how often to read `state`
+  # shared: true                         # several radios may use one antenna
+```
+
+| Placeholder | Becomes |
+|---|---|
+| `{port}` | number of the port, from 1 |
+| `{antenna}` | number of the antenna, from 1; 0 = none |
+| `{name}` | name of the antenna; `off` = none |
+
+| Key | Notes |
+|---|---|
+| `port.<n>.ant` | connects port n to an antenna (number, 0 = none) |
+| `port.<n>.at` | read only: the antenna reported (number or name); without `state`, set once the command is out |
+| `antenna.<n>` | read only: name of the antenna |
+
+An antenna another port has is refused, unless `shared` is set. While there is
+no connection to the broker commands are dropped, not sent later.
+
 ## Contest loggers (`kind: logger`)
 
 N1MM Logger+ / DXLog.net XML broadcasts over UDP, read only. `listen` is one
