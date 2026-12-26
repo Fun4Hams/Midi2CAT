@@ -62,6 +62,14 @@ pub struct Profile {
     /// templates stands for it, and the `select` action switches it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub selectors: BTreeMap<String, Vec<String>>,
+    /// IARU region of the station, 1 to 3 (1 if not given): which band plan
+    /// the band maps show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iaru_region: Option<u8>,
+    /// Memories: name → frequency, mode and filter. They work with every
+    /// radio: `radio.x.rx1.memory` is the one in use, setting it recalls one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub memories: BTreeMap<String, Memory>,
     /// Web UI accounts. None: the web UI is open to everyone who can reach
     /// it. Never serialized, so password hashes do not reach the page.
     #[serde(default, skip_serializing)]
@@ -75,6 +83,43 @@ pub struct Profile {
     /// not in the file.
     #[serde(skip)]
     pub builtin_panel: Option<String>,
+}
+
+/// A stored frequency: `FT8 20 m: { freq: 14074000, mode: DIGU, filter: 3000 }`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    /// Hz.
+    pub freq: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Filter width in Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<f64>,
+}
+
+impl Memory {
+    /// What is wrong with a memory, if anything.
+    pub fn check(&self, name: &str) -> Result<(), String> {
+        // Names travel through `{value}` templates.
+        if name.trim() != name
+            || name.is_empty()
+            || name.chars().count() > 40
+            || name.starts_with('=')
+            || name.chars().any(|c| c.is_control() || "{}$".contains(c))
+        {
+            return Err(format!(
+                "memory '{name}': a name has 1 to 40 characters, without {{ }} and $"
+            ));
+        }
+        if !(self.freq.is_finite() && self.freq > 0.0) {
+            return Err(format!("memory '{name}': freq must be a frequency in Hz"));
+        }
+        if self.filter.is_some_and(|w| !w.is_finite() || w <= 0.0) {
+            return Err(format!("memory '{name}': filter must be a width in Hz"));
+        }
+        Ok(())
+    }
 }
 
 /// A web UI account: `deti: { password: "$argon2id$…", role: admin, tx: true }`.
@@ -323,6 +368,10 @@ pub enum PanelControlType {
     Frequency,
     /// One of several choices, e.g. bands or modes.
     Selector,
+    /// The band with its segments and the radio's place in it.
+    BandMap,
+    /// The list of memories.
+    Memories,
 }
 
 impl PanelControlType {
@@ -341,7 +390,7 @@ impl PanelControlType {
             Self::Knob => matches!(c, Control::Relative { .. } | Control::Absolute { .. }),
             Self::Fader => matches!(c, Control::Absolute { .. }),
             Self::Frequency => matches!(c, Control::Relative { .. }),
-            Self::Selector => matches!(c, Control::Choice {}),
+            Self::Selector | Self::BandMap | Self::Memories => matches!(c, Control::Choice {}),
             Self::Display | Self::Led | Self::Meter | Self::AnalogMeter => false,
         }
     }
@@ -1390,6 +1439,10 @@ impl Profile {
     /// Cross-checks references between sections.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
+        if self.iaru_region.is_some_and(|r| !(1..=3).contains(&r)) {
+            errors.push("iaru_region must be 1, 2 or 3".into());
+        }
+        errors.extend(self.memories.iter().filter_map(|(n, m)| m.check(n).err()));
         for (i, m) in self.mappings.iter().enumerate() {
             let label = m
                 .name
@@ -1423,7 +1476,7 @@ impl Profile {
                         m.input.control.as_deref().unwrap_or_default()
                     )),
                     Ok(Some(c)) if !c.kind.accepts(&m.control) => errors.push(format!(
-                        "{label}: control '{}' does not fit this mapping: use kind button for buttons and switches, absolute for faders, relative for frequency displays, either of the two for knobs, choice for selectors",
+                        "{label}: control '{}' does not fit this mapping: use kind button for buttons and switches, absolute for faders, relative for frequency displays, either of the two for knobs, choice for selectors, band maps and memories",
                         m.input.control.as_deref().unwrap_or_default()
                     )),
                     Ok(_) => {}

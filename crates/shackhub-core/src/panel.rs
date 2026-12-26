@@ -311,6 +311,75 @@ feedback:
     }
 
     #[test]
+    fn memories_and_the_band_map() {
+        const P: &str = r#"
+endpoints: { sdr: { kind: tci, url: "ws://x" } }
+iaru_region: 1
+memories:
+  "14:00 net": { freq: 3650000, mode: LSB }
+  FT8: { freq: 14074000, mode: DIGU, filter: 3000 }
+  "7.100": { freq: 7100000 }
+surfaces:
+  shack:
+    kind: web
+    controls:
+      map: { type: band_map, at: [0, 0], size: [12, 2] }
+      mem: { type: memories, at: [0, 2], size: [6, 4] }
+mappings:
+  - { input: { surface: shack, control: map }, control: { kind: choice }, action: { set: { key: "radio.sdr.rx1.vfo.a.freq" } } }
+  - { input: { surface: shack, control: mem }, control: { kind: choice }, action: { set: { key: "radio.sdr.rx1.memory" } } }
+"#;
+        let mut e = Engine::new(Profile::from_yaml(P).unwrap());
+        let mut p = PanelClients::default();
+        let mut choose = |e: &mut Engine, c: &str, v: &str, now: f64| {
+            let i = PanelInput::Choose(v.into());
+            sets(&p.input(e, 1, NO_TX, "shack", c, i, now).0)
+        };
+        let freq = |hz: f64| ("radio.sdr.rx1.vfo.a.freq".to_string(), Value::Number(hz));
+        let mode = |m: &str| ("radio.sdr.rx1.mode".to_string(), Value::Text(m.into()));
+        let width = |w: f64| ("radio.sdr.rx1.filter.width".to_string(), Value::Number(w));
+        let on = |e: &Engine| e.state().get("radio.sdr.rx1.memory").unwrap().to_string();
+
+        assert_eq!(choose(&mut e, "map", "14100000", 0.0), [freq(14_100_000.0)]);
+        assert_eq!(choose(&mut e, "map", "13000000", 0.0), []);
+        assert_eq!(choose(&mut e, "map", "x", 0.0), []);
+        assert_eq!(on(&e), "");
+
+        e.handle_state("radio.sdr.rx1.mode", Value::Text("USB".into()), 0.0);
+        e.handle_state("radio.sdr.rx1.filter.width", Value::Number(2400.0), 0.0);
+        let fx = choose(&mut e, "mem", "FT8", 10.0);
+        assert_eq!(fx, [freq(14_074_000.0), mode("DIGU")]);
+        assert_eq!(on(&e), "FT8");
+        // The filter once the radio is in the mode.
+        assert_eq!(sets(&e.tick(200.0)), []);
+        assert_eq!(sets(&e.tick(500.0)), [width(3000.0)]);
+        assert_eq!(sets(&e.tick(900.0)), []);
+        // Tuned on meanwhile: no filter.
+        choose(&mut e, "mem", "14:00 net", 1000.0);
+        choose(&mut e, "mem", "FT8", 1100.0);
+        choose(&mut e, "map", "14075000", 1200.0);
+        assert_eq!(on(&e), "");
+        assert_eq!(sets(&e.tick(2000.0)), []);
+
+        assert_eq!(choose(&mut e, "mem", "none", 3000.0), []);
+        // A name that looks like a number; no mode: any will do.
+        assert_eq!(choose(&mut e, "mem", "7.100", 3000.0), [freq(7_100_000.0)]);
+        assert_eq!(on(&e), "7.100");
+        // Never away from a transmission.
+        e.handle_state("radio.sdr.tx.ptt", Value::Bool(true), 4000.0);
+        assert_eq!(choose(&mut e, "mem", "FT8", 4000.0), []);
+    }
+
+    #[test]
+    fn memories_and_region_are_checked() {
+        let bad = |s: &str| Profile::from_yaml(s).unwrap_err().to_string();
+        assert!(bad("iaru_region: 4\n").contains("1, 2 or 3"));
+        assert!(bad("memories: { a: { freq: -1 } }\n").contains("Hz"));
+        assert!(bad("memories: { \"{x}\": { freq: 1 } }\n").contains("name"));
+        assert!(Profile::from_yaml("iaru_region: 3\n").is_ok());
+    }
+
+    #[test]
     fn a_selector_sets_what_is_chosen() {
         let mut e = Engine::new(
             Profile::from_yaml(

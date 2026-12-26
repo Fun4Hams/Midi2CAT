@@ -269,7 +269,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories` (can be operated),
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -297,6 +297,27 @@ Setting `radio.<name>.rx1.band` (e.g. `20m`), from a panel or any other
 control, tunes to the frequency and mode last used on that band since
 ShackHub started, or to a usual voice frequency. It is refused while that
 radio transmits.
+
+Memories belong to the profile and work with every radio:
+
+```yaml
+iaru_region: 1                            # 1 (default), 2 or 3
+memories:
+  FT8 20 m: { freq: 14074000, mode: DIGU, filter: 3000 }   # mode and filter are optional
+```
+
+`radio.<name>.rx1.memory` is the memory the receiver is on, or empty. Setting
+it, from a panel, a MIDI button or a formula, recalls that memory: first the
+frequency and mode, then, once the radio had time to change its mode, the
+filter width. It is refused while that radio transmits. A `memories` control
+lists them; its mapping has `control: { kind: choice }` and sets that key.
+`PUT` and `DELETE /api/memories/{name}` store and remove one (operators and
+admins, not while transmitting, since saving reloads the profile).
+
+A `band_map` shows the band plan of the region (`web/bandplan.json`,
+simplified from the IARU documents) around the value of its feedback key, a
+frequency. Its mapping is a `choice` too: `{value}` is the frequency in Hz
+that was clicked.
 
 A profile with a radio but no web panel gets a built-in transceiver panel
 (`shackhub-core/src/default_panel.rs`): frequency, band, mode, PTT, meters, volume

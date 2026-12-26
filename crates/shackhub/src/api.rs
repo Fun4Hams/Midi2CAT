@@ -44,7 +44,7 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::Extension;
 use axum::{Json, Router};
-use shackhub_core::config::{Endpoint, Feedback, Mapping, Profile, Role, Surface, User};
+use shackhub_core::config::{Endpoint, Feedback, Mapping, Memory, Profile, Role, Surface, User};
 use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
 use shackhub_core::panel_edit::{self, PanelDoc};
@@ -136,6 +136,10 @@ pub async fn serve(
             "/commands.json",
             get(|| async { static_file("application/json", COMMANDS_JSON) }),
         )
+        .route(
+            "/bandplan.json",
+            get(|| async { static_file("application/json", BANDPLAN_JSON) }),
+        )
         .route("/api/state", get(all_state))
         .route("/api/state/{key}", get(one_state).put(set_state))
         .route("/api/mappings", post(add_mapping))
@@ -156,6 +160,11 @@ pub async fn serve(
         .route("/api/serial/ports", get(serial_ports))
         .route("/api/host", get(host_address))
         .route("/api/server", get(get_server).put(put_server))
+        .route("/api/region", axum::routing::put(put_region))
+        .route(
+            "/api/memories/{name}",
+            axum::routing::put(put_memory).delete(delete_memory),
+        )
         .route(
             "/api/surfaces/{name}",
             axum::routing::put(put_surface).delete(delete_surface),
@@ -300,6 +309,9 @@ const PANEL_EDITOR_JS: &str = include_str!("../web/panel-editor.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Command reference, built by tools/build_catalog.py.
 const COMMANDS_JSON: &str = include_str!("../web/commands.json");
+
+/// The IARU band plans for the band maps.
+const BANDPLAN_JSON: &str = include_str!("../web/bandplan.json");
 
 /// The page, with links relative to where it really is.
 fn panel_page(base: &str) -> impl IntoResponse {
@@ -635,6 +647,58 @@ async fn put_selector(
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
     outcome(put_entry(&api, "selectors", &name, body).await)
+}
+
+async fn put_region(State(api): State<Api>, Json(region): Json<u8>) -> impl IntoResponse {
+    let r = async {
+        let new = profile_edit::set_iaru_region(&api.read_profile()?, region)?;
+        api.save_and_reload(&new).await
+    };
+    outcome(r.await)
+}
+
+#[derive(serde::Deserialize)]
+struct PutMemory {
+    #[serde(flatten)]
+    memory: Memory,
+    /// The name it had before; none for a new one.
+    was: Option<String>,
+}
+
+/// Saving loads the profile again, which lets go of held buttons: not in
+/// the middle of someone's transmission.
+async fn not_transmitting(api: &Api) -> Result<(), String> {
+    let state = api
+        .ask(ApiRequest::GetState)
+        .await
+        .map_err(|_| "the bridge does not answer".to_string())?;
+    let on = |(k, v): (&String, &Value)| shackhub_core::engine::is_tx_key(k) && v.as_bool();
+    if state.iter().any(on) {
+        return Err("not while transmitting".into());
+    }
+    Ok(())
+}
+
+async fn put_memory(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    Json(body): Json<PutMemory>,
+) -> impl IntoResponse {
+    let r = async {
+        not_transmitting(&api).await?;
+        let text = api.read_profile()?;
+        let new = profile_edit::set_memory(&text, body.was.as_deref(), &name, &body.memory)?;
+        api.save_and_reload(&new).await
+    };
+    outcome(r.await)
+}
+
+async fn delete_memory(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
+    let r = async {
+        not_transmitting(&api).await?;
+        delete_entry(&api, "memories", &name).await
+    };
+    outcome(r.await)
 }
 
 async fn delete_selector(State(api): State<Api>, Path(name): Path<String>) -> impl IntoResponse {
@@ -1434,6 +1498,34 @@ mod starter_tests {
                 .apply(&text, "ctl", "rig")
                 .unwrap_or_else(|e| panic!("{}: {e}", t.id));
             assert!(n > 0, "{}", t.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn band_plans_are_in_order() {
+        let plan: serde_json::Value = serde_json::from_str(BANDPLAN_JSON).unwrap();
+        for region in ["1", "2", "3"] {
+            let bands = plan["regions"][region]["bands"].as_object().unwrap();
+            assert!(bands.len() >= 13);
+            for (band, segments) in bands {
+                let mut end = 0.0;
+                for s in segments.as_array().unwrap() {
+                    let (lo, hi) = (s[0].as_f64().unwrap(), s[1].as_f64().unwrap());
+                    assert!(lo >= end && hi > lo, "region {region}, {band}: {s}");
+                    end = hi;
+                    for khz in [lo, hi] {
+                        let of = shackhub_core::engine::band_of(khz * 1000.0);
+                        assert_eq!(of, band, "region {region}: {khz} kHz");
+                    }
+                    let uses = ["cw", "digital", "all", "beacon", "satellite", "fm"];
+                    assert!(uses.contains(&s[2].as_str().unwrap()));
+                }
+            }
         }
     }
 }

@@ -162,6 +162,8 @@ pub fn needed_role(method: &Method, path: &str) -> Role {
             Role::Viewer
         }
         (false, "state") if *method == Method::PUT => Role::Operator,
+        // Storing a frequency is part of operating a radio.
+        (false, "memories") => Role::Operator,
         // POST /api/mappings/{name} presses a mapped button.
         (false, "mappings") if *method == Method::POST && rest.contains('/') => Role::Operator,
         _ => Role::Admin,
@@ -263,6 +265,9 @@ mod tests {
         let post = Method::POST;
         assert_eq!(needed_role(&get, "/api/state"), Role::Viewer);
         assert_eq!(needed_role(&get, "/api/ws"), Role::Viewer);
+        let store = needed_role(&Method::PUT, "/api/memories/FT8");
+        assert_eq!(store, Role::Operator);
+        assert_eq!(needed_role(&Method::PUT, "/api/region"), Role::Admin);
         assert_eq!(needed_role(&get, "/api/profile"), Role::Viewer);
         assert_eq!(needed_role(&get, "/api/profile/yaml"), Role::Admin);
         assert_eq!(

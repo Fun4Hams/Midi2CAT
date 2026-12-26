@@ -76,6 +76,8 @@ const panelEditor = (() => {
       ["Tune (on/off)", { type: "button", size: [2, 1], label: "TUNE", color: "#d92d2d" }, [button, { toggle: `${R}.tx.tune` }], { key: `${R}.tx.tune` }],
       ["Bands", { type: "selector", size: [12, 1], label: "Band", choices: ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"], names: ["160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"] }, [choice, { set: { key: `${R}.rx1.band` } }], { key: `${R}.rx1.band` }],
       ["Modes", { type: "selector", size: [6, 1], label: "Mode", choices: ["LSB", "USB", "CWU", "AM", "DIGU"], names: ["LSB", "USB", "CW", "AM", "DIG"] }, [choice, { set: { key: mode } }], { key: mode }],
+      ["Band map", { type: "band_map", size: [12, 2], label: "Band" }, [choice, { set: { key: freq } }], { key: freq }],
+      ["Memories", { type: "memories", size: [6, 4], label: "Memories" }, [choice, { set: { key: `${R}.rx1.memory` } }], { key: `${R}.rx1.memory` }],
       ["Mode, next", { type: "button", size: [2, 2], label: "Mode" }, [button, { cycle: { key: mode, values: ["LSB", "USB", "CWU", "AM", "DIGU"] } }], { key: mode }],
       ["One mode", { type: "button", size: [1, 1], label: "USB" }, [button, { set: { key: mode, value: "USB" } }], { text: "", led: { on_when: `${mode} == USB` } }],
       ["Go to frequency", { type: "button", size: [2, 1], label: "40 m" }, [button, { set: { key: freq, value: "7100000" } }], { text: "", led: { on_when: `${R}.rx1.band == 40m` } }],
@@ -470,6 +472,7 @@ const panelEditor = (() => {
   const POSSIBLE = {
     button: ["hold", "toggle", "set", "cycle", "select"], switch: ["toggle"], fader: ["value"],
     selector: ["choose", "select"], knob: ["value", "step"], frequency: ["step"],
+    band_map: ["choose"], memories: ["choose"],
   };
   function doing(id) {
     const maps = mapOf(id);

@@ -8,8 +8,8 @@
 
 use crate::config::mode_family;
 use crate::config::{
-    Action, ButtonMode, Control, Endpoint, Feedback, Input, Mapping, MqttBridge, PressType,
-    Profile, Surface, Surfaces,
+    Action, ButtonMode, Control, Endpoint, Feedback, Input, Mapping, MqttBridge, PanelControlType,
+    PressType, Profile, Surface, Surfaces,
 };
 use crate::curve::{Takeover, TakeoverState};
 #[cfg(test)]
@@ -156,6 +156,8 @@ pub struct Engine {
     tx_untouched: bool,
     /// Where each receiver last was on a band: (`radio.x.rx1`, band).
     band_spots: HashMap<(String, &'static str), BandSpot>,
+    /// Filters still to be set after a recall: receiver → memory, when.
+    late_filters: HashMap<String, (String, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -186,6 +188,9 @@ fn receiver_of<'a>(key: &'a str, name: &str) -> Option<&'a str> {
     let rx = base.rsplit('.').next()?;
     (key.starts_with("radio.") && rx.starts_with("rx")).then_some(base)
 }
+
+/// How long a radio gets to change its mode before the filter is set.
+const FILTER_AFTER_MODE_MS: f64 = 400.0;
 
 /// Where to start on a band nobody has been on yet: a voice frequency that is
 /// inside the band in all three IARU regions, or CW where there is no voice.
@@ -342,6 +347,7 @@ impl Engine {
             tx_refused: false,
             tx_untouched: false,
             band_spots: HashMap::new(),
+            late_filters: HashMap::new(),
             profile,
             state,
             rt,
@@ -465,7 +471,14 @@ impl Engine {
     /// Whether a selector has this choice.
     fn offers(&self, surface: &str, control: &str, choice: &str) -> bool {
         let c = self.profile.panel_control(surface, Some(control));
-        matches!(c, Ok(Some(c)) if c.choices.iter().any(|x| x == choice))
+        let Ok(Some(c)) = c else {
+            return false;
+        };
+        match c.kind {
+            PanelControlType::BandMap => choice.parse().is_ok_and(|hz| !band_of(hz).is_empty()),
+            PanelControlType::Memories => self.profile.memories.contains_key(choice),
+            _ => c.choices.iter().any(|x| x == choice),
+        }
     }
 
     /// Run `f` for someone who may (or may not) key a transmitter. Without
@@ -652,6 +665,7 @@ impl Engine {
         if let Some(rx) = receiver_of(key, "vfo.a.freq").or(receiver_of(key, "mode")) {
             let rx = rx.to_string();
             self.note_band_spot(&rx);
+            self.note_memory(&rx, now, fx);
         }
         // The band follows the frequency: `radio.<name>.rx1.band`.
         if let Some(k) = band_key(key) {
@@ -884,6 +898,7 @@ impl Engine {
         let mut fx = Vec::new();
         self.tick_safety(now, &mut fx);
         self.tick_bridges(now, &mut fx);
+        self.set_late_filters(now, &mut fx);
         for idx in 0..self.profile.mappings.len() {
             let m = &self.profile.mappings[idx];
             if let Control::Button {
@@ -1390,6 +1405,10 @@ impl Engine {
             self.go_to_band(rx, &value.to_string(), now, fx);
             return;
         }
+        if let Some(rx) = receiver_of(key, "memory") {
+            self.recall(rx, &value.to_string(), now, fx);
+            return;
+        }
         if self.tx_untouched && is_tx_key(key) {
             return;
         }
@@ -1474,13 +1493,7 @@ impl Engine {
         if get("band").as_deref() == Some(band) {
             return;
         }
-        let radio = rx.rsplit_once('.').map_or(rx, |(r, _)| r);
-        let on = |k: &str| {
-            self.state
-                .get(&format!("{radio}.tx.{k}"))
-                .is_some_and(Value::as_bool)
-        };
-        if on("ptt") || on("tune") {
+        if self.transmits(rx) {
             fx.push(Effect::Log(format!(
                 "{rx}: the band cannot change while transmitting"
             )));
@@ -1505,6 +1518,126 @@ impl Engine {
         if let Some(m) = spot.mode.filter(|m| Some(m) != mode.as_ref()) {
             self.set_key(&format!("{rx}.mode"), Value::Text(m), now, fx);
         }
+    }
+
+    /// Whether the radio of this receiver transmits.
+    fn transmits(&self, rx: &str) -> bool {
+        let radio = rx.rsplit_once('.').map_or(rx, |(r, _)| r);
+        ["ptt", "tune"].iter().any(|k| {
+            self.state
+                .get(&format!("{radio}.tx.{k}"))
+                .is_some_and(Value::as_bool)
+        })
+    }
+
+    /// Setting `radio.x.rx1.memory` tunes the receiver to that memory.
+    fn recall(&mut self, rx: &str, name: &str, now: f64, fx: &mut Vec<Effect>) {
+        // A name such as 7.100 may have become a number on its way here.
+        let number = name.parse::<f64>().ok();
+        let all = &self.profile.memories;
+        let same = |n: &str| number.is_some() && n.parse::<f64>().ok() == number;
+        let hit = all
+            .get_key_value(name)
+            .or_else(|| all.iter().find(|(n, _)| same(n)));
+        let Some((name, m)) = hit.map(|(n, m)| (n.clone(), m.clone())) else {
+            fx.push(Effect::Log(format!(
+                "{rx}.memory: there is no memory '{name}'"
+            )));
+            return;
+        };
+        if self.transmits(rx) {
+            fx.push(Effect::Log(format!(
+                "{rx}: no memory recall while transmitting"
+            )));
+            return;
+        }
+        // First the frequency: a radio may bring a mode of its own along.
+        self.set_key(&format!("{rx}.vfo.a.freq"), Value::Number(m.freq), now, fx);
+        if let Some(mode) = m.mode {
+            let k = format!("{rx}.mode");
+            if self.state.get(&k).map(|v| v.to_string()).as_ref() != Some(&mode) {
+                self.set_key(&k, Value::Text(mode), now, fx);
+            }
+        }
+        // The filter belongs to the mode, so the radio has to be in it first.
+        self.late_filters.remove(rx);
+        if m.filter.is_some() {
+            self.late_filters
+                .insert(rx.to_string(), (name, now + FILTER_AFTER_MODE_MS));
+        }
+    }
+
+    fn set_late_filters(&mut self, now: f64, fx: &mut Vec<Effect>) {
+        let due: Vec<_> = self
+            .late_filters
+            .iter()
+            .filter(|(_, (_, at))| *at <= now)
+            .map(|(rx, (name, _))| (rx.clone(), name.clone()))
+            .collect();
+        for (rx, name) in due {
+            self.late_filters.remove(&rx);
+            let k = format!("{rx}.filter.width");
+            let now_at = self.state.get(&format!("{rx}.memory"));
+            // Only for a radio that has such a filter, and is still there.
+            if now_at.map(|v| v.to_string()).as_ref() != Some(&name) || self.state.get(&k).is_none()
+            {
+                continue;
+            }
+            if let Some(w) = self.profile.memories.get(&name).and_then(|m| m.filter) {
+                self.set_key(&k, Value::Number(w), now, fx);
+            }
+        }
+    }
+
+    /// Keep `radio.x.rx1.memory` at the memory the receiver is on, if any.
+    fn note_memory(&mut self, rx: &str, now: f64, fx: &mut Vec<Effect>) {
+        let key = format!("{rx}.memory");
+        if self.profile.memories.is_empty() && self.state.get(&key).is_none() {
+            return;
+        }
+        let hz = self.state.get(&format!("{rx}.vfo.a.freq"));
+        let hz = hz.and_then(Value::as_f64).unwrap_or(0.0);
+        let mode = self.state.get(&format!("{rx}.mode")).map(|m| m.to_string());
+        let here: Vec<_> = self
+            .profile
+            .memories
+            .iter()
+            .filter(|(_, m)| (m.freq - hz).abs() < 1.0)
+            .collect();
+        let same = |m: &str| mode.as_ref().is_some_and(|x| x.eq_ignore_ascii_case(m));
+        // Radios have names of their own for a mode, e.g. CWU for CW.
+        let alike = |m: &str| {
+            mode.as_ref()
+                .is_some_and(|x| mode_family(x) == mode_family(m))
+        };
+        let find = |f: &dyn Fn(&str) -> bool| {
+            here.iter()
+                .find(|(_, m)| m.mode.as_deref().is_none_or(f))
+                .map(|(n, _)| n.to_string())
+        };
+        let name = find(&same).or_else(|| find(&alike)).unwrap_or_default();
+        let value = Value::Text(name);
+        if self.state.set(&key, value.clone()) {
+            fx.push(Effect::Local {
+                key: key.clone(),
+                value,
+            });
+            self.state_changed(&key, now, fx);
+        }
+    }
+
+    /// Call after the memories changed: which one is each receiver on?
+    pub fn note_memories(&mut self, now: f64) -> Vec<Effect> {
+        let all: Vec<String> = self
+            .state
+            .iter()
+            .filter_map(|(k, _)| receiver_of(k, "vfo.a.freq").map(String::from))
+            .collect();
+        let mut fx = Vec::new();
+        for rx in all {
+            self.note_memory(&rx, now, &mut fx);
+        }
+        fx
     }
 
     /// Take over what the engine before knew, after the profile changed.

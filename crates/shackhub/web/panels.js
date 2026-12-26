@@ -494,6 +494,195 @@ const panels = (() => {
     };
   }
 
+  // The band the radio is on, with its segments: click or tap to tune.
+  const USES = { cw: "CW", digital: "Digital", all: "All modes", beacon: "Beacons", satellite: "Satellite", fm: "FM" };
+  const mhz = (khz) => (khz / 1000).toFixed(khz % 1 ? 4 : 3);
+  let plan = null; // IARU region -> { source, bands }
+  fetch("bandplan.json").then((r) => r.json()).then((p) => { plan = p.regions; for (const id of views.keys()) apply(id); }).catch(() => {});
+  function bandMap(id, c, ctx) {
+    const e = el("div", "pc pc-bandmap");
+    const label = el("span", "pc-label", c.label ?? id), value = el("span", "pc-value", "–");
+    const head = el("div", "pc-head"), track = el("div", "pc-band"), marks = el("div", "pc-ticks");
+    head.append(label, value);
+    e.append(head, track, marks);
+    const needle = el("b");
+    const region = app.profile?.iaru_region || 1;
+    let band = null, at; // { name, lo, hi, segments }; kHz
+    const find = (khz) => {
+      for (const [name, segments] of Object.entries(plan?.[region]?.bands || {})) {
+        const lo = segments[0][0], hi = segments[segments.length - 1][1];
+        if (khz >= lo && khz <= hi) return { name, lo, hi, segments };
+      }
+      return null;
+    };
+    const part = (khz) => ((khz - band.lo) / (band.hi - band.lo)) * 100;
+    const useOf = (khz) => USES[band.segments.find(([a, b]) => khz >= a && khz < b)?.[2]] ?? "";
+    const say = (khz) => {
+      value.textContent = khz === undefined ? "–"
+        : band ? `${mhz(khz)} MHz ${useOf(khz)}` : `outside the bands of IARU region ${region}`;
+    };
+    function lay() {
+      track.textContent = "";
+      marks.textContent = "";
+      e.classList.toggle("unknown", !band);
+      label.textContent = [c.label ?? id, band?.name.replace(/(c?m)$/, " $1")].filter(Boolean).join(" ");
+      if (!band) return;
+      for (const [a, b, use] of band.segments) {
+        const room = ((part(b) - part(a)) / 100) * (c.size?.[0] ?? 1) * ctx.cell;
+        const s = el("i", use, USES[use].length * 7 + 4 < room ? USES[use] : "");
+        s.style.left = part(a) + "%";
+        s.style.width = part(b) - part(a) + "%";
+        s.title = `${mhz(a)}–${mhz(b)} MHz: ${USES[use]}`;
+        track.append(s);
+      }
+      for (const [name, m] of Object.entries(app.profile?.memories || {})) {
+        const khz = m.freq / 1000;
+        if (khz < band.lo || khz > band.hi) continue;
+        const s = el("u");
+        s.style.left = part(khz) + "%";
+        s.dataset.khz = khz;
+        s.title = `${name}: ${mhz(khz)} MHz`;
+        track.append(s);
+      }
+      track.append(needle);
+      const span = band.hi - band.lo, raw = span / Math.max(2, ((c.size?.[0] ?? 1) * ctx.cell) / 80);
+      const ten = 10 ** Math.floor(Math.log10(raw)), step = ten * [1, 2, 5, 10].find((k) => k * ten >= raw);
+      for (let n = Math.ceil(band.lo / step - 1e-9); n * step <= band.hi + 1e-9; n++) {
+        const t = el("span", "", String(+((n * step) / 1000).toFixed(4))), p = part(n * step);
+        t.style.left = p + "%";
+        if (p < 4) t.classList.add("first"); else if (p > 96) t.classList.add("last");
+        marks.append(t);
+      }
+    }
+    // The frequency under the pointer, as round as the pixels allow.
+    const under = (ev) => {
+      const spot = ev.target.closest?.("u");
+      if (spot) return +spot.dataset.khz;
+      const r = track.getBoundingClientRect(), per = (band.hi - band.lo) / r.width;
+      const step = [0.01, 0.1, 0.5, 1, 5, 10, 50].find((s) => s >= per) ?? 100;
+      const khz = band.lo + (ev.clientX - r.left) * per;
+      return Math.max(band.lo, Math.min(band.hi, Math.round(khz / step) * step));
+    };
+    const tune = (khz) => input(id, { choose: String(Math.round(khz * 1000)) });
+    if (ctx.enabled) {
+      e.classList.add("works");
+      track.tabIndex = 0;
+      track.setAttribute("role", "slider");
+      track.setAttribute("aria-label", (c.label ?? id) + ": tune within the band");
+      track.addEventListener("pointermove", (ev) => { if (band && ev.pointerType === "mouse") say(under(ev)); });
+      track.addEventListener("pointerleave", () => say(at));
+      track.addEventListener("click", (ev) => { if (band) tune(under(ev)); });
+      track.addEventListener("keydown", (ev) => {
+        const n = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+        if (!n || !band) return;
+        ev.preventDefault();
+        tune(Math.max(band.lo, Math.min(band.hi, Math.round(at) + n)));
+      });
+    }
+    return {
+      el: e,
+      show(s) {
+        at = typeof s.value === "number" ? s.value / 1000 : undefined;
+        const b = at === undefined ? null : find(at);
+        if (b?.name !== band?.name || !track.firstChild) { band = b; lay(); }
+        if (band) needle.style.left = part(at) + "%";
+        track.setAttribute("aria-valuetext", at === undefined ? "" : mhz(at) + " MHz");
+        if (!track.matches(":hover")) say(at);
+      },
+    };
+  }
+
+  // Stored frequencies: click one to go there, store where the radio is.
+  function memories(id, c, ctx) {
+    const e = el("div", "pc pc-memories");
+    const head = el("div", "pc-head"), list = el("div", "pc-list"), form = el("form", "hidden");
+    head.append(el("span", "pc-label", c.label ?? id));
+    e.append(head, list, form);
+    const all = Object.entries(app.profile?.memories || {}).sort(([a, x], [b, y]) => x.freq - y.freq || a.localeCompare(b));
+    const rows = new Map();
+    // The receiver this control works, e.g. radio.sdr.rx1.
+    const now = (k) => {
+      const key = ctx.maps[0]?.action?.set?.key ?? "";
+      const rx = key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").replace(/\.memory$/, "");
+      return app.state.get(`${rx}.${k}`);
+    };
+    const here = () => {
+      const freq = now("vfo.a.freq"), mode = now("mode"), filter = now("filter.width");
+      return { freq, ...(mode ? { mode: String(mode) } : {}), ...(filter > 0 ? { filter } : {}) };
+    };
+    const small = (text, run, cls = "") => {
+      const b = el("button", "small " + cls, text);
+      b.type = "button";
+      b.addEventListener("click", run);
+      return b;
+    };
+    const close = () => { form.classList.add("hidden"); list.classList.remove("hidden"); };
+    function ask(name) { // no name: store a new one
+      const old = name === undefined ? null : app.profile.memories[name];
+      const what = old || here();
+      if (!what.freq) return problem("The radio has not reported its frequency yet.");
+      const field = el("input");
+      field.maxLength = 40;
+      field.setAttribute("aria-label", "Name of the memory");
+      field.value = name ?? [mhz(what.freq / 1000), what.mode].filter(Boolean).join(" ");
+      const bad = el("small", "bad");
+      const act = async (method, to, body) => {
+        const r = await api(method, "/api/memories/" + encodeURIComponent(to), body);
+        if (r.ok && r.data?.ok) { close(); refreshProfile(); } else bad.textContent = r.data?.message || "It could not be saved.";
+      };
+      const save = (m) => {
+        const to = field.value.trim();
+        if (!to) { bad.textContent = "Give it a name."; return; }
+        act("PUT", to, { ...m, ...(old ? { was: name } : {}) });
+      };
+      form.onsubmit = (ev) => { ev.preventDefault(); save(what); };
+      const ok = el("button", "small primary", old ? "Rename" : "Store");
+      const line = el("div", "pc-actions");
+      line.append(ok);
+      if (old) {
+        line.append(small("Replace with current", () => (now("vfo.a.freq") ? save(here()) : problem("The radio has not reported its frequency yet."))),
+          small("Delete", () => act("DELETE", name), "danger"));
+      }
+      line.append(small("Cancel", close));
+      form.replaceChildren(el("small", "muted", describe(what)), field, line, bad);
+      form.classList.remove("hidden");
+      list.classList.add("hidden");
+      field.focus();
+      field.select();
+    }
+    const describe = (m) => [fmtFreq(m.freq), m.mode, m.filter && `${m.filter} Hz wide`].filter(Boolean).join(" · ");
+    if (ctx.enabled) head.append(small("Store", () => ask()));
+    for (const [name, m] of all) {
+      const row = el("div", "pc-memory"), go = el("button");
+      go.type = "button";
+      go.disabled = !ctx.enabled;
+      go.title = describe(m);
+      go.append(el("b", "", name), el("span", "", fmtFreq(m.freq)), el("em", "", m.mode ?? ""));
+      go.addEventListener("click", () => input(id, { choose: name }));
+      row.append(go);
+      if (ctx.enabled) {
+        const more = small("⋯", () => ask(name));
+        more.setAttribute("aria-label", `Change ${name}`);
+        row.append(more);
+      }
+      list.append(row);
+      rows.set(name, row);
+    }
+    if (!all.length) list.append(el("p", "muted", ctx.enabled ? "Nothing stored yet. “Store” keeps the frequency, mode and filter of the radio." : "Nothing stored yet."));
+    return {
+      el: e,
+      show(s) { for (const [n, row] of rows) row.classList.toggle("on", n === s.text); },
+    };
+  }
+  function problem(message) {
+    const n = $("#panel-note");
+    n.textContent = message;
+    n.classList.add("bad");
+    n.classList.remove("hidden");
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(note, 5000);
+  }
+
   function display(id, c) {
     const e = el("div", "pc pc-display");
     if (c.label) e.append(el("span", "pc-label", c.label));
@@ -511,7 +700,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // A control can have a key of its own (`hotkey`). It works while the panel
@@ -594,7 +783,7 @@ const panels = (() => {
     const names = Object.keys(list);
     if (!list[name] && !(only && names.length)) { letGo(); name = names[0] ?? null; }
     const me = app.me || {}, kind = screenKind();
-    const key = JSON.stringify([name, kind, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, names, me.auth, me.role, me.tx]);
+    const key = JSON.stringify([name, kind, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, app.profile?.memories, app.profile?.iaru_region, names, me.auth, me.role, me.tx]);
     if (key === drawn) { for (const id of views.keys()) apply(id); return; }
     letGo();
     drawn = key;
@@ -670,7 +859,7 @@ const panels = (() => {
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (v.el.tagName === "BUTTON") v.el.disabled = true;

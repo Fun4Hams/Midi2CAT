@@ -464,6 +464,10 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   press **Save**. Ctrl (⌘ on a Mac) with C, X, V and Z copies, cuts, pastes
   and undoes, also from one panel to another. Meters and displays show live values
   while you edit. **New panel** adds another one.
+  A **band map** shows the segments of the band plan, your place on the band
+  and your memories: click or tap to tune. Set your IARU region once under
+  **Settings**. **Memories** stores frequency, mode and filter under a name
+  and recalls them on any of your radios. Add both from the editor's list.
   Buttons can have a key on the keyboard, for example the space bar for PTT:
   it works while the panel is on screen and you are not typing in a field.
   **Phone** and **Tablet** in the editor give those screens an arrangement of

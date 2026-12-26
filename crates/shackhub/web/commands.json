@@ -783,7 +783,18 @@
 },
 {
 "key": "rx1.band",
-"desc": "The band of VFO A, from its frequency (read only): 160m … 10m, 6m, 4m, 2m, 70cm, 23cm; empty outside the bands. Use it in automations and sync rules",
+"desc": "The band of VFO A, from its frequency: 160m … 10m, 6m, 4m, 2m, 70cm, 23cm; empty outside the bands. Setting it goes back to where you last were on that band. Use it in automations and sync rules",
+"values": "text",
+"kinds": [
+"tci",
+"kenwood",
+"rigctld",
+"icom"
+]
+},
+{
+"key": "rx1.memory",
+"desc": "The memory VFO A is on, by its name (see `memories:` in the profile); set it to recall one",
 "values": "text",
 "kinds": [
 "tci",
