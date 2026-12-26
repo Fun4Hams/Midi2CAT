@@ -374,6 +374,9 @@ pub enum PanelControlType {
     Memories,
     /// A compass that shows and turns a rotator.
     Rotator,
+    /// Radios against antennas, see `antenna_switch.rs`. Its `rows` say what
+    /// it sets, so it needs no mapping.
+    AntennaSwitch,
 }
 
 impl PanelControlType {
@@ -381,7 +384,7 @@ impl PanelControlType {
     pub fn is_input(self) -> bool {
         !matches!(
             self,
-            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter
+            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter | Self::AntennaSwitch
         )
     }
 
@@ -395,7 +398,9 @@ impl PanelControlType {
             Self::Selector | Self::BandMap | Self::Memories | Self::Rotator => {
                 matches!(c, Control::Choice {})
             }
-            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter => false,
+            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter | Self::AntennaSwitch => {
+                false
+            }
         }
     }
 }
@@ -424,7 +429,7 @@ pub struct PanelControl {
     /// The values at the two ends of a knob, fader or meter (default 0..1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(f64, f64)>,
-    /// Selectors: the values to choose from.
+    /// Selectors: the values to choose from. Antenna switches: the antennas.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -442,6 +447,46 @@ pub struct PanelControl {
     /// browsers call it, in lower case: `space`, `f1`, `a`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// Antenna switches: the radios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<SwitchRow>,
+    /// Antenna switches: the value for "no antenna", if the switch has one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "scalar"
+    )]
+    pub off: Option<String>,
+    /// Antenna switches: an antenna may go to several radios at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+}
+
+/// One radio port of an antenna switch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwitchRow {
+    pub name: String,
+    /// The key that takes the antenna.
+    pub key: String,
+    /// Where the switch reports the antenna it is on, if not in `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<String>,
+    /// The radio (or `$selector`) at this port. While it transmits, its
+    /// antenna is not switched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<String>,
+}
+
+fn scalar<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    match Option::<serde_json::Value>::deserialize(d)? {
+        None => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(s)),
+        Some(v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_))) => {
+            Ok(Some(v.to_string()))
+        }
+        Some(_) => Err(serde::de::Error::custom("expected a text or a number")),
+    }
 }
 
 /// A list of texts in which numbers and true/false need no quotes. (Inside
@@ -1404,7 +1449,16 @@ impl Profile {
             let mut keys = BTreeMap::new();
             for (c, p) in controls {
                 let label = format!("panel {name}: control '{c}'");
-                if p.kind == PanelControlType::Selector {
+                if p.kind == PanelControlType::AntennaSwitch {
+                    self.check_switch(&label, p, errors);
+                } else if !p.rows.is_empty() || p.off.is_some() || p.shared {
+                    errors.push(format!(
+                        "{label}: only an antenna_switch has `rows`, `off` and `shared`"
+                    ));
+                }
+                if p.kind == PanelControlType::AntennaSwitch {
+                    // checked above
+                } else if p.kind == PanelControlType::Selector {
                     if p.choices.is_empty() {
                         errors.push(format!("{label}: a selector needs `choices`"));
                     }
@@ -1435,6 +1489,39 @@ impl Profile {
                     .is_some_and(|(lo, hi)| lo == hi || !lo.is_finite() || !hi.is_finite())
                 {
                     errors.push(format!("{label}: range needs two different numbers"));
+                }
+            }
+        }
+    }
+
+    fn check_switch(&self, label: &str, p: &PanelControl, errors: &mut Vec<String>) {
+        if p.choices.is_empty() || p.rows.is_empty() {
+            errors.push(format!(
+                "{label}: an antenna_switch needs `choices` (the antennas) and `rows` (the radios)"
+            ));
+        }
+        for (i, c) in p.choices.iter().enumerate() {
+            if p.choices[..i].contains(c) || p.off.as_ref() == Some(c) {
+                errors.push(format!("{label}: the value {c} is there twice"));
+            }
+        }
+        for (i, r) in p.rows.iter().enumerate() {
+            let row = format!("{label}: row '{}'", r.name);
+            if r.key.trim().is_empty() {
+                errors.push(format!("{row} needs a key"));
+            } else if p.rows[..i].iter().any(|o| o.key == r.key) {
+                errors.push(format!("{row} needs its own key"));
+            }
+            if crate::engine::is_tx_key(&r.key) {
+                errors.push(format!("{row}: {} would transmit", r.key));
+            }
+            if let Some(radio) = &r.radio {
+                let known = match radio.strip_prefix('$') {
+                    Some(s) => self.selectors.contains_key(s),
+                    None => self.endpoints.contains_key(radio),
+                };
+                if !known {
+                    errors.push(format!("{row}: there is no radio '{radio}'"));
                 }
             }
         }

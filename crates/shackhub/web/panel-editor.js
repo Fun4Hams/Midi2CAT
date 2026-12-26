@@ -101,7 +101,19 @@ const panelEditor = (() => {
       ready.push(["Elevation" + more, { type: "fader", size: [4, 1], label: "Elevation" + more, unit: "°", range: [0, 90] }, [{ kind: "absolute", range: [0, 90] }, { set: { key: `${K}.target.el` } }], { key: `${K}.el` }]);
       ready.push(["Park rotator" + more, { type: "button", size: [2, 1], label: "Park" + more }, [button, { set: { key: `${K}.park`, value: "true" } }], { text: "" }]);
     }
+    // Rows: [radio, key, where the switch reports, endpoint of the radio]
+    const matrix = (title, rows, more = {}) => ["" + title, { type: "antenna_switch", size: [6, Math.max(3, rows.length + 1)], label: "Antennas", choices: ["1", "2", "3", "4"],
+      names: ["Antenna 1", "Antenna 2", "Antenna 3", "Antenna 4"], rows, ...more }];
+    for (const g of endpointsOf("antenna_genius")) {
+      const names = [...app.state].map(([k, v]) => [k.match(/^radio\.([^.]+)\.antenna\.(\d+)$/), v]).filter(([m]) => m?.[1] === g)
+        .map(([m, v]) => [+m[2], String(v)]).sort(([a], [b]) => a - b);
+      ready.push(matrix(endpointsOf("antenna_genius").length > 1 ? `Antenna Genius ${g}` : "Antenna Genius",
+        ["a", "b"].map((p, i) => ({ name: radios()[i] || `Port ${p.toUpperCase()}`, key: `radio.${g}.port.${p}.ant`, shows: `radio.${g}.port.${p}.tx`, ...(radios()[i] ? { radio: radios()[i] } : {}) })),
+        { off: "0", ...(names.length ? { choices: names.map(([n]) => String(n)), names: names.map(([, v]) => v) } : {}) }));
+    }
+    const rigs = radios().slice(0, 4);
     const plain = [
+      matrix("Antenna switch", rigs.length ? rigs.map((r) => ({ name: r, key: `var.antenna_${slug(r)}`, radio: r })) : [1, 2].map((n) => ({ name: `Radio ${n}`, key: `var.antenna_${n}` }))),
       ["Button", { type: "button", size: [2, 1], label: "Button" }],
       ["Switch", { type: "switch", size: [2, 1], label: "Switch" }],
       ["Selector", { type: "selector", size: [4, 1], label: "Selector", choices: ["1", "2", "3"] }],
@@ -566,6 +578,51 @@ const panelEditor = (() => {
     if (c.color) colors.append(button("Default color", () => { edit("nocolor", () => { delete c.color; }); sheet(); }, "small"));
     s.append(colors);
 
+    const choiceField = (title, hint) => {
+      if ([...(c.choices || []), ...(c.names || [])].some((x) => /[,=]/.test(x))) return;
+      const now = (c.choices || []).map((v, i) => ((c.names?.[i] ?? v) === v ? v : `${v} = ${c.names[i]}`)).join(", ");
+      s.append(field(title, text(now, (v) => edit("choices", () => {
+        const list = v.split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([x]) => x);
+        c.choices = list.map(([x]) => x);
+        c.names = list.map(([x, n]) => n || x);
+        if (String(c.names) === String(c.choices)) delete c.names;
+      }), { spellcheck: false }), hint));
+    };
+    if (c.type === "antenna_switch") {
+      choiceField("Antennas", "What the switch calls it = its name, with commas: 1 = Beam, 2 = Dipole");
+      c.rows.forEach((r, n) => {
+        const box = el("fieldset", "pe-rig");
+        box.append(el("legend", "", `Radio ${n + 1}`));
+        box.append(field("Name", text(r.name, (v) => edit("rig" + n, () => { r.name = v; }))));
+        const pick = el("select");
+        for (const [v, t] of [["", "None"], ...radios().map((x) => [x, x]), ...(radioSelector() ? [["$" + radioSelector(), "The selected radio"]] : [])]) {
+          const o = el("option", "", t);
+          o.value = v;
+          pick.append(o);
+        }
+        pick.value = r.radio || "";
+        pick.addEventListener("change", () => edit("radio" + n, () => setOr(r, "radio", pick.value)));
+        box.append(field("Don't switch while this transmits", pick));
+        box.append(field("Key that takes the antenna", text(r.key, (v) => edit("rigkey" + n, () => { r.key = v.trim(); }), { list: "key-list", spellcheck: false }), "A var.… can be sent on over MQTT or HTTP by an automation"));
+        box.append(field("Key that reports it (optional)", text(r.shows, (v) => edit("rigshows" + n, () => setOr(r, "shows", v.trim())), { list: "key-list", spellcheck: false })));
+        if (c.rows.length > 1) box.append(button("Remove radio", () => { edit("rigout", () => c.rows.splice(n, 1)); sheet(); }, "small"));
+        s.append(box);
+      });
+      s.append(button("Add a radio", () => { edit("rigin" + c.rows.length, () => {
+        const used = c.rows.map((x) => x.key);
+        const k = free("var.antenna_" + (c.rows.length + 1), used);
+        c.rows.push({ name: `Radio ${c.rows.length + 1}`, key: k });
+      }); sheet(); }, "small"));
+      s.append(field("Value for no antenna (optional)", text(c.off, (v) => edit("off", () => setOr(c, "off", v.trim())), { spellcheck: false }), "Then a click on the connected antenna disconnects it"));
+      const sh = el("input");
+      sh.type = "checkbox";
+      sh.checked = !!c.shared;
+      sh.addEventListener("change", () => edit("shared", () => setOr(c, "shared", sh.checked || undefined)));
+      const l = el("label", "pe-check");
+      l.append(sh, " Several radios may use the same antenna");
+      s.append(l);
+    }
+
     if (POSSIBLE[c.type]) {
       const does = doing(id);
       const pick = el("select");
@@ -585,15 +642,7 @@ const panelEditor = (() => {
         k.addEventListener("change", resheet);
         s.append(field("What it changes", k, "A key from the State or Commands tab"));
       }
-      if (c.type === "selector" && !(c.choices || []).some((x) => /[,=]/.test(x)) && !(c.names || []).some((x) => /[,=]/.test(x))) {
-        const now = (c.choices || []).map((v, i) => ((c.names?.[i] ?? v) === v ? v : `${v} = ${c.names[i]}`)).join(", ");
-        s.append(field("Choices", text(now, (v) => edit("choices", () => {
-          const list = v.split(",").map((x) => x.split("=").map((y) => y.trim())).filter(([x]) => x);
-          c.choices = list.map(([x]) => x);
-          c.names = list.map(([x, n]) => n || x);
-          if (String(c.names) === String(c.choices)) delete c.names;
-        }), { spellcheck: false }), "With commas. To write something else on a choice: CWU = CW"));
-      }
+      if (c.type === "selector") choiceField("Choices", "With commas. To write something else on a choice: CWU = CW");
       if (does === "set") s.append(field("Value", text(a.set.value, (v) => edit("value", () => { a.set.value = v.trim(); }), { spellcheck: false })));
       if (does === "cycle") s.append(field("Values", text(a.cycle.values.join(", "), (v) => edit("values", () => { a.cycle.values = v.split(",").map((x) => x.trim()).filter(Boolean); }), { spellcheck: false }), "In order, with commas"));
       if (does === "step" && typeof a.step.base !== "object") s.append(field("Step", text(a.step.base, (v) => edit("step", () => { a.step.base = Number(v) || 1; }), { type: "number", step: "any" })));
@@ -630,7 +679,9 @@ const panelEditor = (() => {
     }
 
     const shows = showOf(id), f = shows[0];
-    if (shows.length > 1 || f?.when) {
+    if (c.type === "antenna_switch") {
+      // Shows what its rows report.
+    } else if (shows.length > 1 || f?.when) {
       s.append(el("p", "note", "What it shows is set by rules in the Profile tab. They stay as they are."));
     } else {
       const ask = ["meter", "analog_meter", "display", "led"].includes(c.type);
@@ -899,6 +950,13 @@ const panelEditor = (() => {
       const what = `“${c.label || id}”`, does = doing(id), bad = (t) => { select(id); return `${what}: ${t}`; };
       if (!["", "own", "select"].includes(does) && !keyOf(id)) return bad("choose what it changes");
       if (c.type === "selector" && !(c.choices || []).length) return bad("list the choices");
+      if (c.type === "antenna_switch") {
+        if (!(c.choices || []).length) return bad("list the antennas");
+        const twice = c.choices.find((x, i) => c.choices.indexOf(x) !== i || x === c.off);
+        if (twice !== undefined) return bad(`the value ${twice} is there twice`);
+        if (c.rows.some((r) => !r.key)) return bad("each radio needs a key that takes the antenna");
+        if (new Set(c.rows.map((r) => r.key)).size < c.rows.length) return bad("each radio needs its own key");
+      }
       if (c.hotkey && Object.entries(controls()).some(([o, x]) => o !== id && x.hotkey === c.hotkey)) return bad(`the key ${c.hotkey} is used twice`);
       if (does === "cycle" && !mapOf(id)[0].action.cycle.values.length) return bad("list the values");
       if (["meter", "analog_meter", "display", "led"].includes(c.type) && !showOf(id).some((f) => f.key || f.text || f.output.led?.on_when)) return bad("choose what it shows");

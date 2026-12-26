@@ -324,6 +324,22 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-rotator .aim { fill: none; stroke: var(--text); stroke-width: 2; }
 .pc-rotator .pc-head { align-items: center; }
 .pc-says { font-size: 13px; color: var(--muted); }
+.pc-antennas { padding: 10px 12px; }
+.pc-matrix { flex: 1; min-height: 0; display: grid; gap: 6px; grid-template-columns: minmax(48px, 1.1fr) repeat(var(--ants), minmax(30px, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(30px, 1fr); align-items: center; }
+.pc-ant, .pc-rig { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.pc-ant { text-align: center; color: var(--muted); }
+.pc-matrix.tight .pc-ant { writing-mode: vertical-rl; transform: rotate(180deg); justify-self: center; align-self: end; text-align: left; max-height: 90px; }
+.pc-rig { font-weight: 600; }
+.pc-rig.tx { color: var(--bad); }
+.pc-matrix button { height: 100%; min-width: 0; padding: 0; display: grid; place-items: center; }
+.pc-matrix button::after { content: ""; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--muted); }
+.pc-matrix button.on { background: var(--c); border-color: var(--c); opacity: 1; }
+.pc-matrix button.on::after { background: var(--accent-ink); box-shadow: none; }
+.pc-matrix button.taken, .pc-matrix button.held { opacity: .35; }
+.pc-matrix button.taken::after { width: 14px; height: 2px; border-radius: 0; background: var(--muted); box-shadow: none; }
+.pe-rig { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.pe-check { display: flex; align-items: center; gap: 6px; }
+.pe-check input { width: auto; }
 .pc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pc-memories .bad { color: var(--bad); }
 .pc-button { position: relative; }

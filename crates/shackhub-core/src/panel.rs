@@ -7,7 +7,8 @@
 //! goes away, falls silent or loses its rights. Pages that hold something
 //! have to send a sign of life about twice a second.
 
-use crate::config::{Profile, Surface};
+use crate::antenna_switch;
+use crate::config::{PanelControlType, Profile, Surface};
 use crate::engine::{is_tx_key, Effect, Engine, PanelInput};
 use crate::state::Value;
 use std::collections::BTreeMap;
@@ -63,6 +64,23 @@ impl PanelClients {
         }
         if let Err(e) = check(engine.profile(), panel, control) {
             return (fx, Err(e));
+        }
+        if let Ok(Some(c)) = engine.profile().panel_control(panel, Some(control)) {
+            if c.kind == PanelControlType::AntennaSwitch {
+                let PanelInput::Choose(choice) = input else {
+                    return (fx, Ok(()));
+                };
+                let c = c.clone();
+                let (r, _) = engine
+                    .with_tx_right(rights.tx, |e| antenna_switch::switch(e, &c, &choice, now));
+                return match r {
+                    Ok(new) => {
+                        fx.extend(new);
+                        (fx, Ok(()))
+                    }
+                    Err(why) => (fx, Err(why)),
+                };
+            }
         }
         let id = (panel.to_string(), control.to_string());
         let mut tx = rights.tx;

@@ -807,6 +807,65 @@ const panels = (() => {
       again: paint,
     };
   }
+  // Radios against antennas: a click connects. The bridge refuses an antenna
+  // that is in use and never switches under a transmitter; this shows it.
+  function antennaSwitch(id, c, ctx) {
+    const e = el("div", "pc pc-antennas"), grid = el("div", "pc-matrix");
+    const ants = c.choices || [], rows = c.rows || [];
+    const named = (i) => c.names?.[i] ?? ants[i];
+    const key = (k) => k.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "");
+    const same = (a, b) => a !== undefined && a !== "" && (String(a) === String(b) || Number(a) === Number(b));
+    grid.style.setProperty("--ants", ants.length);
+    const longest = Math.max(1, ...ants.map((_, i) => named(i).length));
+    if (longest * 8 > ((c.size?.[0] ?? 1) * ctx.cell) / (ants.length + 1.1) - 6) grid.classList.add("tight");
+    grid.setAttribute("role", "group");
+    grid.setAttribute("aria-label", c.label ?? id);
+    grid.append(el("span", "pc-label", c.label ?? id));
+    ants.forEach((_, i) => { const h = el("span", "pc-ant", named(i)); h.title = named(i); grid.append(h); });
+    const cells = rows.map((r, n) => {
+      const head = el("span", "pc-rig", r.name);
+      head.title = r.name;
+      grid.append(head);
+      const all = ants.map((a, i) => {
+        const b = el("button");
+        b.type = "button";
+        b.addEventListener("click", () => {
+          const on = b.classList.contains("on");
+          if (!on) input(id, { choose: `${n}:${a}` });
+          else if (c.off !== undefined) input(id, { choose: `${n}:` });
+        });
+        grid.append(b);
+        return b;
+      });
+      return { head, all };
+    });
+    e.append(grid);
+    function paint() {
+      const at = rows.map((r) => {
+        const v = r.shows ? app.state.get(key(r.shows)) : undefined;
+        return v ?? app.state.get(key(r.key || ""));
+      });
+      rows.forEach((r, n) => {
+        const { head, all } = cells[n];
+        const tx = !!r.radio && ["ptt", "tune"].some((k) => isOn(app.state.get(key(`radio.${r.radio}.tx.${k}`))));
+        head.classList.toggle("tx", tx);
+        ants.forEach((a, i) => {
+          const on = same(at[n], a), user = c.shared ? -1 : at.findIndex((v, m) => m !== n && same(v, a)), b = all[i];
+          b.classList.toggle("on", on);
+          b.classList.toggle("taken", !on && user >= 0);
+          b.classList.toggle("held", !on && tx);
+          b.disabled = !ctx.enabled || tx || (!on && user >= 0);
+          b.setAttribute("aria-pressed", on);
+          const why = tx ? `${r.name} is transmitting` : !on && user >= 0 ? `${named(i)} is in use by ${rows[user].name}` : `${r.name}: ${named(i)}`;
+          b.title = why;
+          b.setAttribute("aria-label", why);
+        });
+      });
+    }
+    const keys = () => rows.flatMap((r) => [r.key, r.shows, r.radio && `radio.${r.radio}.tx.ptt`, r.radio && `radio.${r.radio}.tx.tune`]).filter(Boolean).map(key);
+    paint();
+    return { el: e, show: paint, watches: (k) => k.startsWith("var.") || keys().includes(k), again: paint };
+  }
   function problem(message) {
     const n = $("#panel-note");
     n.textContent = message;
@@ -833,7 +892,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, rotator, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // A control can have a key of its own (`hotkey`). It works while the panel
@@ -992,7 +1051,7 @@ const panels = (() => {
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories", "rotator"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "memories", "rotator", "antenna_switch"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (v.el.tagName === "BUTTON") v.el.disabled = true;
