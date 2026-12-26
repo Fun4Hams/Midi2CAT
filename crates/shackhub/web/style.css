@@ -310,6 +310,11 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-scope .pc-empty { position: absolute; inset: 0; margin: 0; padding: 10px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
 .pc-scope .pc-empty.hidden { display: none; }
 .pc-spectrum.works .pc-scope { cursor: crosshair; touch-action: manipulation; }
+.pc-audio { justify-content: center; gap: 4px; padding: 6px 10px; }
+.pc-sound { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.pc-sound button { flex: none; min-width: 66px; padding: 5px 10px; }
+.pc-sound input { flex: 1; min-width: 0; width: 0; accent-color: var(--c); }
+.pc-audio.on button { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
 .pc-memories { justify-content: flex-start; gap: 6px; padding: 8px 10px; }
 .pc-memories .pc-head { align-items: center; padding: 0 4px; }
 .pc-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }

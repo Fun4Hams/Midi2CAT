@@ -31,6 +31,7 @@
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
+use crate::audio_stream::Source;
 use crate::auth::{self, Auth, Who};
 use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
@@ -90,6 +91,7 @@ struct Api {
     flag: Option<String>,
     auth: Auth,
     streams: crate::spectrum_stream::Streams,
+    sounds: crate::audio_stream::Streams,
 }
 
 impl Api {
@@ -160,6 +162,7 @@ pub async fn serve(
         .route("/api/status", get(status))
         .route("/api/midi/ports", get(midi_ports))
         .route("/api/serial/ports", get(serial_ports))
+        .route("/api/sound-devices", get(sound_devices))
         .route("/api/host", get(host_address))
         .route("/api/server", get(get_server).put(put_server))
         .route("/api/region", axum::routing::put(put_region))
@@ -198,6 +201,7 @@ pub async fn serve(
         .route("/api/starters/{id}", post(apply_starter))
         .route("/api/ws", get(ws))
         .route("/api/spectrum/{endpoint}/{rx}", get(spectrum))
+        .route("/api/audio/{endpoint}/{rx}", get(audio))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
@@ -211,6 +215,7 @@ pub async fn serve(
         hub,
         auth: Auth::new(path.clone()),
         streams: Default::default(),
+        sounds: Default::default(),
         path,
         listen: std::sync::Arc::new(listen_tx),
         flag,
@@ -780,6 +785,13 @@ async fn serial_ports() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ports": ports }))
 }
 
+async fn sound_devices() -> Json<serde_json::Value> {
+    let inputs = tokio::task::spawn_blocking(crate::audio_stream::inputs)
+        .await
+        .unwrap_or_default();
+    Json(serde_json::json!({ "inputs": inputs }))
+}
+
 #[derive(serde::Deserialize)]
 struct HostQuery {
     to: String,
@@ -980,7 +992,8 @@ fn same_origin(headers: &axum::http::HeaderMap) -> bool {
 /// presses something, and the live connection, which also reads everything.
 fn foreign_refused(method: &axum::http::Method, path: &str) -> bool {
     // Browsers let every page open WebSockets anywhere.
-    let socket = path == "/api/ws" || path.starts_with("/api/spectrum/");
+    let socket =
+        path == "/api/ws" || path.starts_with("/api/spectrum/") || path.starts_with("/api/audio/");
     path.starts_with("/api/") && (!method.is_safe() || socket)
 }
 
@@ -1169,23 +1182,106 @@ async fn spectrum(
         .on_upgrade(move |socket| spectrum_session(api, socket, token, endpoint, rx - 1)))
 }
 
-/// Where a radio's TCI server is, or why it has no spectrum.
-async fn tci_url(api: &Api, endpoint: &str) -> Result<String, String> {
-    let p = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
-    let e = &p["endpoints"][endpoint];
+/// A radio's settings in the profile, if it is in use.
+async fn radio_config(api: &Api, endpoint: &str) -> Result<serde_json::Value, String> {
+    let mut p = api.ask(ApiRequest::GetProfile).await.unwrap_or_default();
     let off = p["disabled"]
         .as_array()
         .is_some_and(|d| d.iter().any(|n| n == endpoint));
+    let e = p["endpoints"][endpoint].take();
     if e.is_null() || off {
         return Err(format!(
             "There is no radio “{endpoint}”, or it is switched off"
         ));
     }
+    Ok(e)
+}
+
+/// Where a radio's TCI server is, or why it has no spectrum.
+async fn tci_url(api: &Api, endpoint: &str) -> Result<String, String> {
+    let e = radio_config(api, endpoint).await?;
     match (e["kind"].as_str(), e["url"].as_str()) {
         (Some("tci"), Some(url)) => Ok(url.to_string()),
         _ => Err(format!(
             "Only radios connected over TCI have a spectrum, not “{endpoint}”"
         )),
+    }
+}
+
+/// Where a radio's sound comes from, or why there is none.
+async fn audio_source(api: &Api, endpoint: &str, receiver: u32) -> Result<Source, String> {
+    let e = radio_config(api, endpoint).await?;
+    match (e["kind"].as_str(), e["url"].as_str(), e["audio"].as_str()) {
+        (Some("tci"), Some(url), _) => Ok(Source::Tci((url.to_string(), receiver))),
+        (_, _, Some(device)) => Ok(Source::Device(device.to_string())),
+        _ => Err(format!(
+            "“{endpoint}” has no sound device yet. Choose one under Devices, with Edit"
+        )),
+    }
+}
+
+/// A receiver's audio: binary messages with the sample rate and 16 bit
+/// samples, see `shackhub_core::audio::Packer`. Text says why nothing comes.
+async fn audio(
+    State(api): State<Api>,
+    Path((endpoint, rx)): Path<(String, u32)>,
+    headers: axum::http::HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, StatusCode> {
+    if !(1..=8).contains(&rx) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let token = auth::token_of(&headers);
+    Ok(upgrade
+        .max_message_size(1024)
+        .on_upgrade(move |socket| audio_session(api, socket, token, endpoint, rx - 1)))
+}
+
+async fn audio_session(
+    api: Api,
+    mut socket: WebSocket,
+    token: Option<String>,
+    endpoint: String,
+    receiver: u32,
+) {
+    let source = match audio_source(&api, &endpoint, receiver).await {
+        Ok(s) => s,
+        Err(why) => {
+            let _ = socket.send(Message::Text(why.into())).await;
+            return;
+        }
+    };
+    let mut watching = api.sounds.watch(&source);
+    watching.says.mark_changed();
+    let mut check = tokio::time::interval(std::time::Duration::from_secs(2));
+    loop {
+        let message = tokio::select! {
+            packet = watching.items.recv() => match packet {
+                Ok(p) => Message::Binary(p.to_vec().into()),
+                Err(broadcast::error::RecvError::Closed) => return,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            },
+            Ok(()) = watching.says.changed() => {
+                let says = watching.says.borrow_and_update().to_string();
+                Message::Text(says.into())
+            }
+            // The login may have ended, or the sound come from elsewhere.
+            _ = check.tick() => {
+                if api.auth.who(token.as_deref()).is_none()
+                    || audio_source(&api, &endpoint, receiver).await.as_ref() != Ok(&source)
+                {
+                    return;
+                }
+                continue;
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                _ => continue,
+            },
+        };
+        if socket.send(message).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -1203,13 +1299,13 @@ async fn spectrum_session(
             return;
         }
     };
-    let mut watching = api.streams.watch(&url, receiver);
+    let mut watching = crate::spectrum_stream::watch(&api.streams, &url, receiver);
     watching.says.mark_changed();
     let mut view: Option<SpectrumView> = None;
     let mut check = tokio::time::interval(std::time::Duration::from_secs(2));
     loop {
         let message = tokio::select! {
-            row = watching.rows.recv() => match (row, &view) {
+            row = watching.items.recv() => match (row, &view) {
                 (Ok(row), Some(v)) => {
                     let part = row.view(v.center, v.span, v.bins, v.mirror);
                     let mut b = Vec::with_capacity(32 + part.bins.len());
@@ -1223,7 +1319,7 @@ async fn spectrum_session(
                 _ => continue, // missed some, or nothing asked for yet
             },
             Ok(()) = watching.says.changed() => {
-                let says = *watching.says.borrow_and_update();
+                let says = watching.says.borrow_and_update().to_string();
                 Message::Text(says.into())
             }
             // The login may have ended, or the radio have another address.
@@ -1619,6 +1715,7 @@ mod starter_tests {
         assert!(foreign_refused(&Method::PUT, "/api/state/x"));
         assert!(foreign_refused(&Method::GET, "/api/ws"));
         assert!(foreign_refused(&Method::GET, "/api/spectrum/sdr/1"));
+        assert!(foreign_refused(&Method::GET, "/api/audio/sdr/1"));
         assert!(!foreign_refused(&Method::GET, "/api/state"));
         assert!(!foreign_refused(&Method::GET, "/"));
     }

@@ -8,6 +8,7 @@
 pub mod antenna_genius;
 pub mod antenna_lock;
 pub mod antenna_switch;
+pub mod audio;
 pub mod commands;
 pub mod config;
 pub mod curve;

@@ -36,7 +36,7 @@ const panels = (() => {
       if (s.kind === "web" && !off.has(n)) out[n] = { surface: s, mappings: p.mappings || [], feedback: p.feedback || [] };
     }
     const own = p.builtin_panel;
-    if (own) out[own.name] = { surface: own.surface, mappings: own.mappings, feedback: [], builtin: true };
+    if (own) out[own.name] = { surface: own.surface, mappings: own.mappings, feedback: own.feedback || [], builtin: true };
     return out;
   }
   function mapped(panel, control) {
@@ -860,6 +860,128 @@ const panels = (() => {
     return self;
   }
 
+  // ---------------------------------------------------------- sound
+  // Receive audio, one player per control. Unlike the spectrum it goes on
+  // while you look at something else. AudioWorklet would need HTTPS, so
+  // short buffers are lined up one after the other.
+  const players = new Map(); // control -> player
+  const WAITING = "Waiting for the radio's sound";
+  const loudness = {
+    get(id) { try { return Number(localStorage.getItem("shackhub.audio." + name + "." + id) ?? 50); } catch { return 50; } },
+    set(id, v) { try { localStorage.setItem("shackhub.audio." + name + "." + id, v); } catch { /* private mode */ } },
+  };
+  function player(id, source, changed) {
+    // Has to happen in the click, or the browser stays silent.
+    const Context = window.AudioContext || window.webkitAudioContext;
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* only on Apple's */ }
+    const tell = (t) => { const was = p.why; p.why = t; if (t !== was) changed(t); };
+    const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    ctx.resume();
+    let ws = null, path = "", timer = 0, over = false;
+    let end = 0, lead = 0.12, calm = 0, slow = 0, phase = 0, last = 0;
+    // The radio's clock is never quite this computer's: play a touch faster
+    // or slower, so that the delay stays the same.
+    function play(data) {
+      const rate = new DataView(data).getUint32(0, true), s = new Int16Array(data, 4), sr = ctx.sampleRate;
+      if (ctx.state !== "running") { end = 0; return; }
+      const now = ctx.currentTime;
+      let ahead = end - now;
+      if (ahead < 0.005) { // ran dry: start again with a little more in hand
+        if (end) { lead = Math.min(0.6, lead * 1.5); calm = now; }
+        end = Math.ceil((now + lead) * sr) / sr;
+        ahead = lead;
+        slow = lead;
+        phase = 0; last = 0;
+      } else if (ahead > lead + 0.5) return; // far too much after a hiccup
+      if (now - calm > 30 && lead > 0.12) { lead = Math.max(0.12, lead * 0.85); calm = now; }
+      slow += (ahead - slow) * 0.05;
+      const step = (rate / sr) * (1 + Math.max(-0.005, Math.min(0.005, (slow - lead) * 0.05)));
+      const out = new Float32Array(Math.max(0, Math.ceil((s.length - phase) / step)));
+      let n = 0;
+      // `phase` counts from the last sample of the packet before.
+      for (; phase < s.length; phase += step) {
+        const i = Math.floor(phase), a = i ? s[i - 1] : last;
+        out[n++] = (a + (s[i] - a) * (phase - i)) / 32768;
+      }
+      phase -= s.length;
+      last = s[s.length - 1];
+      if (!n) return;
+      const b = ctx.createBuffer(1, n, sr), src = ctx.createBufferSource();
+      b.getChannelData(0).set(out.subarray(0, n));
+      src.buffer = b;
+      src.connect(gain);
+      src.start(end);
+      end = Math.round((end + n / sr) * sr) / sr;
+    }
+    function connect() {
+      clearTimeout(timer);
+      if (over) return;
+      if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; }
+      const to = source();
+      path = to;
+      if (!to) return tell("Choose which radio this plays");
+      const url = new URL(to, document.baseURI);
+      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      ws.onmessage = (e) => { if (typeof e.data === "string") tell(e.data); else play(e.data); };
+      // Keep the reason if there was one.
+      ws.onclose = () => { tell(p.why || "No connection to ShackHub"); timer = setTimeout(connect, 1500); };
+    }
+    const p = {
+      why: WAITING, // why it is silent, if it is
+      // 50 % is as the radio sends it; the ear wants a curve.
+      volume(v, mute) { gain.gain.setTargetAtTime(mute ? 0 : (v / 50) ** 2, ctx.currentTime, 0.015); },
+      check() { if (source() !== path) connect(); },
+      stop() { over = true; clearTimeout(timer); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } ctx.close(); players.delete(id); },
+    };
+    players.set(id, p);
+    connect();
+  }
+  const silence = (keep = () => false) => { for (const [id, p] of [...players]) if (!keep(id)) p.stop(); };
+
+  function audio(id, c, ctx) {
+    const e = el("div", "pc pc-audio"), b = el("button", "", "Listen"), info = el("span", "pc-value"), vol = el("input");
+    const head = el("div", "pc-head"), row = el("div", "pc-sound");
+    b.type = "button";
+    Object.assign(vol, { type: "range", min: 0, max: 100, step: 1 });
+    vol.setAttribute("aria-label", (c.label ?? id) + ": volume in this browser");
+    vol.title = "Volume in this browser";
+    vol.value = loudness.get(id);
+    head.append(el("span", "pc-label", c.label ?? id), info);
+    row.append(b, vol);
+    e.append(head, row);
+    const rx = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").match(/^radio\.([^.]+)\.rx(\d)\./);
+    const source = () => { const r = rx(); return r ? `api/audio/${encodeURIComponent(r[1])}/${r[2]}` : ""; };
+    // The receiver is silent then, or you would hear yourself.
+    const sending = () => { const r = rx(); return !!r && ["ptt", "tune"].some((k) => app.state.get(`radio.${r[1]}.tx.${k}`) === true); };
+    function draw() {
+      const p = players.get(id), why = p?.why, tx = sending();
+      p?.volume(Number(vol.value), tx);
+      e.classList.toggle("on", !!p && !why);
+      b.textContent = p ? "Stop" : "Listen";
+      b.setAttribute("aria-pressed", !!p);
+      info.textContent = !p ? "" : why ? "…" : tx ? "TX" : "On";
+      info.title = why || "";
+    }
+    b.addEventListener("click", () => {
+      if (editor) return;
+      const p = players.get(id);
+      // The control may have been drawn anew by the time it changes.
+      if (p) p.stop(); else player(id, source, (why) => views.get(id)?.changed?.(why));
+      draw();
+    });
+    vol.addEventListener("input", () => { loudness.set(id, vol.value); draw(); });
+    return {
+      el: e,
+      changed(why) { if (why && !why.startsWith("Waiting")) problem(why); draw(); },
+      show() { players.get(id)?.check(); draw(); },
+      watches: (k) => k.startsWith("var.") || /\.tx\.(ptt|tune)$/.test(k),
+      again() { players.get(id)?.check(); draw(); },
+    };
+  }
+
   // Stored frequencies: click one to go there, store where the radio is.
   function memories(id, c, ctx) {
     const e = el("div", "pc pc-memories");
@@ -1160,7 +1282,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, memories, rotator, antenna_switch: antennaSwitch, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // Controls can have keys of their own (`hotkey`, `key_up`, `key_down`).
@@ -1241,7 +1363,7 @@ const panels = (() => {
     if (editor) return;
     const list = all();
     const names = Object.keys(list);
-    if (!list[name] && !(only && names.length)) { letGo(); name = names[0] ?? null; }
+    if (!list[name] && !(only && names.length)) { letGo(); silence(); name = names[0] ?? null; }
     const me = app.me || {}, kind = screenKind();
     const key = JSON.stringify([name, kind, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, app.profile?.memories, app.profile?.iaru_region, names, me.auth, me.role, me.tx]);
     if (key === drawn) { for (const id of views.keys()) apply(id); return; }
@@ -1254,7 +1376,7 @@ const panels = (() => {
     bar.classList.toggle("hidden", !names.length && !admin);
     if (names.length > 1) for (const n of names) {
       const b = el("button", n === name ? "primary" : "", list[n].surface.title || n);
-      b.addEventListener("click", () => { letGo(); name = n; draw(); });
+      b.addEventListener("click", () => { letGo(); if (n !== name) silence(); name = n; draw(); });
       bar.append(b);
     }
     const tools = el("span", "panel-tools");
@@ -1330,6 +1452,7 @@ const panels = (() => {
       views.set(id, v);
       apply(id);
     }
+    silence((id) => views.get(id)?.changed);
   }
 
   return {
@@ -1368,9 +1491,9 @@ const panels = (() => {
     only,
     last: (panel, control) => (shows[panel] || {})[control] || {},
     names: () => Object.keys(all()),
-    edit(e) { letGo(); editor = e; drawn = ""; views.clear(); clearTimeout(noteTimer); $("#panel-note").classList.add("hidden"); },
+    edit(e) { letGo(); silence(); editor = e; drawn = ""; views.clear(); clearTimeout(noteTimer); $("#panel-note").classList.add("hidden"); },
     editDone(show) { editor = null; if (show) name = show; draw(); },
-    select(n) { if (!editor) { name = n; draw(); } },
+    select(n) { if (!editor) { if (n !== name) silence(); name = n; draw(); } },
     shown(on) { if (visible && !on) letGo(); visible = on; },
   };
 })();

@@ -546,6 +546,7 @@ mod tests {
             dialect: KenwoodDialect::Yaesu,
             poll_ms: 100,
             commands: vec![],
+            audio: None,
         };
         let r = probe(&ep).await;
         assert!(r.ok, "{}", r.detail);
@@ -558,6 +559,7 @@ mod tests {
             address: "127.0.0.1:1".into(),
             poll_ms: 100,
             commands: vec![],
+            audio: None,
         };
         let r = probe(&ep).await;
         assert!(!r.ok);

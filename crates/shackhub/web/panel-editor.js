@@ -102,6 +102,13 @@ const panelEditor = (() => {
       const more = all || scopes.length < 2 ? "" : ` ${r.slice(6)}`, key = `${r}.rx1.vfo.a.freq`;
       ready.push(["Spectrum" + more, { type: "spectrum", size: [12, 5], label: "Spectrum" + more }, [choice, { set: { key } }], { key }]);
     }
+    // Radios with sound: over TCI, or with a sound device chosen for them.
+    const heard = radios().filter((r) => app.profile.endpoints[r].kind === "tci" || app.profile.endpoints[r].audio);
+    const every = heard.length === radios().length;
+    for (const r of every && heard.length ? [R] : heard.map((r) => "radio." + r)) {
+      const more = every || heard.length < 2 ? "" : ` ${r.slice(6)}`;
+      ready.push(["Receive audio" + more, { type: "audio", size: [3, 1], label: "Audio" + more }, null, { key: `${r}.rx1.vfo.a.freq` }]);
+    }
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {
       const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
@@ -770,7 +777,7 @@ const panelEditor = (() => {
       // Refreshing the sheet on leaving the field keeps `f` up to date.
       const i = text(now, set, { list: "key-list", spellcheck: false, placeholder: c.type === "display" ? "key, or text with {key}" : "key" });
       i.addEventListener("change", resheet);
-      if (typed) s.append(field(ask ? "Key" : what, i, c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
+      if (typed) s.append(field(c.type === "audio" ? "Which receiver it plays" : ask ? "Key" : what, i, c.type === "audio" ? "Any key of that receiver, like radio.….rx1.vfo.a.freq" : c.type === "display" ? "For example: {radio.….rx1.band} {radio.….rx1.mode}" : ask ? "A key from the State or Commands tab" : ""));
       if (["led", "button"].includes(c.type)) {
         const lit = text(f?.output.led?.on_when, (v) => edit("lit", () => {
           let g = showOf(id)[0];
