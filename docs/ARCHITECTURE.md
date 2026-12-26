@@ -269,7 +269,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch` (can be operated),
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -323,6 +323,16 @@ A `rotator` is a compass for a rotctld endpoint: its feedback key is
 `radio.<name>.rot.heading`, its `choice` mapping sets
 `radio.<name>.rot.target.heading`. `{value}` is a heading, 0..360, or `stop`.
 The endpoint picks the azimuth within the rotator's limits.
+
+An `antenna_switch` needs no mapping or feedback (`antenna_switch.rs`).
+`choices` (with `names`) are the antennas, `rows` the radio ports:
+`{ name, key, shows, radio }`. `key` takes the antenna, `shows` is where the
+switch reports it (default: `key`), `radio` is the endpoint or `$selector`
+that must not be transmitting. `off` is the value for no antenna,
+`shared: true` lets several radios use one antenna. The page sends
+`"choose": "<row>:<antenna>"`; the rules are checked in the bridge, for all
+pages. They hold for the panel only: other mappings that set the same keys
+are not checked.
 
 A profile with a radio but no web panel gets a built-in transceiver panel
 (`shackhub-core/src/default_panel.rs`): frequency, band, mode, PTT, meters, volume

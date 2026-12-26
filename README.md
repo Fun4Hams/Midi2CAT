@@ -469,7 +469,12 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   **Settings**. **Memories** stores frequency, mode and filter under a name
   and recalls them on any of your radios. A **rotator** control is a compass
   for a rotctld rotator: click or drag to a direction and let go to turn
-  there; **Stop** stops. Add them from the editor's list.
+  there; **Stop** stops. An **antenna switch** shows radios against
+  antennas, for any number of both; a click connects. An antenna goes to one
+  radio at a time, and nothing is switched while that radio transmits. It
+  works with an Antenna Genius, or over MQTT or HTTP with any other switch:
+  `examples/antenna-switch-mqtt.yaml` is a 4x4 one. Add them all from the
+  editor's list.
   Buttons can have a key on the keyboard, for example the space bar for PTT:
   it works while the panel is on screen and you are not typing in a field.
   **Phone** and **Tablet** in the editor give those screens an arrangement of

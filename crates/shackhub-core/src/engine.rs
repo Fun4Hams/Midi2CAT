@@ -1528,12 +1528,26 @@ impl Engine {
 
     /// Whether the radio of this receiver transmits.
     fn transmits(&self, rx: &str) -> bool {
-        let radio = rx.rsplit_once('.').map_or(rx, |(r, _)| r);
+        self.radio_transmits(rx.rsplit_once('.').map_or(rx, |(r, _)| r))
+    }
+
+    /// The same for the radio itself, e.g. `radio.sdr`.
+    pub(crate) fn radio_transmits(&self, radio: &str) -> bool {
         ["ptt", "tune"].iter().any(|k| {
             self.state
                 .get(&format!("{radio}.tx.{k}"))
                 .is_some_and(Value::as_bool)
         })
+    }
+
+    /// Whether the bridge changed this key in the last `ms`.
+    pub(crate) fn set_within(&self, key: &str, ms: f64, now: f64) -> bool {
+        self.local_set_ms.get(key).is_some_and(|t| now - t < ms)
+    }
+
+    /// Correct a value without acting on it: no automation, no sync.
+    pub(crate) fn correct(&mut self, key: &str, value: Value) {
+        self.state.set(key, value);
     }
 
     /// Setting `radio.x.rx1.memory` tunes the receiver to that memory.
