@@ -1037,6 +1037,22 @@
 ]
 },
 {
+"key": "last.call",
+"desc": "DX cluster: the station spotted last (read only); also last.band, last.spotter, last.comment",
+"values": "text",
+"kinds": [
+"dx_cluster"
+]
+},
+{
+"key": "last.freq",
+"desc": "DX cluster: frequency of the latest spot (read only)",
+"values": "Hz",
+"kinds": [
+"dx_cluster"
+]
+},
+{
 "key": "assign.<radio>",
 "desc": "Wavelog: the accounts this radio reports to, a comma list (settable at runtime; empty = none)",
 "values": "e.g. dl1abc,club",

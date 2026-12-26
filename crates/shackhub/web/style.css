@@ -306,6 +306,12 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-scope canvas:first-child { flex-grow: 2; color: var(--c); }
 .pc-scope b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--bad); pointer-events: none; }
 .pc-scope i { position: absolute; top: 0; bottom: 0; background: #ffffff22; pointer-events: none; }
+.pc-spots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.pc-spot { position: absolute; height: 14px; box-sizing: border-box; overflow: hidden; border-radius: 4px; background: #05070dcc; color: #ffe08a; font: 600 12px/14px var(--mono); text-align: center; white-space: nowrap; pointer-events: auto; }
+.pc-spot:hover { background: #ffe08a; color: #05070d; opacity: 1 !important; }
+.pc-spots u { position: absolute; top: 0; height: 40%; width: 1px; background: #ffe08a66; }
+.pc-spots u:not(.bare) { height: auto; bottom: 60%; }
+.pc-spots u.bare { height: 5px; width: 3px; margin-left: -1px; background: #ffe08a; pointer-events: auto; }
 .pc-scope .hidden { display: none; }
 .pc-scope .pc-empty { position: absolute; inset: 0; margin: 0; padding: 10px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
 .pc-scope .pc-empty.hidden { display: none; }

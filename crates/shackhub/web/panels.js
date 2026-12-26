@@ -670,6 +670,32 @@ const panels = (() => {
     for (const [id, f] of feeds) if (Date.now() - f.seen > 2500) { f.ws.close(); feeds.delete(id); }
   }, 500);
 
+  // Spots from DX clusters, the latest last: one per cluster, call and band.
+  const dx = new Map();
+  let dxNews = 0;
+  function spots(list, all) {
+    if (all) dx.clear();
+    for (const s of list) {
+      const k = [s.cluster, s.call, s.band].join(" ");
+      dx.delete(k);
+      dx.set(k, { ...s, at: Date.now() - s.age * 1000 });
+    }
+    for (const k of dx.keys()) { if (dx.size <= 2000) break; dx.delete(k); }
+    dxNews++;
+  }
+  // Those within a piece of the spectrum, the latest first and each call once.
+  function spotted([a, b]) {
+    const p = app.profile || {}, off = new Set(p.disabled || []), now = Date.now(), found = new Map();
+    for (const [k, s] of dx) {
+      const c = p.endpoints?.[s.cluster], life = (c?.max_age_min ?? 30) * 60000;
+      if (c?.kind !== "dx_cluster" || off.has(s.cluster)) continue;
+      if (now - s.at > life) { dx.delete(k); continue; }
+      const had = found.get(s.call);
+      if (s.hz >= a && s.hz <= b && !(had?.at > s.at)) found.set(s.call, { ...s, old: (now - s.at) / life });
+    }
+    return [...found.values()].sort((x, y) => y.at - x.at);
+  }
+
   // The signals around the radio's frequency, and how they were. Click to
   // tune.
   const zooms = {}; // control -> span in Hz, 0 = everything
@@ -678,7 +704,7 @@ const panels = (() => {
     const e = el("div", "pc pc-spectrum" + (works ? " works" : ""));
     const head = el("div", "pc-head"), value = el("span", "pc-value"), says = el("p", "pc-empty", "Waiting for the radio's signal");
     const zoomed = el("span", "pc-says"), tools = el("span", "pc-zoom");
-    const box = el("div", "pc-scope"), line = el("canvas"), fall = el("canvas"), band = el("i"), needle = el("b"), marks = el("div", "pc-ticks");
+    const box = el("div", "pc-scope"), line = el("canvas"), fall = el("canvas"), band = el("i"), needle = el("b"), marks = el("div", "pc-ticks"), heard = el("div", "pc-spots");
     // Left: everything the radio sends, right: 2 kHz.
     const slide = el("input");
     Object.assign(slide, { type: "range", min: 0, max: 100, step: 1, title: "Zoom" });
@@ -687,7 +713,7 @@ const panels = (() => {
     slide.addEventListener("dblclick", () => { slide.value = 0; zoom(0); });
     tools.append(zoomed, el("span", "pc-says", "Zoom"), slide);
     head.append(el("span", "pc-label", c.label ?? id), value, tools);
-    box.append(line, fall, band, needle, says);
+    box.append(line, fall, band, needle, heard, says);
     e.append(head, box, marks);
     const key = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "");
     const rx = () => key().match(/^radio\.([^.]+)\.rx(\d)\./);
@@ -752,6 +778,33 @@ const panels = (() => {
       slide.disabled = all <= NEAR;
       if (document.activeElement !== slide) slide.value = span() && all > NEAR ? Math.round(100 * Math.log(all / span()) / Math.log(all / NEAR)) : 0;
     }
+    // Calls in as many rows as fit above the waterfall. Where there is no
+    // room the latest win; the others are only a mark.
+    let news = "";
+    function calls() {
+      if (c.hide_spots) return;
+      const w = box.clientWidth, ROW = 16;
+      const now = view ? [...view, w, line.clientHeight, dxNews, Date.now() / 10000 | 0].join() : "";
+      if (now === news) return;
+      news = now;
+      heard.textContent = "";
+      if (!view) return;
+      const rows = Array.from({ length: Math.max(1, Math.floor((line.clientHeight - 6) / ROW)) }, () => []);
+      for (const s of spotted(view).slice(0, 300)) {
+        const x = (part(s.hz) / 100) * w, wide = s.call.length * 7.3 + 10, left = Math.max(0, Math.min(w - wide, x - wide / 2));
+        const y = rows.findIndex((r) => r.every(([a, b]) => left > b + 2 || left + wide < a - 2));
+        const m = el("u");
+        m.style.left = x + "px";
+        m.style.opacity = 1 - 0.6 * s.old;
+        if (y < 0) { m.className = "bare"; m.spot = s; heard.append(m); continue; }
+        rows[y].push([left, left + wide]);
+        m.style.top = (y + 1) * ROW + "px";
+        const t = el("span", "pc-spot", s.call);
+        Object.assign(t.style, { left: left + "px", top: y * ROW + 1 + "px", width: wide + "px", opacity: m.style.opacity });
+        t.spot = s;
+        heard.append(m, t);
+      }
+    }
     const fits = (cv, w, h) => { if (cv.width === w && cv.height === h) return false; cv.width = w; cv.height = h; return true; };
     function row(data) {
       const [a, b, lo, hi] = new Float64Array(data, 0, 4), bins = new Uint8Array(data, 32), n = bins.length;
@@ -772,6 +825,7 @@ const panels = (() => {
         smooth = null;
         scale();
         marker();
+        calls();
       }
       if (!smooth) smooth = Float32Array.from(bins);
       else for (let i = 0; i < n; i++) smooth[i] += (bins[i] - smooth[i]) * 0.4;
@@ -806,18 +860,22 @@ const panels = (() => {
       if (!t) return;
       view = full = smooth = floor = top = null;
       line.width = line.width; fall.width = fall.width;
-      marker(); scale();
+      marker(); scale(); calls();
     }
     // The step chosen on this panel; none, or "Auto": 0.
     const chosen = () => (ctx.steps && Number(app.state.get(STEP_KEY))) || 0;
     // To the chosen step, or as round as the pixels allow.
     const under = (ev) => {
+      if (ev.target.spot) return ev.target.spot.hz;
       const r = box.getBoundingClientRect(), per = (view[1] - view[0]) / r.width;
       const step = chosen() || ([10, 50, 100, 500, 1000, 5000].find((s) => s >= per) ?? 10000);
       return Math.round((view[0] + (ev.clientX - r.left) * per) / step) * step;
     };
-    const say = () => { value.textContent = hover !== null ? `${mhz(hover, 5)} MHz` : ""; };
-    box.addEventListener("pointermove", (ev) => { hover = view && ev.pointerType === "mouse" ? under(ev) : null; say(); });
+    const say = (s) => {
+      value.textContent = hover === null ? "" : `${s ? s.call + " " : ""}${mhz(hover, 5)} MHz`
+        + (s ? ` · ${[s.text, s.by && "de " + s.by].filter(Boolean).join(" ")} · ${Math.round((Date.now() - s.at) / 60000)} min ago` : "");
+    };
+    box.addEventListener("pointermove", (ev) => { hover = view && ev.pointerType === "mouse" ? under(ev) : null; say(ev.target.spot); });
     box.addEventListener("pointerleave", () => { hover = null; say(); });
     if (works) {
       const tune = (hz) => input(id, { choose: String(Math.round(hz)) });
@@ -856,6 +914,7 @@ const panels = (() => {
         f.row = row;
         f.text = text;
         ask();
+        calls();
       },
     };
     spectra.add(self);
@@ -2147,7 +2206,7 @@ const panels = (() => {
 
   return {
     hello(p) { shows = p; online = true; $("#panel").classList.remove("offline"); note(); draw(); },
-    update() { if (online) draw(); },
+    update() { dxNews++; if (online) draw(); },
     show(panel, control, s) {
       (shows[panel] ||= {})[control] = s;
       if (editor) editor.show(panel, control, s);
@@ -2157,6 +2216,7 @@ const panels = (() => {
     state(key) {
       for (const v of views.values()) if (v.watches?.(key)) v.again(key);
     },
+    spots,
     mic(m) {
       if (!mic || m.radio !== mic.radio) return;
       if (!m.on) return mic.stop(m.message);

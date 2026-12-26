@@ -45,6 +45,7 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
+        Endpoint::DxCluster { address, .. } => dx_cluster(address).await,
         Endpoint::Logger {
             listen, send_to, ..
         } => logger_udp(&listen.0, send_to.as_deref()).await,
@@ -324,6 +325,16 @@ async fn wavelog(
         }
     }
     Ok(ok(format!("Wavelog accepts {}", good.join(", ")), None))
+}
+
+/// Without a login: a cluster that knows the call already would drop the
+/// connection it has.
+async fn dx_cluster(address: &str) -> Result<ProbeResult, String> {
+    tcp_reach(address).await?;
+    Ok(ok(
+        format!("DX cluster reachable at {address}; the login is not tested"),
+        None,
+    ))
 }
 
 /// UDP only: check that the ports to listen on can be opened, and that the

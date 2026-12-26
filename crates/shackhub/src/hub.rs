@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 use serde_json::json;
+use shackhub_core::dxcluster::Spot;
 use shackhub_core::midi::MidiMessage;
 use shackhub_core::state::Value;
 use std::collections::BTreeMap;
@@ -42,7 +43,13 @@ pub struct Hub {
     recent: Arc<Mutex<std::collections::VecDeque<(u64, String)>>>,
     /// What every web panel control shows now: panel → control → values.
     panels: Arc<Mutex<Panels>>,
+    /// Spots from DX clusters, the latest last: one per cluster, call and
+    /// band.
+    spots: Arc<Mutex<Vec<(String, Spot)>>>,
 }
+
+/// A page gets no more spots than this.
+const MAX_SPOTS: usize = 2000;
 
 impl Default for Hub {
     fn default() -> Self {
@@ -59,6 +66,7 @@ impl Hub {
             status: Arc::default(),
             recent: Arc::default(),
             panels: Arc::default(),
+            spots: Arc::default(),
         }
     }
 
@@ -144,6 +152,32 @@ impl Hub {
     /// Forget what the panels show (after a profile load).
     pub fn clear_panels(&self) {
         self.panels.lock().unwrap().clear();
+    }
+
+    /// A DX cluster has new spots.
+    pub fn spots(&self, cluster: &str, new: Vec<Spot>) {
+        // Locked while sending for the same reason as in `panel`.
+        let mut all = self.spots.lock().unwrap();
+        if self.listening() {
+            let list: Vec<_> = new.iter().map(|s| spot_json(cluster, s)).collect();
+            self.send(json!({ "t": "spots", "spots": list }));
+        }
+        for s in new {
+            all.retain(|(c, o)| c != cluster || o.call != s.call || o.band() != s.band());
+            all.push((cluster.to_string(), s));
+        }
+        let over = all.len().saturating_sub(MAX_SPOTS);
+        all.drain(..over);
+    }
+
+    pub fn spots_snapshot(&self) -> Vec<serde_json::Value> {
+        let all = self.spots.lock().unwrap();
+        all.iter().map(|(c, s)| spot_json(c, s)).collect()
+    }
+
+    /// Forget the spots of clusters that are no longer there.
+    pub fn keep_spots(&self, keep: impl Fn(&str) -> bool) {
+        self.spots.lock().unwrap().retain(|(c, _)| keep(c));
     }
 
     pub fn traffic(&self, text: &str) {
@@ -243,6 +277,15 @@ impl Hub {
     }
 }
 
+/// The age instead of the time, as a page's clock may be wrong.
+fn spot_json(cluster: &str, s: &Spot) -> serde_json::Value {
+    json!({
+        "cluster": cluster, "call": s.call, "hz": s.hz, "band": s.band(),
+        "by": s.spotter, "text": s.comment,
+        "age": (now_ms() / 1000).saturating_sub(s.at),
+    })
+}
+
 pub fn midi_json(m: &MidiMessage) -> serde_json::Value {
     match m {
         MidiMessage::NoteOn {
@@ -280,6 +323,32 @@ pub fn midi_json(m: &MidiMessage) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_spot_replaces_the_old_one_on_the_band() {
+        let hub = Hub::new();
+        let spot = |call: &str, hz| Spot {
+            call: call.into(),
+            hz,
+            spotter: "W3LPL".into(),
+            comment: String::new(),
+            at: 0,
+            live: true,
+        };
+        hub.spots("a", vec![spot("K1ABC", 14e6), spot("K1ABC", 7e6)]);
+        hub.spots("a", vec![spot("K1ABC", 14.02e6)]);
+        hub.spots("b", vec![spot("K1ABC", 14.02e6)]);
+        let hz = |h: &Hub| -> Vec<f64> {
+            let all = h.spots_snapshot();
+            all.iter().map(|s| s["hz"].as_f64().unwrap()).collect()
+        };
+        assert_eq!(hz(&hub), [7e6, 14.02e6, 14.02e6]);
+        hub.keep_spots(|c| c == "b");
+        assert_eq!(hz(&hub), [14.02e6]);
+        let many = (0..3000).map(|i| spot(&format!("K{i}AB"), 7e6)).collect();
+        hub.spots("a", many);
+        assert_eq!(hub.spots_snapshot().len(), MAX_SPOTS);
+    }
 
     #[test]
     fn status_from_logs() {

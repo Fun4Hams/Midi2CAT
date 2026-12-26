@@ -40,7 +40,7 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 - **Radios and station:** TCI (Thetis, ExpertSDR, AetherSDR, Zeus, …),
   Thetis ZZ, Kenwood, Yaesu CAT and Icom CI-V (TCP or serial), Hamlib
   rigctld and rotctld, 4O3A Antenna Genius and other antenna
-  switches over MQTT or HTTP, N1MM Logger+ / DXLog.net,
+  switches over MQTT or HTTP, N1MM Logger+ / DXLog.net, DX clusters,
   Wavelog, MQTT and HTTP (e.g. smart-home switches).
 - **Several radios:** a selector button moves one set of controls to the
   next radio; `sync` keeps radios on the same frequency and mode.
@@ -337,6 +337,28 @@ computer that is on, and then keeps the form filled in, but not when a program
 ignores the QSO or the computer is off. So check that the first one arrives.
 Letters such as ü become ue. This was built after the programs' descriptions
 and is not yet tested with the programs themselves.
+
+## DX cluster spots
+
+A `dx_cluster` endpoint logs in to a telnet DX cluster (DXSpider, CC Cluster,
+AR-Cluster) or the Reverse Beacon Network. The **Spectrum** of web panels then
+shows the stations spotted there at their frequencies. Point at a call to see
+who heard it and when; click it to tune to it. The mode stays as it is.
+
+```yaml
+endpoints:
+  dxcluster:
+    kind: dx_cluster
+    address: "cluster.example.org:7300"
+    call: DL1ABC-2          # your callsign
+    max_age_min: 30         # spots disappear after this time
+    commands: ["sh/dx 50"]  # sent after the login: latest spots, filters
+```
+
+Most clusters take each callsign only once. If your logger is logged in to the
+same one, use a number after the call, as above. ShackHub sends only the login
+and these commands, never spots. The latest spot is also in `last.call`,
+`last.freq`, `last.band`, `last.spotter` and `last.comment`, for displays.
 
 ## Sharing radios with WSJT-X, Log4OM and fldigi (CAT proxy)
 
@@ -683,7 +705,7 @@ changes until you press **Save**.
 - **Spectrum** with waterfall, for radios connected over TCI (such as
   Thetis): click a signal to tune, the slider zooms. ShackHub reads the
   signal only while a page shows it, at the sample rate set in the SDR
-  software.
+  software. With a [DX cluster](#dx-cluster-spots) it shows spots too.
 - **Receive audio:** press **Listen** to hear the radio in the browser, see
   [Receive audio](#receive-audio).
 - **Microphone:** talk through the browser, see

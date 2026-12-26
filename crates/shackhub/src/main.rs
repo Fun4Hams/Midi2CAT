@@ -20,6 +20,7 @@ mod auth;
 mod console;
 mod default_profile;
 mod demo;
+mod dxcluster_client;
 mod endpoint_util;
 mod http_client;
 mod hub;

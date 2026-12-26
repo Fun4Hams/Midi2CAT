@@ -695,6 +695,12 @@ const panelEditor = (() => {
       const l = el("label", "pe-check");
       l.append(m, " Swap left and right, if the signals appear on the wrong side");
       s.append(l);
+      const d = el("input"), dl = el("label", "pe-check");
+      d.type = "checkbox";
+      d.checked = !c.hide_spots;
+      d.addEventListener("change", () => edit("hide_spots", () => setOr(c, "hide_spots", !d.checked || undefined)));
+      dl.append(d, " Show spots, if there is a DX cluster under Devices");
+      s.append(dl);
     }
 
     if (POSSIBLE[c.type]) {
