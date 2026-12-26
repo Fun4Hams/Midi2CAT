@@ -52,7 +52,9 @@ impl<'a> IqFrame<'a> {
             }
         };
         self.data
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(move |c| Complex32::new(number(&c[..4]), number(&c[4..])))
     }
 }
