@@ -82,9 +82,10 @@ installers and plain archives:
 - **Windows:** `ShackHub-<version>-setup.exe`. Installs for your user, no
   admin rights needed, with a Start menu entry and, if you tick it, a start
   at login. ShackHub then lives in the tray. Uninstall in Windows Settings.
-- **macOS (Apple silicon and Intel):** `ShackHub-<version>.dmg`. Drag
+- **macOS (Apple silicon, M1 and later):** `ShackHub-<version>.dmg`. Drag
   ShackHub to Applications. It runs in the menu bar, not in the Dock. The
-  app is not signed by Apple: the first start needs a right-click → Open.
+  app is not signed by Apple: the first start needs a right-click → Open. On
+  an Intel Mac, build ShackHub from source.
 - **Debian, Ubuntu, Raspberry Pi OS (64-bit):** `shackhub_<version>_amd64.deb`
   or `_arm64.deb`, installed with `sudo apt install ./shackhub_….deb`.
   Start it from the applications menu or with `shackhub`.
