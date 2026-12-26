@@ -67,7 +67,12 @@ those are not tested on hardware yet. Reports welcome.
   TX safety rules, on PCs, tablets and old phones.
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
-- Later: Rhai scripts (`script:` in a profile only logs a note today).
+- **1.2: receive audio.** Listen to a radio in the web UI, over TCI
+  (Thetis, AetherSDR) or from a USB sound device on the ShackHub computer
+  (transceivers with USB audio, such as the FTX-1).
+- Later: transmit audio from the browser's microphone (needs HTTPS and
+  extra TX safety), and Rhai scripts (`script:` in a profile only logs a
+  note today).
 
 Radio drivers are not ShackHub's focus: for a
 radio ShackHub has no codec for, run Hamlib's rigctld and add it as a
