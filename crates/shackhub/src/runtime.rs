@@ -777,9 +777,9 @@ fn handle_api(ctx: &mut Ctx, req: crate::api::ApiRequest, now: f64) -> Vec<Effec
             Vec::new()
         }
         ApiRequest::SetState { key, value, reply } => {
-            ctx.hub.state(&key, &value);
+            engine.take_refusal(); // of somebody else
             let fx = engine.set_external(&key, value, now);
-            let _ = reply.send(());
+            let _ = reply.send(engine.take_refusal().map_or(Ok(()), Err));
             fx
         }
         ApiRequest::Trigger {

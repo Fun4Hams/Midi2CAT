@@ -2,6 +2,7 @@
 #
 # The panel shows radios against antennas; a click connects. An antenna goes
 # to one radio at a time, and nothing is switched while that radio transmits.
+# The radio is not keyed either until the switch has confirmed the new antenna.
 #
 # This switch talks MQTT: ShackHub sends the number of the antenna to
 # `shack/antenna/<port>/set`, the switch reports it on
@@ -41,7 +42,7 @@ surfaces:
         off: 0                                     # a second click disconnects
         rows:
           # key: takes the antenna; shows: where the switch reports it;
-          # radio: not switched while this one transmits
+          # radio: no PTT while switching, no switching while it transmits
           - { name: SDR, key: var.antenna_1, shows: mqtt.shack.shack.antenna.1.state, radio: sdr }
           - { name: FTX-1, key: var.antenna_2, shows: mqtt.shack.shack.antenna.2.state, radio: ftx1 }
           - { name: RX 3, key: var.antenna_3, shows: mqtt.shack.shack.antenna.3.state }

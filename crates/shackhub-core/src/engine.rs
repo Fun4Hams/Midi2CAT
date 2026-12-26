@@ -6,6 +6,7 @@
 //! carry out. Times are monotonic milliseconds supplied by the caller,
 //! which makes the engine fully testable.
 
+use crate::antenna_lock::{Lock, Verdict};
 use crate::config::mode_family;
 use crate::config::{
     Action, ButtonMode, Control, Endpoint, Feedback, Input, Mapping, MqttBridge, PanelControlType,
@@ -158,6 +159,10 @@ pub struct Engine {
     band_spots: HashMap<(String, &'static str), BandSpot>,
     /// Filters still to be set after a recall: receiver → memory, when.
     late_filters: HashMap<String, (String, f64)>,
+    /// Keeps transmitters and antenna switches apart.
+    antennas: Lock,
+    /// Why the last key was not set, for whoever asked.
+    refusal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -251,12 +256,21 @@ pub fn is_tx_key(key: &str) -> bool {
     key.starts_with("radio.") && (key.ends_with(".tx.ptt") || key.ends_with(".tx.tune"))
 }
 
+/// `radio.x` for a key that keys its transmitter.
+fn keyed_radio(key: &str) -> Option<&str> {
+    let radio = key
+        .strip_suffix(".tx.ptt")
+        .or(key.strip_suffix(".tx.tune"))?;
+    is_tx_key(key).then_some(radio)
+}
+
 fn is_drive_key(key: &str) -> bool {
     key.starts_with("radio.") && (key.ends_with(".tx.drive") || key.ends_with(".tx.tune_drive"))
 }
 
 impl Engine {
     pub fn new(profile: Profile) -> Self {
+        let antennas = Lock::new(&profile);
         let rt = profile
             .mappings
             .iter()
@@ -348,6 +362,8 @@ impl Engine {
             tx_untouched: false,
             band_spots: HashMap::new(),
             late_filters: HashMap::new(),
+            antennas,
+            refusal: None,
             profile,
             state,
             rt,
@@ -558,7 +574,9 @@ impl Engine {
                 return fx;
             }
         }
+        let known = self.state.get(key).is_some();
         if self.state.set(key, value) {
+            self.antenna_reported(key, known, now, &mut fx);
             for (i, m) in self.profile.mappings.iter().enumerate() {
                 if action_key(&m.action).is_some_and(|k| resolve_vars(k, &self.state) == key) {
                     self.rt[i].takeover.value_changed_externally();
@@ -646,6 +664,9 @@ impl Engine {
         }
         if is_tx_key(key) && !self.state.get(key).is_some_and(Value::as_bool) {
             self.keyed_since.remove(key);
+            if let Some(radio) = keyed_radio(key).filter(|r| !self.radio_transmits(r)) {
+                self.antennas.quiet(radio, now);
+            }
             self.rest_tx_meters(key, now, fx);
         }
         if let Some(v) = self.state.get(key) {
@@ -903,6 +924,7 @@ impl Engine {
     pub fn tick(&mut self, now: f64) -> Vec<Effect> {
         let mut fx = Vec::new();
         self.tick_safety(now, &mut fx);
+        self.tick_antennas(now, &mut fx);
         self.tick_bridges(now, &mut fx);
         self.set_late_filters(now, &mut fx);
         for idx in 0..self.profile.mappings.len() {
@@ -948,6 +970,69 @@ impl Engine {
             )));
             self.set_key(&k, Value::Bool(false), now, fx);
         }
+    }
+
+    /// Antenna switching that had to wait, and switches that did not move.
+    fn tick_antennas(&mut self, now: f64, fx: &mut Vec<Effect>) {
+        let due = self.antennas.tick(now, &self.state);
+        for (key, value) in due.set {
+            self.set_key(&key, value, now, fx);
+        }
+        for (key, asked, at) in due.stayed {
+            fx.push(Effect::Log(match &at {
+                Some(at) => format!("the antenna switch stays on {at} ({key}: asked for {asked})"),
+                None => format!("the antenna switch does not answer ({key}: asked for {asked})"),
+            }));
+            if let Some(at) = at {
+                if self.state.set(&key, at.clone()) {
+                    fx.push(Effect::Local {
+                        key: key.clone(),
+                        value: at,
+                    });
+                    self.feedback_for(&key, now, fx);
+                }
+            }
+        }
+        self.show_locks(now, fx);
+    }
+
+    /// The switch moved, on our command or at the box itself.
+    fn antenna_reported(&mut self, key: &str, known: bool, now: f64, fx: &mut Vec<Effect>) {
+        let radios = self.antennas.reported(key, known, now, &self.state);
+        for radio in radios {
+            for k in ["ptt", "tune"] {
+                let k = format!("{radio}.tx.{k}");
+                if self.keyed_since.contains_key(&k) {
+                    fx.push(Effect::Log(format!(
+                        "safety: {k} released: the antenna was switched"
+                    )));
+                    self.set_key(&k, Value::Bool(false), now, fx);
+                }
+            }
+        }
+        self.show_locks(now, fx);
+    }
+
+    /// `radio.x.tx.locked` says whether the radio may not be keyed now.
+    fn show_locks(&mut self, now: f64, fx: &mut Vec<Effect>) {
+        for radio in self.antennas.radios(&self.state) {
+            let locked = self.antennas.no_ptt(&radio, now, &self.state).is_some();
+            let key = format!("{radio}.tx.locked");
+            if locked != self.state.get(&key).is_some_and(Value::as_bool) {
+                let value = Value::Bool(locked);
+                self.state.set(&key, value.clone());
+                fx.push(Effect::Local {
+                    key: key.clone(),
+                    value,
+                });
+                self.feedback_for(&key, now, fx);
+            }
+        }
+    }
+
+    /// Why the last key was not set, once.
+    pub fn take_refusal(&mut self) -> Option<String> {
+        self.refusal.take()
     }
 
     fn tick_bridges(&mut self, now: f64, fx: &mut Vec<Effect>) {
@@ -1435,7 +1520,37 @@ impl Engine {
                 fx.push(Effect::Log(format!(
                     "safety: interlock: {other} is transmitting, {key} refused"
                 )));
+                self.refusal = Some(format!("interlock: {other} is transmitting"));
                 return;
+            }
+        }
+        if let Some(radio) = keyed_radio(key).filter(|_| value.as_bool()) {
+            if let Some(why) = self.antennas.no_ptt(radio, now, &self.state) {
+                let name = radio.strip_prefix("radio.").unwrap_or(radio);
+                let why = format!("{name} may not transmit now: {why}");
+                fx.push(Effect::Log(format!("safety: {why}")));
+                self.refusal = Some(why);
+                return;
+            }
+        } else {
+            let later = self.sync_depth > 0;
+            match self.antennas.may_switch(key, later, now, &self.state) {
+                Verdict::Go => {}
+                Verdict::Wait => {
+                    if later {
+                        fx.push(Effect::Log(format!(
+                            "safety: {key} = {value} waits until the radio stops transmitting"
+                        )));
+                    }
+                    self.antennas.wait(key, value);
+                    self.show_locks(now, fx);
+                    return;
+                }
+                Verdict::Refuse(why) => {
+                    fx.push(Effect::Log(format!("safety: {why} ({key})")));
+                    self.refusal = Some(why);
+                    return;
+                }
             }
         }
         if is_tx_key(key) {
@@ -1450,6 +1565,7 @@ impl Engine {
             Some(sf) => self.local_src.insert(key.to_string(), sf.clone()),
             None => self.local_src.remove(key),
         };
+        self.antennas.switched(key, &value, now, &self.state);
         let changed = self.state.set(key, value.clone());
         let routed = key
             .strip_prefix("radio.")
@@ -1466,6 +1582,7 @@ impl Engine {
                 value,
             });
         }
+        self.show_locks(now, fx);
         if changed {
             self.state_changed(key, now, fx);
         }
@@ -1663,6 +1780,7 @@ impl Engine {
     /// Take over what the engine before knew, after the profile changed.
     pub fn continue_from(&mut self, old: &mut Engine) {
         self.band_spots = std::mem::take(&mut old.band_spots);
+        self.antennas.continue_from(&mut old.antennas);
     }
 
     /// Another radio's PTT or TUNE key that is on, if any.

@@ -117,7 +117,10 @@ impl RadioView for View<'_> {
             .get(&format!("radio.{}.{suffix}", self.radio))
             .cloned()
     }
-    fn other_radio_transmitting(&self) -> bool {
+    fn tx_locked(&self) -> bool {
+        if self.get("tx.locked").is_some_and(|v| v.as_bool()) {
+            return true;
+        }
         let mine = format!("radio.{}.", self.radio);
         self.interlock
             && self

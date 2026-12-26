@@ -14,8 +14,9 @@ use crate::state::Value;
 pub trait RadioView {
     /// A canonical key of the radio, e.g. `rx1.vfo.a.freq`.
     fn get(&self, suffix: &str) -> Option<Value>;
-    /// Whether another radio is transmitting (for the TX interlock).
-    fn other_radio_transmitting(&self) -> bool;
+    /// Whether the radio must not be keyed now: another one transmits (TX
+    /// interlock), or its antenna is being switched.
+    fn tx_locked(&self) -> bool;
 }
 
 /// The answer to one command line.
@@ -238,7 +239,7 @@ impl Session {
             .into()]),
             ('T', _) => {
                 let on = arg_num(0)? != 0.0;
-                if on && (!allow_ptt || radio.other_radio_transmitting()) {
+                if on && (!allow_ptt || radio.tx_locked()) {
                     return Err(ERJCTED);
                 }
                 out.sets.push(("tx.ptt".into(), Value::Bool(on)));
@@ -411,7 +412,7 @@ mod tests {
         fn get(&self, k: &str) -> Option<Value> {
             self.0.get(k).cloned()
         }
-        fn other_radio_transmitting(&self) -> bool {
+        fn tx_locked(&self) -> bool {
             self.1
         }
     }

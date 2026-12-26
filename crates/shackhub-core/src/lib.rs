@@ -6,6 +6,7 @@
 //! takeover), so it can be unit-tested and reused on other platforms.
 
 pub mod antenna_genius;
+pub mod antenna_lock;
 pub mod antenna_switch;
 pub mod commands;
 pub mod config;

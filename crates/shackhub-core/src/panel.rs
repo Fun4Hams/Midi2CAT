@@ -71,6 +71,7 @@ impl PanelClients {
                     return (fx, Ok(()));
                 };
                 let c = c.clone();
+                engine.take_refusal();
                 let (r, _) = engine
                     .with_tx_right(rights.tx, |e| antenna_switch::switch(e, &c, &choice, now));
                 return match r {
@@ -119,6 +120,7 @@ impl PanelClients {
             _ => {}
         }
         let release = input == PanelInput::Press(false);
+        engine.take_refusal(); // of somebody else
         let (new, refused) =
             engine.with_tx_right(tx, |e| e.handle_panel(panel, control, input, now));
         let refused = refused && !release;
@@ -127,7 +129,7 @@ impl PanelClients {
         let r = if refused {
             Err("this account may not transmit".into())
         } else {
-            Ok(())
+            engine.take_refusal().map_or(Ok(()), Err)
         };
         (fx, r)
     }
