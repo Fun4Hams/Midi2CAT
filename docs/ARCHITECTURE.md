@@ -284,6 +284,22 @@ selector, or a selector of its own (`var.panel_radio`) with a button to
 switch. The first `kind: web` surface in the profile replaces it.
 `/api/profile` lists it apart from the file's content, as `builtin_panel`.
 
+`layouts` arranges the same controls differently on small screens (a window up
+to 600 px wide counts as a phone, other touch screens up to 1100 px as a
+tablet). Controls that are not listed do not appear there; without a layout
+the screen gets the normal grid:
+
+```yaml
+    layouts:
+      phone:
+        columns: 6
+        controls:
+          ptt: { at: [0, 0], size: [6, 4] }
+```
+
+`/panel/<name>` serves the same page with a `<base>`, and `panels.js` then
+shows that panel alone.
+
 The panel editor (`web/panel-editor.js`) works on one panel at a time: its
 surface plus the mappings and feedback rules that belong to it alone. A rule
 shared with another surface stays as it is. Editing the built-in panel

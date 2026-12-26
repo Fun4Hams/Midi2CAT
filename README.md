@@ -457,7 +457,14 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   label, color, what it does and what it shows. Nothing changes until you
   press **Save**. Ctrl (⌘ on a Mac) with C, X, V and Z copies, cuts, pastes
   and undoes, also from one panel to another. Meters and displays show live values
-  while you edit. **New panel** adds another one. Panels are stored in the
+  while you edit. **New panel** adds another one.
+  **Phone** and **Tablet** in the editor give those screens an arrangement of
+  their own, with fewer controls if you like; **Same as computer** drops it.
+  **Open alone** shows a panel at its own address, `/panel/<name>`, without
+  the rest of the page: bookmark it on an old phone or tablet and use that as
+  a small control unit. **Full screen** hides the browser as well (iPhones do
+  not allow it). The screen stays on only over HTTPS; otherwise set that in
+  the device. Panels are stored in the
   profile, see [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
 - **Devices:** your controllers and radios, each with its connection state
   and, when it is not connected, the reason (for example the MIDI ports that

@@ -22,7 +22,7 @@ $$("#tabs button").forEach((b) =>
 function showTab(name) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
-  location.hash = name;
+  if (!panels.only) location.hash = name;
   if (name === "profile" && !$("#prof-text").value) loadProfileText();
   if (name === "profile") loadPorts();
   if (name === "state") renderState();
@@ -90,7 +90,7 @@ function setMsg(el, ok, text) {
 
 // ---------------------------------------------------------------- websocket
 function connect() {
-  const url = new URL("api/ws", location.href);
+  const url = new URL("api/ws", document.baseURI);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
   app.ws = ws;
@@ -1925,7 +1925,8 @@ $("#sel-card").addEventListener("click", async (e) => {
   }
 });
 
-if (location.hash.length > 1) showTab(location.hash.slice(1));
+if (panels.only) showTab("panels");
+else if (location.hash.length > 1) showTab(location.hash.slice(1));
 window.addEventListener("hashchange", () => {
   const t = location.hash.slice(1);
   if (t && $("#tab-" + t) && !$("#tab-" + t).classList.contains("active")) showTab(t);

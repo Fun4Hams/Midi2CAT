@@ -149,6 +149,22 @@ fn panel_lines(name: &str, v: &Json, on: bool, indent: &str) -> Vec<String> {
             out.push(format!("{i2}{}: {{ {} }}", scalar(id), fields.join(", ")));
         }
     }
+    if let Some(layouts) = v["layouts"].as_object().filter(|l| !l.is_empty()) {
+        let (i3, i4) = (format!("{i2}{step}"), format!("{i2}{step}{step}"));
+        out.push(format!("{i1}layouts:"));
+        for (screen, l) in layouts {
+            out.push(format!("{i2}{screen}:"));
+            out.push(format!("{i3}columns: {}", l["columns"]));
+            let places = l["controls"].as_object().filter(|c| !c.is_empty());
+            if let Some(places) = places {
+                out.push(format!("{i3}controls:"));
+                for (id, p) in places {
+                    let (at, size) = (flow(&p["at"]), flow(&p["size"]));
+                    out.push(format!("{i4}{}: {{ at: {at}, size: {size} }}", scalar(id)));
+                }
+            }
+        }
+    }
     out
 }
 
@@ -445,6 +461,27 @@ feedback:
             "from a rule shared with another panel"
         );
         assert!(shows["new"].get("value").is_none());
+    }
+
+    #[test]
+    fn a_phone_layout_is_saved_and_checked() {
+        let mut d = read(BASE, "shack").unwrap().unwrap();
+        let was = d.clone();
+        d.surface["layouts"] = json!({ "phone": { "columns": 4,
+            "controls": { "ptt": { "at": [0, 0], "size": [4, 3] } } } });
+        let t = write(BASE, "shack", &d, Some(&was)).unwrap();
+        assert!(t.contains("ptt: { at: [0, 0], size: [4, 3] }"), "{t}");
+        let back = read(&t, "shack").unwrap().unwrap();
+        assert_eq!(back.surface["layouts"], d.surface["layouts"]);
+        for (from, to) in [
+            ("size\":[4", "size\":[5"),
+            ("\"ptt\":{\"at", "\"gone\":{\"at"),
+        ] {
+            let l = d.surface["layouts"].to_string().replacen(from, to, 1);
+            let mut bad = d.clone();
+            bad.surface["layouts"] = serde_json::from_str(&l).unwrap();
+            assert!(write(BASE, "shack", &bad, Some(&was)).is_err(), "{l}");
+        }
     }
 
     #[test]
