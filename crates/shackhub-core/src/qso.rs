@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! QSOs for Wavelog: from what a page and the radio say to an ADIF record,
-//! the requests for both of Wavelog's APIs, and what its answers mean. The
+//! QSOs for Wavelog and other logging programs: from what a page and the radio say to an ADIF record,
+//! the requests for both of Wavelog's APIs, and what its answers mean, or the
+//! UDP datagram for a program such as N1MM Logger+. The
 //! network side and the waiting list live in the binary.
 //!
 //! Keys of the endpoint (`radio.<endpoint>.…`), all read only:
@@ -8,6 +9,7 @@
 //! - `qso.problem`: why, or empty
 //! - `qso.last`: the last QSO Wavelog took, e.g. `DL1ABC 20m SSB`
 
+use crate::config::LogFormat;
 use crate::engine::band_of;
 use crate::wavelog::{api_base, is_v2, RadioStatus};
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ use serde_json::{json, Value as Json};
 pub struct NewQso {
     pub radio: String,
     pub account: String,
-    /// The station location in Wavelog.
+    /// The station location in Wavelog; 0 for another logging program.
     pub station: u32,
     pub call: String,
     pub rst_sent: String,
@@ -124,6 +126,65 @@ fn plain(text: &str, max: usize) -> String {
     t.trim().to_string()
 }
 
+/// Text in ASCII, as ADIF asks for: `Jörg` becomes `Joerg`.
+fn ascii(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let base = match c {
+            c if c.is_ascii() => {
+                out.push(c);
+                continue;
+            }
+            'ä' | 'æ' => "ae",
+            'ö' | 'ø' | 'œ' => "oe",
+            'ü' => "ue",
+            'Ä' | 'Æ' => "Ae",
+            'Ö' | 'Ø' | 'Œ' => "Oe",
+            'Ü' => "Ue",
+            'ß' => "ss",
+            'à' | 'á' | 'â' | 'ã' | 'å' | 'ą' | 'ă' => "a",
+            'À' | 'Á' | 'Â' | 'Ã' | 'Å' => "A",
+            'ç' | 'ć' | 'č' => "c",
+            'Ç' | 'Ć' | 'Č' => "C",
+            'ď' | 'đ' => "d",
+            'è' | 'é' | 'ê' | 'ë' | 'ę' | 'ě' => "e",
+            'È' | 'É' | 'Ê' | 'Ë' => "E",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'Ì' | 'Í' | 'Î' | 'Ï' => "I",
+            'ł' => "l",
+            'Ł' => "L",
+            'ñ' | 'ń' | 'ň' => "n",
+            'Ñ' => "N",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ő' => "o",
+            'Ò' | 'Ó' | 'Ô' | 'Õ' => "O",
+            'ř' => "r",
+            'Ř' => "R",
+            'ś' | 'š' | 'ş' => "s",
+            'Ś' | 'Š' | 'Ş' => "S",
+            'ť' | 'ţ' => "t",
+            'ù' | 'ú' | 'û' | 'ů' | 'ű' => "u",
+            'Ù' | 'Ú' | 'Û' => "U",
+            'ý' | 'ÿ' => "y",
+            'ź' | 'ż' | 'ž' => "z",
+            'Ź' | 'Ż' | 'Ž' => "Z",
+            '‘' | '’' => "'",
+            '“' | '”' | '„' => "\"",
+            '–' | '—' => "-",
+            _ => "?",
+        };
+        out.push_str(base);
+    }
+    out
+}
+
+/// What to send to a logging program other than Wavelog, in one datagram.
+pub fn datagram(format: LogFormat, w: &Waiting) -> String {
+    match format {
+        LogFormat::N1mm => format!("<command:3>Log<parameters:{}>{}", w.adif.len(), w.adif),
+        LogFormat::Adif => w.adif.clone(),
+    }
+}
+
 /// Date (`20261226`) and time (`175010`) of a moment, UTC.
 fn utc(unix: u64) -> (String, String) {
     // Days to a date, after Howard Hinnant's `civil_from_days`.
@@ -152,9 +213,16 @@ pub fn build(
     mode: &str,
     now: u64,
 ) -> Result<Waiting, String> {
-    if q.station == 0 {
-        return Err("Choose the station location".into());
-    }
+    let wavelog = q.station != 0;
+    // Other programs differ in what they make of other letters.
+    let plain = |text: &str, max| {
+        let t = plain(text, max);
+        if wavelog {
+            t
+        } else {
+            ascii(&t)
+        }
+    };
     let call = clean_call(&q.call)?;
     let grid = clean_grid(&q.grid)?;
     let band = band_of(radio.freq as f64);
@@ -196,8 +264,10 @@ pub fn build(
     put("QSO_DATE", &date);
     put("TIME_ON", &on);
     put("QSO_DATE_OFF", &date_off);
-    // Wavelog looks for the end date under this name.
-    put("DATE_OFF", &date_off);
+    if wavelog {
+        // Wavelog looks for the end date under this name.
+        put("DATE_OFF", &date_off);
+    }
     put("TIME_OFF", &off);
     put("BAND", band);
     put("FREQ", &mhz(radio.freq));
@@ -541,6 +611,23 @@ mod tests {
     }
 
     #[test]
+    fn for_other_logging_programs() {
+        let q = NewQso {
+            station: 0,
+            comment: "Grüße, 73 €".into(),
+            ..typed()
+        };
+        let w = build(&q, "1".into(), "n1mm", &on(14_205_000), "USB", NOW).unwrap();
+        assert!(w.adif.contains("<NAME:5>Joerg "), "{}", w.adif);
+        assert!(w.adif.contains("<COMMENT:13>Gruesse, 73 ? "));
+        assert!(!w.adif.contains("<DATE_OFF"));
+        assert_eq!(datagram(LogFormat::Adif, &w), w.adif);
+        let n1mm = datagram(LogFormat::N1mm, &w);
+        let len = w.adif.len();
+        assert_eq!(n1mm, format!("<command:3>Log<parameters:{len}>{}", w.adif));
+    }
+
+    #[test]
     fn dates() {
         assert_eq!(utc(0), ("19700101".into(), "000000".into()));
         assert_eq!(utc(951_782_400).0, "20000229");
@@ -567,11 +654,6 @@ mod tests {
         let w = make(&ssb, 7_100_000, "LSB").unwrap();
         assert!(w.adif.contains("<SUBMODE:3>LSB"));
         assert!(make(&typed(), 13_000_000, "USB").is_err());
-        let nowhere = NewQso {
-            station: 0,
-            ..typed()
-        };
-        assert!(make(&nowhere, 14_205_000, "USB").is_err());
         for (call, grid) in [("DL", ""), ("HELLO", ""), ("DL1<A", ""), ("DL1ABC", "XX99")] {
             let q = NewQso {
                 call: call.into(),

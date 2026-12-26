@@ -1358,6 +1358,10 @@ const panels = (() => {
     const logs = () => Object.entries(app.profile?.endpoints || {})
       .filter(([n, x]) => x.kind === "wavelog" && x.radios?.[radio()] && !(app.profile.disabled || []).includes(n));
 
+    // Other logging programs that take QSOs, such as N1MM; for any radio.
+    const others = () => Object.entries(app.profile?.endpoints || {})
+      .filter(([n, x]) => x.kind === "logger" && x.send_to && !(app.profile.disabled || []).includes(n)).map(([n]) => n);
+
     const fields = {};
     const field = (k, title, input, more = {}) => {
       const l = el("label", "q-" + k, title);
@@ -1383,6 +1387,8 @@ const panels = (() => {
       field("place", "Station location", place),
       field("comment", "Comment", el("input"), { maxLength: 200 }),
     );
+    const also = el("div", "q-also"); // which of the other programs get it
+    rows.append(also);
     fields.call.setAttribute("autocapitalize", "characters");
     const send = el("button", "primary", "Log QSO"), clear = el("button", "", "Clear"), late = el("button", "", "");
     clear.type = late.type = "button";
@@ -1446,8 +1452,20 @@ const panels = (() => {
     }
     async function load() {
       const names = logs().map(([n]) => n);
-      loaded = `${radio()} ${names}`;
+      loaded = `${radio()} ${names} ${others()}`;
       places();
+      place.parentElement.classList.toggle("hidden", !names.length && others().length > 0);
+      also.replaceChildren(...others().map((n) => {
+        const l = el("label"), box = el("input");
+        box.type = "checkbox";
+        box.value = n;
+        box.disabled = !ctx.enabled;
+        box.checked = keep.get("send." + n) ?? true;
+        box.addEventListener("input", () => keep.set("send." + n, box.checked));
+        l.append(box, names.length ? `also to ${n}` : `to ${n}`);
+        return l;
+      }));
+      if (!names.length && others().length && radio()) return;
       if (!names.length) return tell(radio() ? `“${radio()}” does not report to Wavelog yet: set it up under Devices` : "Choose the radio for this form", true);
       if (!ctx.enabled || editor) return;
       for (const n of names) {
@@ -1496,6 +1514,7 @@ const panels = (() => {
         : k.worked ? `worked before, new on ${band || "this band"}` : "not worked yet", k.confirmed && "confirmed", k.country && !k.country_confirmed && "country not confirmed yet"].filter(Boolean).join(" · "));
     }
     fields.call.addEventListener("input", () => {
+      d.has = []; // another QSO
       if (!call()) d.began = undefined; else d.began ??= performance.now();
       // What came from Wavelog belongs to the call before.
       for (const f of ["name", "grid"]) if (!d.own[f]) d.typed[f] = fields[f].value = "";
@@ -1514,6 +1533,7 @@ const panels = (() => {
       d.typed = m ? { mode: m } : {}; // the next QSO is in the same mode
       d.own = {};
       d.began = undefined;
+      d.has = [];
       asked++;
       clearTimeout(timer);
       for (const [k, f] of Object.entries(fields)) if (f.tagName === "INPUT") f.value = d.typed[k] ?? "";
@@ -1528,21 +1548,43 @@ const panels = (() => {
       if (editor || !ctx.enabled || send.disabled) return;
       const t = target();
       if (!complete(call())) { tell("Type a callsign first", true); return fields.call.focus(); }
-      if (!t) return tell("There is no station location to log to yet", true);
+      const to = [...also.querySelectorAll("input:checked")].map((b) => b.value);
+      if (!t && logs().length) return tell("There is no station location to log to yet", true);
+      if (!t && !to.length) return tell("Tick where the QSO goes", true);
       if (!mode.value && !ofRadio()) { tell("Choose the mode: the radio does not say which one it is", true); return mode.focus(); }
       send.disabled = true;
       clearTimeout(timer);
       asked++; // a late answer must not hide what is said here
       const v = (k) => fields[k].value.trim();
-      const r = await api("POST", `/api/qsos/${encodeURIComponent(t.endpoint)}`, { radio: radio(), account: t.account, station: t.station, call: call(), mode: mode.value,
-        rst_sent: v("rst_sent"), rst_rcvd: v("rst_rcvd"), name: v("name"), grid: v("grid"), comment: v("comment"), age_s: (performance.now() - (d.began ?? performance.now())) / 1000 }).catch(() => null);
+      const qso = { radio: radio(), call: call(), mode: mode.value,
+        rst_sent: v("rst_sent"), rst_rcvd: v("rst_rcvd"), name: v("name"), grid: v("grid"), comment: v("comment") };
+      const post = (endpoint, more) => api("POST", `/api/qsos/${encodeURIComponent(endpoint)}`,
+        { ...qso, ...more, age_s: (performance.now() - (d.began ?? performance.now())) / 1000 }).catch(() => null);
+      const why = (r) => r?.data?.message || "ShackHub does not answer";
+      // The other programs first: they can't take a QSO later, Wavelog can.
+      // One that has it does not get it again after another one failed.
+      d.has ??= [];
+      let r;
+      for (const n of to) {
+        if (d.has.includes(n)) continue;
+        r = await post(n);
+        if (!r?.ok) {
+          send.disabled = false;
+          return tell(`Not sent to ${n}: ${why(r)}. Log again, or untick ${n}.`, true);
+        }
+        d.has.push(n);
+      }
+      if (t) r = await post(t.endpoint, { account: t.account, station: t.station });
       send.disabled = false;
-      if (!r?.ok) return tell(r?.data?.message || "Not logged: ShackHub does not answer", true);
+      if (t && !r?.ok) return tell("Not logged in Wavelog: " + why(r), true);
+      const sent = d.has, what = r ? `${r.data.call} on ${r.data.band} in ${r.data.mode}` : qso.call;
       empty();
-      d.sent = { id: r.data.id, what: `${r.data.call} on ${r.data.band} in ${r.data.mode}` };
-      tell(`${d.sent.what}: saved, on its way to Wavelog`);
+      if (t) {
+        d.sent = { id: r.data.id, what: sent.length ? `${what}, sent to ${sent.join(", ")}` : what };
+        tell(`${d.sent.what}: saved, on its way to Wavelog`);
+        follow();
+      } else tell(`${what}: sent to ${sent.join(", ")}`);
       fields.call.focus();
-      follow();
     });
     // How the last QSO fares.
     async function follow() {
@@ -1564,7 +1606,7 @@ const panels = (() => {
       const n = logs().reduce((sum, [l]) => sum + (Number(app.state.get(`radio.${l}.qso.waiting`)) || 0), 0);
       late.textContent = `${n} waiting`;
       late.classList.toggle("hidden", !n);
-      if (`${radio()} ${logs().map(([l]) => l)}` !== loaded) load();
+      if (`${radio()} ${logs().map(([l]) => l)} ${others()}` !== loaded) load();
     }
     for (const [k, f] of Object.entries(fields)) if (f.tagName === "INPUT" && d.typed[k]) f.value = d.typed[k];
     draw();

@@ -45,7 +45,9 @@ async fn run(ep: &Endpoint) -> Result<ProbeResult, String> {
         Endpoint::Rigctld { address, .. } => rigctld(address).await,
         Endpoint::Rotctld { address, .. } => rotctld(address).await,
         Endpoint::AntennaGenius { address, .. } => antenna_genius(address).await,
-        Endpoint::Logger { listen, .. } => logger_udp(&listen.0),
+        Endpoint::Logger {
+            listen, send_to, ..
+        } => logger_udp(&listen.0, send_to.as_deref()).await,
         Endpoint::RigctldServer { listen, .. } => rigctld_server(listen).await,
         Endpoint::Wavelog {
             url,
@@ -324,8 +326,18 @@ async fn wavelog(
     Ok(ok(format!("Wavelog accepts {}", good.join(", ")), None))
 }
 
-/// A logger only sends: check that its UDP ports can be opened.
-fn logger_udp(listen: &[String]) -> Result<ProbeResult, String> {
+/// UDP only: check that the ports to listen on can be opened, and that the
+/// address for QSOs is known. No test QSO: it would end up in the log.
+async fn logger_udp(listen: &[String], send_to: Option<&str>) -> Result<ProbeResult, String> {
+    if let Some(to) = send_to {
+        let _known = tokio::net::lookup_host(to)
+            .await
+            .map_err(|e| format!("'{to}' does not work as address:port to send QSOs to: {e}"))?;
+        if listen == ["off"] {
+            let says = format!("ready to send QSOs to {to}; log one to see if it arrives");
+            return Ok(ok(says, None));
+        }
+    }
     if listen.is_empty() {
         return Err("no UDP address to listen on".into());
     }

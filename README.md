@@ -287,8 +287,7 @@ HTTP, macro), except `step`. An automation can never transmit: keys such as
 ## Contest loggers (N1MM Logger+, DXLog.net)
 
 A `logger` endpoint listens for the UDP broadcasts of N1MM Logger+ (and
-DXLog.net, which sends the same format). It only reads; nothing is sent to
-the logger. It gives the radio state as the logger sees it (`radio1.freq`,
+DXLog.net, which sends the same format). It gives the radio state as the logger sees it (`radio1.freq`,
 `radio1.mode`, `radio1.running` for run or S&P, …), the call being entered
 (`entry.call`, `entry.grid`), the last logged QSO (`last.call`, `last.band`,
 …), the number of QSOs logged since the start (`qsos`) and, with your
@@ -311,6 +310,32 @@ computer running ShackHub with port 12060. For the rotor, point N1MM Rotor at
 port 12040. Several programs on one computer can listen to the same port.
 `examples/logger-n1mm-rotator.yaml` adds an X-Touch One with a follow button
 and the call, QSO count and heading on its display.
+
+### Send QSOs to a logging program
+
+With `send_to`, the panel control **Log QSO** (see [Log a QSO](#log-a-qso))
+also sends QSOs to a logging program, beside Wavelog or without it. Each
+program has a checkbox in the form.
+
+```yaml
+endpoints:
+  n1mm:   { kind: logger, send_to: "192.168.1.20:2333" }
+  log4om: { kind: logger, listen: off, send_to: "192.168.1.21:2333", send_as: adif }
+```
+
+| Program | `send_as` | In the program |
+|---|---|---|
+| N1MM Logger+ | `n1mm` (default) | Configure Ports… → WSJT/JTDX Setup: enable the UDP settings, port 2333 |
+| Log4OM | `adif` | an inbound UDP connection of type ADIF, port 2333 |
+| HRD Logbook | `adif` | QSO Forwarding: receive WSJT-X QSOs, port 2333 |
+| DXLog.net | `adif` | Options → Broadcast → Receive broadcasts, with the same port; only for contests with the locator as the only exchange, and DXpedition logs |
+
+`listen: off` is for a program ShackHub only sends to. These programs do not
+confirm a QSO: ShackHub notices when no program listens on the port of a
+computer that is on, and then keeps the form filled in, but not when a program
+ignores the QSO or the computer is off. So check that the first one arrives.
+Letters such as ü become ue. This was built after the programs' descriptions
+and is not yet tested with the programs themselves.
 
 ## Sharing radios with WSJT-X, Log4OM and fldigi (CAT proxy)
 
@@ -415,7 +440,10 @@ radio must be listed in the `wavelog` endpoint. You type the call and the
 reports; ShackHub adds frequency, band, mode, power and the time in UTC.
 
 - **While you type the call**, ShackHub asks Wavelog for the name, locator and
-  country, and shows whether you worked the station before.
+  country, and shows whether you worked the station before. When you leave the
+  field, Wavelog also asks its callbook: HamQTH, or QRZ.com and others if you
+  set them up in Wavelog's `config.php` (`$config['callbook'] = 'qrz';` with
+  `qrz_username` and `qrz_password`).
 - **Station location** lists all locations of all your Wavelog accounts. The
   browser remembers your choice for each radio.
 - **Mode** is taken from the radio. For a data mode the radio does not say
@@ -427,6 +455,9 @@ reports; ShackHub adds frequency, band, mode, power and the time in UTC.
   are kept in a file next to the profile, `<profile name>.qsos.json`.
 - **Open Wavelog** opens Wavelog's own entry page in a new tab with the call
   filled in.
+
+Other logging programs, such as N1MM Logger+ and Log4OM, can get the QSO too,
+see [Send QSOs to a logging program](#send-qsos-to-a-logging-program).
 
 Logging needs the role operator or admin.
 
@@ -660,7 +691,7 @@ changes until you press **Save**.
 - **Antenna switch:** radios against antennas, for any number of both; a click
   connects. An antenna goes to one radio at a time. Add the switch under
   **Devices** first, see [Antenna switches](#antenna-switches).
-- **Log QSO:** logs a contact in Wavelog, see [Log a QSO](#log-a-qso).
+- **Log QSO:** logs a contact in Wavelog, N1MM Logger+, Log4OM and others, see [Log a QSO](#log-a-qso).
 
 ### Receive audio
 

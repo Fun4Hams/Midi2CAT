@@ -28,7 +28,7 @@ Goals
 Non-goals (for now)
 
 - A logbook of its own, and general audio routing. ShackHub hands QSOs to
-  Wavelog and keeps only those not sent yet. It controls and reflects state;
+  Wavelog or another logging program and keeps only those not sent yet. It controls and reflects state;
   the only signals it carries are a radio's spectrum, receive and transmit
   audio, for web panels.
 - Running on a microcontroller. A small embedded box can be a later target
@@ -301,6 +301,12 @@ feedback says which radio it is for. The page talks to the `wavelog` endpoint: `
 has it already, so neither a crash nor an outage loses one. Each account sends
 one at a time and pauses 10 s, doubling to 5 min, while Wavelog does not
 answer. A QSO that Wavelog refuses stays in the list with the reason.
+
+`POST /api/qsos/{endpoint}` on a `logger` endpoint with `send_to` sends the QSO
+as one UDP datagram (N1MM's `<command:3>Log<parameters:n>` around ADIF, or the
+ADIF alone). There is no answer to wait for, so nothing is stored; only "no
+program listens there" comes back as an error. The page sends to these first
+and to Wavelog last, so a failure leaves the form filled in.
 
 `select: { name: radio, to: "{value}" }` switches a selector of the profile.
 `hotkey: space` (or `f1`, `a`, …) lets a key on the keyboard work a button or

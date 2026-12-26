@@ -116,8 +116,10 @@ const panelEditor = (() => {
       const more = each || talks.length < 2 ? "" : ` ${r.slice(6)}`;
       ready.push(["Microphone" + more, { type: "microphone", size: [3, 1], label: "Microphone" + more }, null, { key: `${r}.tx.ptt` }]);
     }
-    // Radios that report to Wavelog can log there too.
-    const logged = radios().filter((r) => endpointsOf("wavelog").some((w) => app.profile.endpoints[w].radios?.[r]));
+    // Radios that report to Wavelog can log there too; other logging programs
+    // take QSOs from any radio.
+    const programs = endpointsOf("logger").some((l) => app.profile.endpoints[l].send_to);
+    const logged = radios().filter((r) => programs || endpointsOf("wavelog").some((w) => app.profile.endpoints[w].radios?.[r]));
     const whole = logged.length === radios().length;
     for (const r of whole && logged.length ? [R] : logged.map((r) => "radio." + r)) {
       const more = whole || logged.length < 2 ? "" : ` ${r.slice(6)}`;
