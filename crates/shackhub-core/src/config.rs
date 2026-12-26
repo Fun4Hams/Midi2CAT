@@ -397,6 +397,8 @@ pub enum PanelControlType {
     Audio,
     /// Sends this browser's microphone to a radio.
     Microphone,
+    /// A form that logs QSOs to Wavelog.
+    LogQso,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -418,6 +420,7 @@ impl PanelControlType {
                 | Self::AntennaSwitch
                 | Self::Audio
                 | Self::Microphone
+                | Self::LogQso
         )
     }
 
@@ -437,7 +440,8 @@ impl PanelControlType {
             | Self::AnalogMeter
             | Self::AntennaSwitch
             | Self::Audio
-            | Self::Microphone => false,
+            | Self::Microphone
+            | Self::LogQso => false,
         }
     }
 }
@@ -671,7 +675,8 @@ pub enum Endpoint {
     /// Wavelog: sends the frequency and mode of radios to one or more
     /// Wavelog accounts (API tokens, v1 or v2) and tunes a radio when
     /// Wavelog asks for it (QSY). Which radio goes to which account can be
-    /// changed at runtime through `assign.<radio>` (a comma list).
+    /// changed at runtime through `assign.<radio>` (a comma list). QSOs from
+    /// a panel's `log_qso` control go to any of the accounts, see `qso.rs`.
     Wavelog {
         /// The Wavelog address, e.g. `https://log.example.org`
         /// (`/index.php` is added when missing).

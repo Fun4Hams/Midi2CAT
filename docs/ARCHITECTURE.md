@@ -27,7 +27,8 @@ Goals
 
 Non-goals (for now)
 
-- Logging and general audio routing. ShackHub controls and reflects state;
+- A logbook of its own, and general audio routing. ShackHub hands QSOs to
+  Wavelog and keeps only those not sent yet. It controls and reflects state;
   the only signals it carries are a radio's spectrum, receive and transmit
   audio, for web panels.
 - Running on a microcontroller. A small embedded box can be a later target
@@ -271,7 +272,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated), `audio`, `microphone`,
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum`, `log_qso` (can be operated), `audio`, `microphone`,
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -290,6 +291,16 @@ is what was chosen (`set` needs no `value` then):
     control: { kind: choice }
     action: { set: { key: "radio.$radio.rx1.mode" } }
 ```
+
+A `log_qso` is a form and has no mapping; like a microphone's, the key of its
+feedback says which radio it is for. The page talks to the `wavelog` endpoint: `GET
+/api/qsos/{endpoint}/stations` and `/lookup`, `POST /api/qsos/{endpoint}` to log
+(operators and admins). `GET /api/qsos` lists what waits, `POST` and `DELETE
+/api/qsos/waiting/{id}` retry and delete. A QSO is written to
+`<profile>.qsos.json` before it is sent and removed when Wavelog has taken it or
+has it already, so neither a crash nor an outage loses one. Each account sends
+one at a time and pauses 10 s, doubling to 5 min, while Wavelog does not
+answer. A QSO that Wavelog refuses stays in the list with the reason.
 
 `select: { name: radio, to: "{value}" }` switches a selector of the profile.
 `hotkey: space` (or `f1`, `a`, …) lets a key on the keyboard work a button or
@@ -765,7 +776,7 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
    layouts, band map, memories, rotator, antenna switch with its lock against
    PTT, spectrum and waterfall over TCI. *Done.* Receive audio over
    TCI and from USB sound devices, transmit audio from the browser's
-   microphone. *Done.*
+   microphone. *Done.* Logging QSOs in Wavelog. *Done.*
 
 ## 10. Questions answered, and open ones
 

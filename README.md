@@ -7,7 +7,7 @@ ShackHub (formerly Midi2CAT) is a standalone bridge between physical MIDI
 controllers, radios and the devices around them. It maps any MIDI input to any radio command (TCI, Hamlib rigctld,
 Kenwood/Thetis/Yaesu CAT and Icom CI-V over TCP or serial, Hamlib rotctld
 for antenna rotators, 4O3A Antenna Genius), MQTT message or REST call,
-reports radios to Wavelog, and
+reports radios to Wavelog and logs QSOs there, and
 sends radio state back to the controller: LEDs, LED rings and bars,
 motor faders, scribble strips and 7-segment displays.
 
@@ -364,6 +364,8 @@ several Wavelog accounts at once:
   `assign.<radio>` (a comma list). The Overview shows each account as a
   button to switch it on or off; a controller button, an automation or MQTT can
   set it too.
+- **Logging.** The **Log QSO** control of a [web panel](#web-panels) puts a
+  QSO into Wavelog, see [below](#log-a-qso).
 
 ```yaml
 endpoints:
@@ -373,7 +375,7 @@ endpoints:
     kind: wavelog
     url: https://log.example.org          # /index.php is added
     accounts:
-      dl1abc: { token: wl2_xxxxxxxx }      # API v2 key (radio:write scope)
+      dl1abc: { token: wl2_xxxxxxxx }      # API v2 key (scopes: see below)
       club:   { token: 0123456789abcdef }  # API v1 key (read+write)
     radios:
       ftx1:   { accounts: [dl1abc], name: "FTX-1", power: "= {radio.ftx1.tx.power}" }
@@ -391,7 +393,8 @@ mappings:   # a button moves the FTX-1 between the two accounts
 Both Wavelog APIs work, chosen by the key: `wl2_…` keys use API v2 (token in
 the Authorization header), other keys API v1, like WaveLogGate. **Test
 connection** in the Devices tab checks every key: a v1 key needs read+write
-rights, a v2 key the `radio:write` scope.
+rights, a v2 key the `radio:write` scope. To log QSOs, a v2 key also needs
+`qso:write`, `station:read` and `lookup:read`; the test names what is missing.
 
 For QSY, Wavelog's page in your browser calls `<cat_url>/<Hz>/<mode>`, where
 `cat_url` is stored with each radio in Wavelog. ShackHub answers on
@@ -405,6 +408,28 @@ path. An HTTPS Wavelog page may not call plain `http://` on another
 computer; serve the QSY port through your reverse proxy with HTTPS (see
 below) in that case. A QSY never transmits: it only sets the frequency and
 the mode.
+
+### Log a QSO
+
+Add the control **Log QSO** to a panel and choose the radio it is for. The
+radio must be listed in the `wavelog` endpoint. You type the call and the
+reports; ShackHub adds frequency, band, mode, power and the time in UTC.
+
+- **While you type the call**, ShackHub asks Wavelog for the name, locator and
+  country, and shows whether you worked the station before.
+- **Station location** lists all locations of all your Wavelog accounts. The
+  browser remembers your choice for each radio.
+- **Mode** is taken from the radio. For a data mode the radio does not say
+  which one it is, so choose FT8, RTTY and so on yourself.
+- **Time:** the QSO begins when you type the call and ends when you log it.
+- **When Wavelog cannot be reached**, the QSO waits in ShackHub, also over a
+  restart, and is sent as soon as Wavelog answers again. The button
+  **waiting** shows these QSOs, with the reason, to try again or delete. They
+  are kept in a file next to the profile, `<profile name>.qsos.json`.
+- **Open Wavelog** opens Wavelog's own entry page in a new tab with the call
+  filled in.
+
+Logging needs the role operator or admin.
 
 ### Switching something over HTTP
 
@@ -636,6 +661,7 @@ changes until you press **Save**.
 - **Antenna switch:** radios against antennas, for any number of both; a click
   connects. An antenna goes to one radio at a time. Add the switch under
   **Devices** first, see [Antenna switches](#antenna-switches).
+- **Log QSO:** logs a contact in Wavelog, see [Log a QSO](#log-a-qso).
 
 ### Receive audio
 

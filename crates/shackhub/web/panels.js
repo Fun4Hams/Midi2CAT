@@ -1336,6 +1336,283 @@ const panels = (() => {
     };
   }
 
+  // Log a QSO to Wavelog. ShackHub takes frequency, band, power and time from
+  // the radio and its own clock, and keeps the QSO until Wavelog has it.
+  const QSO_MODES = ["SSB", "CW", "AM", "FM", "FT8", "FT4", "RTTY", "PSK31", "PSK63", "JS8", "OLIVIA", "SSTV", "C4FM", "DMR", "DSTAR", "FREEDV"];
+  const drafts = new Map(); // what was typed, for when the panel is drawn anew
+  const keep = {
+    get(k) { try { return JSON.parse(localStorage.getItem("shackhub.qso." + k)); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem("shackhub.qso." + k, JSON.stringify(v)); } catch { /* private mode */ } },
+  };
+  // GERMANY, from Wavelog, as it is written.
+  const country = (t) => t.toLowerCase().replace(/(^|[\s(\-.])(?!(?:of|and|the)\b)\p{L}/gu, (m) => m.toUpperCase());
+  function logQso(id, c, ctx) {
+    const e = el("form", "pc pc-qso"), says = el("p", "pc-says"), now = el("span", "pc-value");
+    const head = el("div", "pc-head"), foot = el("div", "pc-actions");
+    const key = `${name}/${id}`;
+    const d = drafts.get(key) || drafts.set(key, { typed: {}, own: {} }).get(key);
+    const resolve = (k) => k.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "");
+    const radio = () => resolve(ctx.key).match(/^radio\.([^.]+)\./)?.[1] ?? "";
+    const state = (k) => app.state.get(`radio.${radio()}.${k}`);
+    // The Wavelog entries that know this radio.
+    const logs = () => Object.entries(app.profile?.endpoints || {})
+      .filter(([n, x]) => x.kind === "wavelog" && x.radios?.[radio()] && !(app.profile.disabled || []).includes(n));
+
+    const fields = {};
+    const field = (k, title, input, more = {}) => {
+      const l = el("label", "q-" + k, title);
+      Object.assign(input, { disabled: !ctx.enabled, ...more });
+      if (input.tagName === "INPUT") Object.assign(input, { autocomplete: "off", spellcheck: false, type: "text" });
+      l.append(input);
+      fields[k] = input;
+      input.addEventListener("input", () => {
+        d.own[k] = input.value !== "";
+        d.typed[k] = input.value;
+      });
+      return l;
+    };
+    const mode = el("select"), place = el("select");
+    const rows = el("div", "q-rows");
+    rows.append(
+      field("call", "Call", el("input"), { maxLength: 20, enterKeyHint: "send" }),
+      field("rst_sent", "RST sent", el("input"), { maxLength: 10 }),
+      field("rst_rcvd", "RST rcvd", el("input"), { maxLength: 10 }),
+      field("mode", "Mode", mode),
+      field("name", "Name", el("input"), { maxLength: 60 }),
+      field("grid", "Locator", el("input"), { maxLength: 8 }),
+      field("place", "Station location", place),
+      field("comment", "Comment", el("input"), { maxLength: 200 }),
+    );
+    fields.call.setAttribute("autocapitalize", "characters");
+    const send = el("button", "primary", "Log QSO"), clear = el("button", "", "Clear"), late = el("button", "", "");
+    clear.type = late.type = "button";
+    send.disabled = clear.disabled = !ctx.enabled;
+    late.disabled = !ctx.enabled;
+    const open = el("a", "button", "Open Wavelog");
+    open.target = "_blank";
+    open.rel = "noopener";
+    foot.append(send, clear, open, late);
+    head.append(el("span", "pc-label", c.label ?? id), now);
+    e.append(head, rows, says, foot);
+    const tell = (text, bad = false) => { says.textContent = says.title = text; says.classList.toggle("bad", bad); };
+
+    // ------------------------------------------------ mode and reports
+    const RADIO_MODES = { USB: "SSB", LSB: "SSB", SSB: "SSB", CW: "CW", CWU: "CW", CWL: "CW", CWR: "CW", "CW-R": "CW", "CW-U": "CW", "CW-L": "CW", AM: "AM", SAM: "AM", DSB: "AM", AMN: "AM",
+      FM: "FM", NFM: "FM", FMN: "FM", WFM: "FM", RTTY: "RTTY", RTTYL: "RTTY", RTTYU: "RTTY", RTTYR: "RTTY", FSK: "RTTY", FSKR: "RTTY" };
+    const ofRadio = () => RADIO_MODES[String(state("rx1.mode") ?? "").toUpperCase()] ?? "";
+    const usual = (m) => (["CW", "RTTY", "PSK31", "PSK63"].includes(m) ? "599" : ["FT8", "FT4", "JS8", ""].includes(m) ? "" : "59");
+    function modes() {
+      const auto = ofRadio();
+      if (mode.dataset.auto !== auto || !mode.options.length) {
+        mode.dataset.auto = auto;
+        const first = el("option", "", auto || "Choose…");
+        first.value = "";
+        mode.replaceChildren(first, ...QSO_MODES.filter((m) => m !== auto).map((m) => el("option", "", m)));
+      }
+      mode.value = d.typed.mode ?? "";
+      if (mode.selectedIndex < 0) { d.typed.mode = ""; mode.value = ""; }
+      const rst = usual(mode.value || auto);
+      for (const k of ["rst_sent", "rst_rcvd"]) if (!d.own[k]) fields[k].value = rst;
+    }
+    mode.addEventListener("input", () => { modes(); look(false); });
+
+    // ------------------------------------------------ station locations
+    // All of them, of every account. The last list is kept: a QSO can be
+    // logged while Wavelog is down.
+    let loaded = "", reload = 0;
+    const mark = (n, account, s) => JSON.stringify([n, account, s]);
+    function places() {
+      const groups = logs().flatMap(([n]) => (keep.get("places." + n) || []).map((p) => ({ n, ...p })));
+      const all = [], many = groups.filter((g) => g.stations.length).length > 1;
+      place.textContent = "";
+      for (const g of groups) {
+        if (!g.stations.length) continue;
+        const to = many ? el("optgroup") : place;
+        if (many) { to.label = logs().length > 1 ? `${g.account} (${g.n})` : g.account; place.append(to); }
+        for (const s of g.stations) {
+          const o = el("option", "", [s.call, s.name, s.grid].filter(Boolean).join(" · "));
+          o.value = mark(g.n, g.account, s.id);
+          all.push({ v: o.value, g, s });
+          to.append(o);
+        }
+      }
+      // The one chosen last for this radio, else the active one of an
+      // account the radio reports to.
+      const last = keep.get("place." + radio());
+      const mine = all.filter(({ g }) => String(app.state.get(`radio.${g.n}.assign.${radio()}`) ?? "").split(",").includes(g.account));
+      const pick = all.find((x) => x.v === last) ?? mine.find((x) => x.s.active) ?? mine[0] ?? all.find((x) => x.s.active) ?? all[0];
+      if (pick) place.value = pick.v; else place.append(el("option", "", "None yet"));
+      link();
+    }
+    async function load() {
+      const names = logs().map(([n]) => n);
+      loaded = `${radio()} ${names}`;
+      places();
+      if (!names.length) return tell(radio() ? `“${radio()}” does not report to Wavelog yet: set it up under Devices` : "Choose the radio for this form", true);
+      if (!ctx.enabled || editor) return;
+      for (const n of names) {
+        const r = await api("GET", `/api/qsos/${encodeURIComponent(n)}/stations`).catch(() => null);
+        const old = keep.get("places." + n) || [];
+        if (r?.ok) {
+          // An account that can't be asked now keeps the locations known before.
+          keep.set("places." + n, r.data.map((p) => ({ account: p.account,
+            stations: p.stations.length ? p.stations : old.find((o) => o.account === p.account)?.stations ?? [] })));
+        }
+        const bad = r?.ok ? r.data.filter((p) => p.problem) : [];
+        const same = bad.length > 1 && bad.length === r.data.length && bad.every((p) => p.problem === bad[0].problem);
+        const why = same ? bad[0].problem : bad.length ? bad.map((p) => `${p.account}: ${p.problem}`).join(". ") : r?.ok ? "" : r?.data?.message;
+        if (!why) continue;
+        if (!call() && !d.sent) tell("Station locations: " + why, true);
+        clearTimeout(reload);
+        reload = setTimeout(() => { if (e.isConnected) load(); }, 60000);
+      }
+      places();
+    }
+    place.addEventListener("input", () => { keep.set("place." + radio(), place.value); link(); look(false); });
+    const target = () => { try { const [endpoint, account, station] = JSON.parse(place.value); return { endpoint, account, station }; } catch { return null; } };
+
+    // ------------------------------------------------ the other station
+    const call = () => fields.call.value.trim().toUpperCase();
+    const complete = (s) => /^[A-Z0-9/]{3,}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s);
+    function link() {
+      const url = app.profile?.endpoints?.[target()?.endpoint ?? logs()[0]?.[0]]?.url;
+      open.classList.toggle("hidden", !/^https?:\/\//.test(url ?? ""));
+      if (!url) return;
+      const base = url.trim().replace(/\/+$/, "").replace(/\/index\.php$/, "") + "/index.php/";
+      open.href = base + (call() ? "qso/log_qso?callsign=" + encodeURIComponent(call()) : "qso?manual=0");
+    }
+    let asked = 0, timer = 0;
+    async function look(callbook) {
+      clearTimeout(timer);
+      const n = ++asked, t = target(), who = call();
+      if (!t || !complete(who) || editor) return;
+      const q = new URLSearchParams({ account: t.account, radio: radio(), mode: mode.value, call: who, callbook });
+      const r = await api("GET", `/api/qsos/${encodeURIComponent(t.endpoint)}/lookup?${q}`).catch(() => null);
+      if (n !== asked || call() !== who || !e.isConnected) return;
+      if (!r?.ok) return tell(r?.data?.message || "No answer from ShackHub", true);
+      const k = r.data, band = String(state("rx1.band") ?? "");
+      for (const f of ["name", "grid"]) if (!d.own[f] && k[f]) d.typed[f] = fields[f].value = k[f];
+      tell([country(k.country), k.continent, k.worked_band_mode ? `worked on ${band} in this mode` : k.worked_band ? `worked on ${band}, new in this mode`
+        : k.worked ? `worked before, new on ${band || "this band"}` : "not worked yet", k.confirmed && "confirmed", k.country && !k.country_confirmed && "country not confirmed yet"].filter(Boolean).join(" · "));
+    }
+    fields.call.addEventListener("input", () => {
+      if (!call()) d.began = undefined; else d.began ??= performance.now();
+      // What came from Wavelog belongs to the call before.
+      for (const f of ["name", "grid"]) if (!d.own[f]) d.typed[f] = fields[f].value = "";
+      asked++;
+      tell("");
+      link();
+      clearTimeout(timer);
+      timer = setTimeout(() => look(false), 500);
+    });
+    // The callbook only for a complete call: some have a daily limit.
+    fields.call.addEventListener("change", () => look(true));
+
+    // ------------------------------------------------ logging
+    function empty() {
+      const m = d.typed.mode;
+      d.typed = m ? { mode: m } : {}; // the next QSO is in the same mode
+      d.own = {};
+      d.began = undefined;
+      asked++;
+      clearTimeout(timer);
+      for (const [k, f] of Object.entries(fields)) if (f.tagName === "INPUT") f.value = d.typed[k] ?? "";
+      modes();
+      link();
+      tell("");
+    }
+    clear.addEventListener("click", () => { empty(); fields.call.focus(); });
+    e.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && ctx.enabled) { ev.preventDefault(); empty(); } });
+    e.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (editor || !ctx.enabled || send.disabled) return;
+      const t = target();
+      if (!complete(call())) { tell("Type a callsign first", true); return fields.call.focus(); }
+      if (!t) return tell("There is no station location to log to yet", true);
+      if (!mode.value && !ofRadio()) { tell("Choose the mode: the radio does not say which one it is", true); return mode.focus(); }
+      send.disabled = true;
+      clearTimeout(timer);
+      asked++; // a late answer must not hide what is said here
+      const v = (k) => fields[k].value.trim();
+      const r = await api("POST", `/api/qsos/${encodeURIComponent(t.endpoint)}`, { radio: radio(), account: t.account, station: t.station, call: call(), mode: mode.value,
+        rst_sent: v("rst_sent"), rst_rcvd: v("rst_rcvd"), name: v("name"), grid: v("grid"), comment: v("comment"), age_s: (performance.now() - (d.began ?? performance.now())) / 1000 }).catch(() => null);
+      send.disabled = false;
+      if (!r?.ok) return tell(r?.data?.message || "Not logged: ShackHub does not answer", true);
+      empty();
+      d.sent = { id: r.data.id, what: `${r.data.call} on ${r.data.band} in ${r.data.mode}` };
+      tell(`${d.sent.what}: saved, on its way to Wavelog`);
+      fields.call.focus();
+      follow();
+    });
+    // How the last QSO fares.
+    async function follow() {
+      const s = d.sent;
+      if (!s) return;
+      const r = await api("GET", "/api/qsos").catch(() => null);
+      if (!r?.ok || d.sent !== s) return;
+      const w = r.data.find((x) => x.id === s.id);
+      const free = !call(); // or the line is about the next station by now
+      if (!w) { d.sent = null; if (free) tell(`${s.what}: logged in Wavelog`); }
+      else if (w.why && free) tell(`${s.what}: ${w.refused ? "refused. " : "saved, waiting. "}${w.why}`, w.refused);
+    }
+    late.addEventListener("click", () => { if (!editor) waitingQsos(); });
+
+    function draw() {
+      const f = state("rx1.vfo.a.freq"), m = state("rx1.mode");
+      now.textContent = f ? [fmtFreq(f), m].filter(Boolean).join(" ") : "–";
+      modes();
+      const n = logs().reduce((sum, [l]) => sum + (Number(app.state.get(`radio.${l}.qso.waiting`)) || 0), 0);
+      late.textContent = `${n} waiting`;
+      late.classList.toggle("hidden", !n);
+      if (`${radio()} ${logs().map(([l]) => l)}` !== loaded) load();
+    }
+    for (const [k, f] of Object.entries(fields)) if (f.tagName === "INPUT" && d.typed[k]) f.value = d.typed[k];
+    draw();
+    if (d.sent) follow();
+    return {
+      el: e,
+      show: draw,
+      watches: (k) => k.startsWith("var.") || /^radio\.[^.]+\.(qso\.|rx1\.(mode|band|vfo\.a\.freq)$)/.test(k),
+      again(k) { draw(); if (/\.qso\./.test(k ?? "")) follow(); },
+    };
+  }
+  // QSOs that are not in Wavelog yet.
+  function waitingQsos() {
+    const box = el("dialog", "voice qsos"), list = el("div", "q-list"), foot = el("div", "voice-foot"), close = el("button", "", "Close");
+    close.type = "button";
+    close.addEventListener("click", () => box.close());
+    foot.append(close);
+    box.append(el("h2", "", "QSOs waiting for Wavelog"), list, foot);
+    const act = async (method, w) => {
+      const r = await api(method, "/api/qsos/waiting/" + encodeURIComponent(w.id));
+      if (!r.ok) problem(r.data?.message || "That did not work.");
+      fill();
+    };
+    async function fill() {
+      const r = await api("GET", "/api/qsos").catch(() => null);
+      if (!r?.ok) return list.replaceChildren(el("p", "bad", r?.data?.message || "No answer from ShackHub"));
+      list.replaceChildren(...r.data.map((w) => {
+        const row = el("div", "q-wait"), text = el("div"), again = el("button", "small", "Try again"), drop = el("button", "small danger", "Delete");
+        text.append(el("b", "", w.call), ` ${w.band} ${w.mode} · ${w.time} UTC · ${w.account}`,
+          el("small", w.refused ? "bad" : "muted", w.refused ? "Refused: " + w.why : w.why || "On its way"));
+        again.addEventListener("click", () => act("POST", w));
+        drop.addEventListener("click", () => {
+          if (drop.dataset.sure) return act("DELETE", w);
+          drop.dataset.sure = "1";
+          drop.textContent = "Really delete?";
+        });
+        row.append(text, again, drop);
+        return row;
+      }));
+      if (!r.data.length) list.append(el("p", "muted", "None: all QSOs are in Wavelog."));
+    }
+    fill();
+    const timer = setInterval(() => { if (!list.querySelector("[data-sure]")) fill(); }, 3000);
+    box.addEventListener("close", () => { clearInterval(timer); box.remove(); });
+    document.body.append(box);
+    box.showModal();
+  }
+
   // Stored frequencies: click one to go there, store where the radio is.
   function memories(id, c, ctx) {
     const e = el("div", "pc pc-memories");
@@ -1636,7 +1913,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, microphone, memories, rotator, antenna_switch: antennaSwitch, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, microphone, log_qso: logQso, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // Controls can have keys of their own (`hotkey`, `key_up`, `key_down`).
@@ -1797,7 +2074,7 @@ const panels = (() => {
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch", "microphone"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch", "microphone", "log_qso"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
         if (c.type === "microphone") v.el.querySelectorAll("button, input").forEach((x) => { x.disabled = true; });
@@ -1820,7 +2097,7 @@ const panels = (() => {
     },
     // For controls that show more than one value.
     state(key) {
-      for (const v of views.values()) if (v.watches?.(key)) v.again();
+      for (const v of views.values()) if (v.watches?.(key)) v.again(key);
     },
     mic(m) {
       if (!mic || m.radio !== mic.radio) return;

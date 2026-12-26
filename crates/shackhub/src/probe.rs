@@ -279,7 +279,18 @@ async fn wavelog(
                     })
                     .unwrap_or_default();
                 if scopes.iter().any(|s| s == "radio:write") {
-                    Ok(format!("{name} (v2)"))
+                    let missing: Vec<&str> = ["qso:write", "station:read", "lookup:read"]
+                        .into_iter()
+                        .filter(|r| !scopes.iter().any(|s| s == r))
+                        .collect();
+                    if missing.is_empty() {
+                        Ok(format!("{name} (v2)"))
+                    } else {
+                        Ok(format!(
+                            "{name} (v2; to log QSOs it also needs {})",
+                            missing.join(", ")
+                        ))
+                    }
                 } else {
                     Err(format!(
                         "account {name}: the token lacks the radio:write scope"
