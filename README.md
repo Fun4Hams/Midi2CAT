@@ -450,8 +450,15 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   digit; + and − use the step of the mode, or a digit you clicked. PTT transmits while you hold it, and lets go
   when you release it, leave the page or lose the connection. The controls
   need a login (**Settings → Accounts**), and PTT an account that may
-  transmit. Own panels are written in the profile for now, see
-  [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
+  transmit.
+  **Edit** (for admins) opens the panel editor: add controls from the list,
+  drag them into place (others swap with them or make room), pull the corner
+  to resize, and click one to choose its
+  label, color, what it does and what it shows. Nothing changes until you
+  press **Save**. Ctrl (⌘ on a Mac) with C, X, V and Z copies, cuts, pastes
+  and undoes, also from one panel to another. Meters and displays show live values
+  while you edit. **New panel** adds another one. Panels are stored in the
+  profile, see [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
 - **Devices:** your controllers and radios, each with its connection state
   and, when it is not connected, the reason (for example the MIDI ports that
   were found, or the host address to set on an X-Touch in Xctl mode).
