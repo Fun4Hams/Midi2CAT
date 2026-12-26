@@ -93,6 +93,7 @@ const panelEditor = (() => {
       ready.push(["Radios", { type: "selector", size: [4, 1], label: "Radio", choices: [] }, [choice, { select: { name: "", to: "{value}" } }], { key: "" }]);
       ready.push(["Next radio", { type: "button", size: [2, 1], label: "Radio" }, [button, { select: { name: "", to: "next" } }], { key: "" }]);
     }
+    if (!radios().length) ready.length = 0;
     const rotators = endpointsOf("rotctld");
     for (const r of rotators) {
       const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
@@ -720,7 +721,7 @@ const panelEditor = (() => {
       s.append(box);
     }
     s.append(el("b", "", "Add a control"));
-    for (const [title, list] of [["Ready to use", radios().length ? ready : []], ["Empty, you choose what it does", plain]]) {
+    for (const [title, list] of [["Ready to use", ready], ["Empty, you choose what it does", plain]]) {
       if (!list.length) continue;
       s.append(el("p", "note", title));
       const box = el("div", "pe-palette");
