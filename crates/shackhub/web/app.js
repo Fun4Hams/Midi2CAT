@@ -1130,7 +1130,7 @@ $("#ports").addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------- devices
-const dev = { midi: { inputs: [], outputs: [] }, serial: [], editing: null, starters: null, pendingStarter: null };
+const dev = { midi: { inputs: [], outputs: [] }, serial: [], sound: [], editing: null, starters: null, pendingStarter: null };
 
 const SURFACE_PROFILES = [
   ["", "Generic MIDI controller"],
@@ -1231,7 +1231,8 @@ async function loadDevicePorts() {
     const st = await api("GET", "/api/starters");
     dev.starters = st.ok ? st.data.starters : [];
   }
-  const [m, s] = await Promise.all([api("GET", "/api/midi/ports"), api("GET", "/api/serial/ports")]);
+  const [m, s, a] = await Promise.all([api("GET", "/api/midi/ports"), api("GET", "/api/serial/ports"), api("GET", "/api/sound-devices")]);
+  if (a.ok) dev.sound = a.data.inputs || [];
   if (m.ok) dev.midi = m.data;
   if (s.ok) dev.serial = s.data.ports || [];
   $("#midi-in-list").innerHTML = (dev.midi.inputs || []).map((p) => `<option value="${esc(p)}">`).join("");
@@ -1427,6 +1428,8 @@ function openRadioForm(name, cfg) {
   const f = $("#dev-form");
   const serialOpts = dev.serial.map((p) => [p.port, p.description ? `${p.port} (${p.description})` : p.port]);
   if (c.serial && !dev.serial.some((p) => p.port === c.serial.port)) serialOpts.unshift([c.serial.port, c.serial.port + " (not found now)"]);
+  const sound = [["", "None"], ...dev.sound.map((d) => [d.device, d.name])];
+  if (c.audio && !dev.sound.some((d) => d.device === c.audio)) sound.push([c.audio, c.audio + " (not found now)"]);
   f.innerHTML = `<h2>${editing ? "Edit radio or service" : "Add radio or service"}</h2>
     <div class="form-grid">
       <label>Type <select name="type">${opts(Object.entries(RADIO_TYPES).map(([k, t]) => [k, t.label]), type)}</select></label>
@@ -1441,6 +1444,8 @@ function openRadioForm(name, cfg) {
         <select name="sport">${serialOpts.length ? opts(serialOpts, c.serial?.port) : '<option value="">no serial port found</option>'}</select></label>
       <label data-t="zz yaesu ts2000 icom" data-c="serial">Baud rate
         <select name="baud">${opts(BAUDS.map((b) => [b, b]), c.serial?.baud || "")}</select></label>
+      <label data-t="rigctld zz yaesu ts2000 icom">Receive audio: the radio's sound device on this computer (optional)
+        <select name="audio">${opts(sound, c.audio || "")}</select></label>
       <label data-t="icom">CI-V address (hex)
         <select name="civ">${opts([["94", "94 – IC-7300"], ["A4", "A4 – IC-705"], ["A2", "A2 – IC-9700"], ["98", "98 – IC-7610"], ["AC", "AC – IC-905"], ["88", "88 – IC-7100"], ["A6", "A6 – IC-7300MK2 / other"]].concat(c.civ_address && !["94","A4","A2","98","AC","88","A6"].includes(c.civ_address.toUpperCase()) ? [[c.civ_address, c.civ_address]] : []), (c.civ_address || "94").toUpperCase())}</select></label>
       <label data-t="icom">Full power (W)
@@ -1653,6 +1658,7 @@ function endpointFromForm(f) {
   const base = { ...(dev.editing?.base || {}) };
   if (base.kind !== rt.kind) for (const key of Object.keys(base)) delete base[key];
   const c = { ...base, kind: rt.kind };
+  if (["rigctld", "kenwood", "icom"].includes(rt.kind)) c.audio = f.audio.value || undefined;
   const val = (n) => f[n].value.trim();
   switch (t) {
     case "tci": c.url = val("url"); break;

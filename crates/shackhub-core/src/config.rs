@@ -393,6 +393,8 @@ pub enum PanelControlType {
     BandMap,
     /// Spectrum and waterfall of a radio connected over TCI.
     Spectrum,
+    /// Plays a radio's receive audio in the browser.
+    Audio,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -407,7 +409,12 @@ impl PanelControlType {
     pub fn is_input(self) -> bool {
         !matches!(
             self,
-            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter | Self::AntennaSwitch
+            Self::Display
+                | Self::Led
+                | Self::Meter
+                | Self::AnalogMeter
+                | Self::AntennaSwitch
+                | Self::Audio
         )
     }
 
@@ -421,9 +428,12 @@ impl PanelControlType {
             Self::Selector | Self::BandMap | Self::Spectrum | Self::Memories | Self::Rotator => {
                 matches!(c, Control::Choice {})
             }
-            Self::Display | Self::Led | Self::Meter | Self::AnalogMeter | Self::AntennaSwitch => {
-                false
-            }
+            Self::Display
+            | Self::Led
+            | Self::Meter
+            | Self::AnalogMeter
+            | Self::AntennaSwitch
+            | Self::Audio => false,
         }
     }
 }
@@ -556,6 +566,10 @@ pub enum Endpoint {
         /// Own commands; `query` is polled, `update` reads its answer value.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<CommandSpec>,
+        /// The sound device on this computer that carries the radio's audio
+        /// (its USB port), by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<String>,
     },
     /// Kenwood-style CAT (`FA00014074000;`) over TCP or serial.
     /// `dialect: zz` speaks the Thetis/PowerSDR `ZZ` command set.
@@ -571,6 +585,10 @@ pub enum Endpoint {
         /// Own commands; `query` is polled.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<CommandSpec>,
+        /// The sound device on this computer that carries the radio's audio
+        /// (its USB port), by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<String>,
     },
     /// 4O3A Antenna Genius antenna switch (TCP API, port 9007):
     /// `port.a.band` (band name, sets the band by hand), `port.a.rx`,
@@ -674,6 +692,10 @@ pub enum Endpoint {
         max_power_w: f64,
         #[serde(default = "default_poll_ms")]
         poll_ms: u64,
+        /// The sound device on this computer that carries the radio's audio
+        /// (its USB port), by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<String>,
     },
     Mqtt {
         /// `mqtt://host:1883`

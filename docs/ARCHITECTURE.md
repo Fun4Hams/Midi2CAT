@@ -27,8 +27,9 @@ Goals
 
 Non-goals (for now)
 
-- Audio routing and logging. ShackHub controls and reflects state; the one
-  signal it reads is the spectrum of a TCI radio for web panels.
+- Logging and general audio routing. ShackHub controls and reflects state;
+  the only signals it reads are a radio's spectrum and receive audio, for web
+  panels.
 - Running on a microcontroller. A small embedded box can be a later target
   for the core crate, which stays free of OS-specific I/O.
 
@@ -270,7 +271,7 @@ feedback:
   - { key: "radio.$radio.tx.ptt", output: { surface: shack, control: ptt } }
 ```
 
-Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated),
+Types: `button`, `switch`, `knob`, `fader`, `frequency`, `selector`, `band_map`, `memories`, `rotator`, `antenna_switch`, `spectrum` (can be operated), `audio`,
 `display`, `led`, `meter` (bar), `analog_meter` (needle) (show only). Feedback sends the value and its text;
 `led: { on_when, blink_when }` and `fader: { curve, range }` work as on other
 surfaces. `unit: W` is shown after the number; a meter with `unit: dBm` shows
@@ -338,6 +339,27 @@ rate the radio is set to, and computes 12 rows per second
 `/api/spectrum/{endpoint}/{receiver}` (any logged-in user), only the part and
 the resolution it shows; a slow page skips rows. `mirror: true` swaps left and
 right for a radio that sends I and Q the other way round.
+
+An `audio` control plays the receive audio of the receiver in its feedback
+key (`radio.<name>.rx<n>.…`) in the browser; it needs no mapping. A TCI radio
+sends it over a connection of its own (`audio_start`), like the spectrum. For
+`rigctld`, `kenwood` and `icom` endpoints, `audio` names the sound device on
+the bridge's computer that belongs to the radio, usually its USB port:
+
+```yaml
+endpoints:
+  ftx1: { kind: kenwood, dialect: yaesu, serial: { port: /dev/ttyUSB0, baud: 38400 }, audio: USB Audio CODEC }
+```
+
+The name may be a part of the device's name if only one fits, or the ID that
+`/api/sound-devices` (admins) lists. The bridge opens the source only while a
+page listens, and once for all pages. It mixes to mono at 24 kHz or a little
+more, 16 bit, about 0.4 Mbit/s (`shackhub-core/src/audio.rs`); pages get it as
+binary messages from `/api/audio/{endpoint}/{receiver}` (any logged-in user).
+The browser keeps about 0.1 to 0.2 s in hand, more on a bad Wi-Fi, and is
+silent while the radio transmits. Its volume is stored in the browser, 50 % is
+the level as received. The sound goes on while another tab is open, and stops
+when another panel is chosen.
 
 An `antenna_switch` needs no mapping or feedback (`antenna_switch.rs`).
 `choices` (with `names`) are the antennas, `rows` the radio ports:
@@ -703,7 +725,8 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
    *Done.* Still open: signed macOS and Windows installers.
 5. Web panels: panel engine and access rights, editor, phone and tablet
    layouts, band map, memories, rotator, antenna switch with its lock against
-   PTT, spectrum and waterfall over TCI. *Done.* Next: receive audio.
+   PTT, spectrum and waterfall over TCI. *Done.* Receive audio over
+   TCI and from USB sound devices. *Done.*
 
 ## 10. Questions answered, and open ones
 

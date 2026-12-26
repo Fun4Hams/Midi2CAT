@@ -114,6 +114,18 @@ feedback:
   - { key: "radio.@T.rx1.vfo.a.freq", output: { surface: "@P", control: spectrum } }
 "#;
 
+/// Added when a radio has sound, beside a shorter volume fader.
+const AUDIO: &str = r#"
+surfaces:
+  "@P":
+    kind: web
+    controls:
+      audio: { type: audio, at: [6, 5], size: [3, 1], label: Audio }
+    layouts: { phone: { columns: 6, controls: { audio: { at: [3, 10], size: [3, 1] } } } }
+feedback:
+  - { key: "radio.@R.rx1.vfo.a.freq", output: { surface: "@P", control: audio } }
+"#;
+
 /// Put the controls of `more` on the panel `name` too.
 fn merge(panel: &mut Profile, more: Profile, name: &str) {
     if let (
@@ -230,6 +242,33 @@ pub fn add(profile: &mut Profile) {
             }
         }
     }
+    let sound = |r: &String| match profile.endpoints.get(r) {
+        Some(Endpoint::Tci { .. }) => true,
+        Some(
+            Endpoint::Rigctld { audio, .. }
+            | Endpoint::Kenwood { audio, .. }
+            | Endpoint::Icom { audio, .. },
+        ) => audio.is_some(),
+        _ => false,
+    };
+    if radios.iter().any(sound) {
+        if let Ok(more) = parse(AUDIO) {
+            if let Some(Surface::Web {
+                controls, layouts, ..
+            }) = panel.surfaces.get_mut(&name)
+            {
+                if let Some(c) = controls.get_mut("volume") {
+                    c.size.0 = 6;
+                }
+                for l in layouts.values_mut() {
+                    if let Some(c) = l.controls.get_mut("volume") {
+                        c.size.0 = 3;
+                    }
+                }
+            }
+            merge(&mut panel, more, &name);
+        }
+    }
     if !scope.is_empty() {
         if let Ok(more) = parse(SPECTRUM) {
             if let Some(Surface::Web { controls, .. }) = panel.surfaces.get_mut(&name) {
@@ -263,10 +302,14 @@ pub fn profile_json(p: &Profile) -> serde_json::Value {
         .into_iter()
         .partition::<Vec<_>, _>(|m| m.input.surface.contains(name));
     own.mappings = rest;
-    own.feedback.retain(|f| !f.output.surface.contains(name));
+    let (shows, rest) = own
+        .feedback
+        .into_iter()
+        .partition::<Vec<_>, _>(|f| f.output.surface.contains(name));
+    own.feedback = rest;
     let mut v = serde_json::to_value(&own).unwrap_or_default();
     v["builtin_panel"] = serde_json::json!({
-        "name": name, "surface": surface, "mappings": panel,
+        "name": name, "surface": surface, "mappings": panel, "feedback": shows,
     });
     v
 }
@@ -296,6 +339,10 @@ mod tests {
         assert_eq!(v["mappings"], serde_json::json!([]));
         assert_eq!(v["builtin_panel"]["name"], "transceiver");
         assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 8);
+        // The page finds the receiver of the audio control here.
+        assert!(v["builtin_panel"]["feedback"]
+            .to_string()
+            .contains(r#""control":"audio""#));
     }
 
     #[test]
@@ -304,12 +351,15 @@ mod tests {
             "{ kind: tci, url: \"ws://x\" }",
             "{ kind: rigctld, address: \"x:1\" }",
         );
+        let usb = "{ kind: rigctld, address: \"x:1\", audio: \"USB Audio CODEC\" }";
         for (radios, scope) in [
             (format!("a: {tci}"), Some("radio.a.")),
             (format!("a: {tci}, b: {tci}"), Some("radio.$panel_radio.")),
             (format!("a: {rig}, b: {tci}"), Some("radio.b.")),
             (format!("a: {rig}"), None),
             (format!("a: {rig}, b: {rig}"), None),
+            (format!("a: {usb}"), None),
+            (format!("a: {rig}, b: {usb}"), None),
         ] {
             let p = with(&format!("endpoints: {{ {radios} }}"));
             p.validate().unwrap();
@@ -327,6 +377,8 @@ mod tests {
                 .and_then(|f| f.key.clone());
             assert_eq!(key, scope.map(|r| format!("{r}rx1.vfo.a.freq")));
             assert_eq!(controls.contains_key("spectrum"), scope.is_some());
+            let sound = radios.contains("tci") || radios.contains("audio");
+            assert_eq!(controls.contains_key("audio"), sound);
             let mut used = std::collections::BTreeSet::new();
             for (n, c) in controls {
                 assert!(c.at.0 + c.size.0 <= 12, "{n}");

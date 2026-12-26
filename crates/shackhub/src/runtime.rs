@@ -303,6 +303,7 @@ impl Generation {
                     address,
                     poll_ms,
                     commands,
+                    audio: _,
                 } => tokio::spawn(crate::rigctld_client::run(
                     name, address, poll_ms, commands, rx, ev,
                 )),
@@ -312,6 +313,7 @@ impl Generation {
                     dialect,
                     poll_ms,
                     commands,
+                    audio: _,
                 } => tokio::spawn(crate::kenwood_client::run(
                     name, address, serial, dialect, poll_ms, commands, rx, ev,
                 )),
@@ -391,6 +393,7 @@ impl Generation {
                     controller,
                     max_power_w,
                     poll_ms,
+                    audio: _,
                 } => tokio::spawn(crate::icom_client::run(
                     name,
                     crate::icom_client::IcomSettings {

@@ -51,8 +51,8 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
   interlock across radios, lock between PTT and antenna switches; no
   automation can transmit.
 - **Web panels:** your own control panel in the browser, on a PC, tablet or
-  phone, with meters, spectrum and waterfall, band map, memories, rotator and
-  antenna switch.
+  phone, with meters, spectrum and waterfall, receive audio, band map,
+  memories, rotator and antenna switch.
 - **Web UI:** devices with connection state, MIDI-learn, live monitor,
   state view, profile editor, command reference, accounts with roles.
 - **Runs** on macOS, Windows, Linux and Raspberry Pi, with autostart.
@@ -68,9 +68,6 @@ those are not tested on hardware yet. Reports welcome.
 
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
-- **1.2: receive audio.** Listen to a radio in the web UI, over TCI
-  (Thetis, AetherSDR) or from a USB sound device on the ShackHub computer
-  (transceivers with USB audio, such as the FTX-1).
 - Later: transmit audio from the browser's microphone (needs HTTPS and
   extra TX safety), and Rhai scripts (`script:` in a profile only logs a
   note today).
@@ -595,6 +592,8 @@ changes until you press **Save**.
   Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads the
   signal only while a page shows it, at the sample rate set in the SDR
   software.
+- **Receive audio:** press **Listen** to hear the radio in the browser, see
+  [Receive audio](#receive-audio).
 - **Band map:** the segments of the band plan, your place on the band and your
   memories; click or tap to tune. Set your IARU region once under
   **Settings**.
@@ -605,6 +604,27 @@ changes until you press **Save**.
 - **Antenna switch:** radios against antennas, for any number of both; a click
   connects. An antenna goes to one radio at a time. Add the switch under
   **Devices** first, see [Antenna switches](#antenna-switches).
+
+### Receive audio
+
+- **Radios over TCI** (Thetis 2.10.3.13 or newer, AetherSDR and others) need no
+  setup.
+- **Transceivers with USB sound**, such as the FTX-1: connect the USB port to
+  the computer ShackHub runs on. Then choose the sound device under **Devices →
+  Edit → Receive audio**. This works for CAT, CI-V and rigctld radios.
+
+The ready-made panel then has an **Audio** control; on your own panel, add
+**Receive audio** from the list. Its slider sets the volume in this browser
+only. The sound pauses while the radio transmits, and arrives a little later
+than from the radio's own speaker.
+
+If you hear nothing:
+
+- **macOS** treats USB sound as a microphone. Allow ShackHub (or Terminal, if
+  you start it there) under **System Settings → Privacy & Security →
+  Microphone**. Windows has a similar switch under **Privacy → Microphone**.
+- **Linux** often lets only one program use a sound device. If WSJT-X or another
+  program has it, the panel says so.
 
 ### Antenna switches
 

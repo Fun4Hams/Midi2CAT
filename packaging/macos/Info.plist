@@ -13,6 +13,8 @@
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <!-- A menu bar app: no Dock icon, no app menu. -->
   <key>LSUIElement</key><true/>
+  <!-- macOS treats every sound input as a microphone, a radio's USB audio too. -->
+  <key>NSMicrophoneUsageDescription</key><string>ShackHub plays the receive audio of your radio in the web UI. It comes from the radio's USB sound device.</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
