@@ -734,6 +734,22 @@
 ]
 },
 {
+"key": "rot.heading",
+"desc": "Where the antenna points, as a compass heading whatever way the rotator counts (read only)",
+"values": "degrees, 0..360",
+"kinds": [
+"rotctld"
+]
+},
+{
+"key": "rot.target.heading",
+"desc": "Compass heading to turn to, the short way the limits allow; stop = stop",
+"values": "0..360, stop",
+"kinds": [
+"rotctld"
+]
+},
+{
 "key": "rot.stop",
 "desc": "Stop the rotator; true = stop",
 "values": "true/false",
@@ -989,7 +1005,7 @@
 },
 {
 "key": "rotor.az",
-"desc": "Logger: heading N1MM Rotor asks for (read only); sync it to a rotator's rot.target.az",
+"desc": "Logger: heading N1MM Rotor asks for (read only); sync it to a rotator's rot.target.heading",
 "values": "degrees",
 "kinds": [
 "logger"

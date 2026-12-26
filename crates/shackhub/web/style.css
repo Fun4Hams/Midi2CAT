@@ -308,6 +308,22 @@ body:not([data-role="admin"]) .admin-only { display: none !important; }
 .pc-memory.on span { color: var(--c); }
 .pc-memories form { display: flex; flex-direction: column; gap: 6px; }
 .pc-memories form.hidden, .pc-list.hidden { display: none; }
+.pc-rotator { gap: 4px; padding: 8px 12px; }
+.pc-rotator svg { flex: 1; min-height: 0; width: 100%; user-select: none; }
+.pc-rotator.works svg { cursor: crosshair; touch-action: none; }
+.pc-rotator svg:focus { outline: none; }
+.pc-rotator svg:focus-visible .rose { stroke: var(--text); }
+.pc-rotator .pc-head button { padding: 8px 18px; font-size: 14px; }
+.pc-rotator .hidden { display: none; }
+.pc-rotator .rose { fill: #12161b; stroke: var(--line); stroke-width: 2; }
+.pc-rotator .dead { fill: var(--bad); opacity: .22; }
+.pc-rotator .mark { stroke: var(--muted); stroke-width: 1.4; }
+.pc-rotator text { fill: var(--text); font: 600 14px var(--mono); text-anchor: middle; }
+.pc-rotator .needle, .pc-rotator .hub { fill: var(--c); }
+.pc-rotator .target { fill: none; stroke: var(--c); stroke-width: 2.2; }
+.pc-rotator .aim { fill: none; stroke: var(--text); stroke-width: 2; }
+.pc-rotator .pc-head { align-items: center; }
+.pc-says { font-size: 13px; color: var(--muted); }
 .pc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pc-memories .bad { color: var(--bad); }
 .pc-button { position: relative; }

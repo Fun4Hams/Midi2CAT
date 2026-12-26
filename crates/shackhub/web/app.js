@@ -355,6 +355,7 @@ function stateChanged(key, value) {
     else if (!row) { clearTimeout(stateTimer); stateTimer = setTimeout(renderState, 200); }
   }
   if (key.startsWith("radio.")) renderRadio();
+  panels.state(key);
   if (key.startsWith("var.") && app.profile?.selectors?.[key.slice(4)]) { renderRadio(); renderSelector(); }
   if (!keyListSet.has(key)) { keyListSet.add(key); clearTimeout(keyTimer); keyTimer = setTimeout(updateKeyList, 500); }
 }

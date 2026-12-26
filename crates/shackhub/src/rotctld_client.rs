@@ -72,6 +72,12 @@ async fn limits(conn: &mut Conn, rep: &Reporter, own: [Option<f64>; 4]) -> std::
     Ok(l)
 }
 
+fn report_target(rep: &Reporter, t: &Target) {
+    rep.state("rot.target.az", Value::Number(t.az));
+    rep.state("rot.target.el", Value::Number(t.el));
+    rep.state("rot.target.heading", Value::Number(t.az.rem_euclid(360.0)));
+}
+
 async fn session(
     conn: &mut Conn,
     rep: &Reporter,
@@ -102,12 +108,19 @@ async fn session(
                 }
                 continue;
             }
+            let now = pos.map_or(0.0, |(az, _)| az);
             // Until the first position is known, a target turns from 0/0.
             let t = target.get_or_insert_with(|| {
                 let (az, el) = pos.unwrap_or((lim.min_az.max(0.0), lim.min_el.max(0.0)));
                 Target { az, el }
             });
-            let Some(cmd) = rotctl::encode(suffix, value, t, &lim, speed) else {
+            let Some(cmd) = rotctl::encode(suffix, value, t, &lim, now, speed) else {
+                if suffix == "rot.target.heading" {
+                    rep.log(format!(
+                        "cannot turn to {value}: outside the rotator's limits"
+                    ));
+                    report_target(rep, t);
+                }
                 continue;
             };
             let answer = conn.ask(&cmd, rep).await?;
@@ -115,8 +128,7 @@ async fn session(
                 rep.log(format!("{cmd}: {}", answer.last().unwrap()));
             }
             if cmd.starts_with("+P") {
-                rep.state("rot.target.az", Value::Number(t.az));
-                rep.state("rot.target.el", Value::Number(t.el));
+                report_target(rep, t);
             }
             if cmd == "+S" || cmd == "+K" {
                 // The next position read becomes the target again.
@@ -134,11 +146,10 @@ async fn session(
             pos = Some((az, el));
             rep.state("rot.az", Value::Number(az));
             rep.state("rot.el", Value::Number(el));
+            rep.state("rot.heading", Value::Number(az.rem_euclid(360.0)));
             rep.state("rot.moving", Value::Bool(moving));
             if target.is_none() {
-                target = Some(Target { az, el });
-                rep.state("rot.target.az", Value::Number(az));
-                rep.state("rot.target.el", Value::Number(el));
+                report_target(rep, target.insert(Target { az, el }));
             }
         }
 
@@ -226,5 +237,14 @@ mod tests {
             })
             .unwrap();
         wait_for(&mut ev_rx, "radio.rot.rot.az", 400.0).await;
+        // As a heading: the short way, here beyond 360 again.
+        cmd_tx
+            .send(EndpointCmd::Set {
+                key: "radio.rot.rot.target.heading".into(),
+                value: Value::Text("50".into()),
+            })
+            .unwrap();
+        wait_for(&mut ev_rx, "radio.rot.rot.az", 410.0).await;
+        wait_for(&mut ev_rx, "radio.rot.rot.heading", 50.0).await;
     }
 }

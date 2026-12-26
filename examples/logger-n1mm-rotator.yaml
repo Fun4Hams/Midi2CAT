@@ -35,9 +35,9 @@ endpoints:
 
 sync:
   # N1MM Rotor's "turn to" commands move the rotator while follow is on.
-  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.az, when: var.follow }
+  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.heading, when: var.follow }
   # Instead (no N1MM Rotor): turn to the station being entered.
-  # - { from: radio.n1mm.entry.bearing, to: radio.rotor.rot.target.az, when: var.follow }
+  # - { from: radio.n1mm.entry.bearing, to: radio.rotor.rot.target.heading, when: var.follow }
 
 mappings:
   - name: Follow the logger

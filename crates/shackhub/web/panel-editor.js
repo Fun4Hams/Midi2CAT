@@ -42,10 +42,11 @@ const panelEditor = (() => {
   const showOf = (id) => doc.feedback.filter((f) => f.output.control === id);
 
   // ---------------------------------------------------------- the radio
-  function radios() {
+  function endpointsOf(...kinds) {
     const p = app.profile || {}, off = new Set(p.disabled || []);
-    return Object.keys(p.endpoints || {}).filter((n) => RADIO_KINDS.includes(p.endpoints[n].kind) && !off.has(n));
+    return Object.keys(p.endpoints || {}).filter((n) => kinds.includes(p.endpoints[n].kind) && !off.has(n));
   }
+  const radios = () => endpointsOf(...RADIO_KINDS);
   // The selector that switches radios: of the profile, or one the panel brings.
   function radioSelector() {
     const all = { ...(app.profile?.selectors || {}), ...(doc.selectors || {}) };
@@ -91,6 +92,14 @@ const panelEditor = (() => {
     if (radioSelector() || radios().length > 1) {
       ready.push(["Radios", { type: "selector", size: [4, 1], label: "Radio", choices: [] }, [choice, { select: { name: "", to: "{value}" } }], { key: "" }]);
       ready.push(["Next radio", { type: "button", size: [2, 1], label: "Radio" }, [button, { select: { name: "", to: "next" } }], { key: "" }]);
+    }
+    if (!radios().length) ready.length = 0;
+    const rotators = endpointsOf("rotctld");
+    for (const r of rotators) {
+      const more = rotators.length > 1 ? ` ${r}` : "", K = `radio.${r}.rot`;
+      ready.push(["Rotator" + more, { type: "rotator", size: [4, 4], label: "Rotator" + more }, [choice, { set: { key: `${K}.target.heading` } }], { key: `${K}.heading` }]);
+      ready.push(["Elevation" + more, { type: "fader", size: [4, 1], label: "Elevation" + more, unit: "°", range: [0, 90] }, [{ kind: "absolute", range: [0, 90] }, { set: { key: `${K}.target.el` } }], { key: `${K}.el` }]);
+      ready.push(["Park rotator" + more, { type: "button", size: [2, 1], label: "Park" + more }, [button, { set: { key: `${K}.park`, value: "true" } }], { text: "" }]);
     }
     const plain = [
       ["Button", { type: "button", size: [2, 1], label: "Button" }],
@@ -472,7 +481,7 @@ const panelEditor = (() => {
   const POSSIBLE = {
     button: ["hold", "toggle", "set", "cycle", "select"], switch: ["toggle"], fader: ["value"],
     selector: ["choose", "select"], knob: ["value", "step"], frequency: ["step"],
-    band_map: ["choose"], memories: ["choose"],
+    band_map: ["choose"], memories: ["choose"], rotator: ["choose"],
   };
   function doing(id) {
     const maps = mapOf(id);
@@ -712,7 +721,7 @@ const panelEditor = (() => {
       s.append(box);
     }
     s.append(el("b", "", "Add a control"));
-    for (const [title, list] of [["Ready to use", radios().length ? ready : []], ["Empty, you choose what it does", plain]]) {
+    for (const [title, list] of [["Ready to use", ready], ["Empty, you choose what it does", plain]]) {
       if (!list.length) continue;
       s.append(el("p", "note", title));
       const box = el("div", "pe-palette");

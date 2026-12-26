@@ -306,7 +306,7 @@ endpoints:
   rotor: { kind: rotctld, address: "127.0.0.1:4533" }
 
 sync:
-  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.az, when: var.follow }
+  - { from: radio.n1mm.rotor.az, to: radio.rotor.rot.target.heading, when: var.follow }
 ```
 
 In N1MM+, open Config → Configure Ports, Mode Control, Winkey, etc. →
@@ -467,7 +467,9 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
   A **band map** shows the segments of the band plan, your place on the band
   and your memories: click or tap to tune. Set your IARU region once under
   **Settings**. **Memories** stores frequency, mode and filter under a name
-  and recalls them on any of your radios. Add both from the editor's list.
+  and recalls them on any of your radios. A **rotator** control is a compass
+  for a rotctld rotator: click or drag to a direction and let go to turn
+  there; **Stop** stops. Add them from the editor's list.
   Buttons can have a key on the keyboard, for example the space bar for PTT:
   it works while the panel is on screen and you are not typing in a field.
   **Phone** and **Tablet** in the editor give those screens an arrangement of

@@ -5,6 +5,9 @@
 //! - `rot.az`, `rot.el`: the position the rotator reports (degrees).
 //! - `rot.target.az`, `rot.target.el`: where to turn; setting one sends
 //!   `P az el`. Setting `rot.az` / `rot.el` does the same.
+//! - `rot.heading`: the position as a compass heading, 0..360.
+//! - `rot.target.heading`: the same for the target. Setting it turns there
+//!   the short way that the limits allow; `stop` stops.
 //! - `rot.stop`, `rot.park`: true stops / parks.
 //! - `rot.move`: `CW`, `CCW`, `UP`, `DOWN` turns until `rot.stop`.
 //! - `rot.speed`: speed for `rot.move`, 1..100 (default 50).
@@ -73,6 +76,20 @@ pub fn parse_limits(lines: &[String], mut lim: Limits) -> Limits {
     lim
 }
 
+/// The azimuth that points to a compass heading. Rotators count differently
+/// (0..360, -180..180, 0..450): of the azimuths within the limits, the one
+/// nearest to where the rotator is. None: it can't point there.
+pub fn azimuth_for(heading: f64, now: f64, lim: &Limits) -> Option<f64> {
+    if !heading.is_finite() {
+        return None;
+    }
+    let h = heading.rem_euclid(360.0);
+    (-2..=2)
+        .map(|n| h + 360.0 * f64::from(n))
+        .filter(|az| (lim.min_az..=lim.max_az).contains(az))
+        .min_by(|a, b| (a - now).abs().total_cmp(&(b - now).abs()))
+}
+
 /// Hamlib's direction codes for `M`.
 fn direction(v: &str) -> Option<u8> {
     match v.trim().to_ascii_uppercase().as_str() {
@@ -85,12 +102,14 @@ fn direction(v: &str) -> Option<u8> {
 }
 
 /// Turn a state change into a rotctld command. `target` is updated for a
-/// position change, `speed` is the current `rot.speed`.
+/// position change, `now` is the azimuth the rotator is at, `speed` is the
+/// current `rot.speed`.
 pub fn encode(
     suffix: &str,
     value: &Value,
     target: &mut Target,
     lim: &Limits,
+    now: f64,
     speed: f64,
 ) -> Option<String> {
     let num = || value.as_f64();
@@ -101,6 +120,13 @@ pub fn encode(
         }
         "rot.target.el" | "rot.el" => {
             target.el = num()?.clamp(lim.min_el, lim.max_el);
+            Some(format!("+P {:.1} {:.1}", target.az, target.el))
+        }
+        "rot.target.heading" => {
+            if value.to_string() == "stop" {
+                return Some("+S".to_string());
+            }
+            target.az = azimuth_for(num()?, now, lim)?;
             Some(format!("+P {:.1} {:.1}", target.az, target.el))
         }
         "rot.stop" => value.as_bool().then(|| "+S".to_string()),
@@ -145,10 +171,39 @@ mod tests {
     fn position_keeps_the_other_axis_and_limits() {
         let lim = Limits::default();
         let mut t = Target { az: 90.0, el: 10.0 };
-        let c = encode("rot.target.az", &Value::Number(400.0), &mut t, &lim, 50.0);
+        let c = encode(
+            "rot.target.az",
+            &Value::Number(400.0),
+            &mut t,
+            &lim,
+            0.0,
+            50.0,
+        );
         assert_eq!(c.as_deref(), Some("+P 360.0 10.0"));
-        let c = encode("rot.el", &Value::Number(30.0), &mut t, &lim, 50.0);
+        let c = encode("rot.el", &Value::Number(30.0), &mut t, &lim, 0.0, 50.0);
         assert_eq!(c.as_deref(), Some("+P 360.0 30.0"));
+    }
+
+    #[test]
+    fn heading_fits_the_way_a_rotator_counts() {
+        let lim = |min_az, max_az| Limits {
+            min_az,
+            max_az,
+            ..Limits::default()
+        };
+        assert_eq!(azimuth_for(270.0, 0.0, &lim(-180.0, 180.0)), Some(-90.0));
+        assert_eq!(azimuth_for(30.0, 350.0, &lim(0.0, 450.0)), Some(390.0));
+        assert_eq!(azimuth_for(30.0, 100.0, &lim(0.0, 450.0)), Some(30.0));
+        assert_eq!(azimuth_for(0.0, 350.0, &lim(0.0, 360.0)), Some(360.0));
+        assert_eq!(azimuth_for(355.0, 0.0, &lim(0.0, 350.0)), None);
+        assert_eq!(azimuth_for(f64::NAN, 0.0, &lim(0.0, 360.0)), None);
+
+        let mut t = Target { az: 0.0, el: 5.0 };
+        let l = lim(-180.0, 180.0);
+        let mut set = |v: Value| encode("rot.target.heading", &v, &mut t, &l, 0.0, 50.0);
+        assert_eq!(set(Value::Number(270.0)).as_deref(), Some("+P -90.0 5.0"));
+        assert_eq!(set(Value::Text("stop".into())).as_deref(), Some("+S"));
+        assert_eq!(set(Value::Text("north".into())), None);
     }
 
     #[test]
@@ -156,23 +211,38 @@ mod tests {
         let lim = Limits::default();
         let mut t = Target { az: 0.0, el: 0.0 };
         assert_eq!(
-            encode("rot.stop", &Value::Bool(true), &mut t, &lim, 50.0).as_deref(),
+            encode("rot.stop", &Value::Bool(true), &mut t, &lim, 0.0, 50.0).as_deref(),
             Some("+S")
         );
         assert_eq!(
-            encode("rot.stop", &Value::Bool(false), &mut t, &lim, 50.0),
+            encode("rot.stop", &Value::Bool(false), &mut t, &lim, 0.0, 50.0),
             None
         );
         assert_eq!(
-            encode("rot.park", &Value::Bool(true), &mut t, &lim, 50.0).as_deref(),
+            encode("rot.park", &Value::Bool(true), &mut t, &lim, 0.0, 50.0).as_deref(),
             Some("+K")
         );
         assert_eq!(
-            encode("rot.move", &Value::Text("cw".into()), &mut t, &lim, 30.0).as_deref(),
+            encode(
+                "rot.move",
+                &Value::Text("cw".into()),
+                &mut t,
+                &lim,
+                0.0,
+                30.0
+            )
+            .as_deref(),
             Some("+M 16 30")
         );
         assert_eq!(
-            encode("rot.move", &Value::Text("x".into()), &mut t, &lim, 30.0),
+            encode(
+                "rot.move",
+                &Value::Text("x".into()),
+                &mut t,
+                &lim,
+                0.0,
+                30.0
+            ),
             None
         );
     }
