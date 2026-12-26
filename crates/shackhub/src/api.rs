@@ -34,6 +34,8 @@
 //! - `GET  /api/qsos/{endpoint}/lookup?account=&radio=&mode=&call=&callbook=` what Wavelog knows
 //! - `GET  /api/qsos`               QSOs that are not in Wavelog yet
 //! - `POST`, `DELETE /api/qsos/waiting/{id}` send one again now, or give it up
+//! - `PUT  /api/qrz`               set `{username, password}` for QRZ.com, or remove it (empty)
+//! - `GET  /api/callbook?call=`    name, locator and country of a station, from QRZ.com
 //! - `GET  /api/ws`                 WebSocket with live events (see `hub.rs`)
 //! - `GET  /`                       the web UI
 
@@ -55,7 +57,7 @@ use axum::routing::{get, post};
 use axum::Extension;
 use axum::{Json, Router};
 use shackhub_core::config::{
-    Endpoint, Feedback, LogFormat, Mapping, Memory, Profile, Role, Surface, User,
+    Endpoint, Feedback, LogFormat, Mapping, Memory, Profile, Qrz, Role, Surface, User,
 };
 use shackhub_core::engine::PanelInput;
 use shackhub_core::panel::Rights;
@@ -110,6 +112,7 @@ struct Api {
     auth: Auth,
     streams: crate::spectrum_stream::Streams,
     sounds: crate::audio_stream::Streams,
+    qrz: crate::qrz_client::Client,
 }
 
 impl Api {
@@ -184,6 +187,8 @@ pub async fn serve(
         .route("/api/host", get(host_address))
         .route("/api/server", get(get_server).put(put_server))
         .route("/api/region", axum::routing::put(put_region))
+        .route("/api/qrz", axum::routing::put(put_qrz))
+        .route("/api/callbook", get(callbook))
         .route(
             "/api/antenna-ports/{name}",
             axum::routing::put(put_antenna_port).delete(delete_antenna_port),
@@ -239,6 +244,7 @@ pub async fn serve(
         auth: Auth::new(path.clone()),
         streams: Default::default(),
         sounds: Default::default(),
+        qrz: Default::default(),
         path,
         listen: std::sync::Arc::new(listen_tx),
         flag,
@@ -722,6 +728,53 @@ async fn put_region(State(api): State<Api>, Json(region): Json<u8>) -> impl Into
         api.save_and_reload(&new).await
     };
     outcome(r.await)
+}
+
+/// Saved only if QRZ.com takes the login. An empty password keeps the old one.
+async fn put_qrz(State(api): State<Api>, Json(mut q): Json<Qrz>) -> impl IntoResponse {
+    let r = async {
+        not_transmitting(&api).await?;
+        let text = api.read_profile()?;
+        q.username = q.username.trim().into();
+        if q.username.is_empty() {
+            api.save_and_reload(&profile_edit::set_qrz(&text, None)?)
+                .await?;
+            return Ok("Removed".to_string());
+        }
+        if q.password.is_empty() {
+            let old = Profile::from_yaml(&text).ok().and_then(|p| p.qrz);
+            let old = old.filter(|o| o.username.eq_ignore_ascii_case(&q.username));
+            q.password = old.ok_or("Enter the password")?.password;
+        }
+        // Someone may have changed the account there: ask again.
+        api.qrz.forget().await;
+        let found = api.qrz.lookup(&q, &q.username).await;
+        // The user name may be an old call or none at all.
+        if let Err(e) = found {
+            if !e.contains("is not a callsign") {
+                return Err(e);
+            }
+            api.qrz.lookup(&q, "AA7BQ").await?;
+        }
+        api.save_and_reload(&profile_edit::set_qrz(&text, Some(&q))?)
+            .await?;
+        Ok("Saved: QRZ.com accepts the login".into())
+    };
+    outcome(r.await)
+}
+
+#[derive(serde::Deserialize)]
+struct CallbookQuery {
+    call: String,
+}
+
+async fn callbook(State(api): State<Api>, Query(q): Query<CallbookQuery>) -> Response {
+    let r = async {
+        let profile = Profile::from_yaml(&api.read_profile()?).map_err(|e| e.to_string())?;
+        let login = profile.qrz.ok_or("There is no login for QRZ.com yet")?;
+        api.qrz.lookup(&login, &q.call).await
+    };
+    json_or_why(r.await)
 }
 
 #[derive(serde::Deserialize)]

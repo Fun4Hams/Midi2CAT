@@ -2,7 +2,7 @@
 //! Text edits of a profile file that keep the user's comments and layout:
 //! add a mapping (e.g. from MIDI-learn) or remove one by name.
 
-use crate::config::{Action, Feedback, Mapping, Memory, Profile};
+use crate::config::{Action, Feedback, Mapping, Memory, Profile, Qrz};
 use serde_json::Value as Json;
 
 /// One mapping as a YAML list item in compact flow style:
@@ -452,6 +452,17 @@ pub fn set_server_listen(text: &str, listen: &str) -> Result<String, String> {
     set_top_line(text, "server", line)
 }
 
+/// Set or remove the login for QRZ.com.
+pub fn set_qrz(text: &str, qrz: Option<&Qrz>) -> Result<String, String> {
+    // JSON strings are YAML strings.
+    let quoted = |s: &str| serde_json::Value::from(s).to_string();
+    let line = qrz.map(|q| {
+        let (user, password) = (quoted(&q.username), quoted(&q.password));
+        format!("qrz: {{ username: {user}, password: {password} }}")
+    });
+    set_top_line(text, "qrz", line)
+}
+
 /// Set `iaru_region: 1`, 2 or 3.
 pub fn set_iaru_region(text: &str, region: u8) -> Result<String, String> {
     set_top_line(text, "iaru_region", format!("iaru_region: {region}"))
@@ -493,8 +504,8 @@ pub fn set_memory(
 }
 
 /// Set a top-level entry that fits on one line, in the place it has or
-/// after `name:`.
-fn set_top_line(text: &str, key: &str, line: String) -> Result<String, String> {
+/// after `name:`; without a line it is removed.
+fn set_top_line(text: &str, key: &str, line: impl Into<Option<String>>) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     if let Some(first) = lines
@@ -509,8 +520,8 @@ fn set_top_line(text: &str, key: &str, line: String) -> Result<String, String> {
         while last > first + 1 && lines[last - 1].trim().is_empty() {
             last -= 1;
         }
-        out.splice(first..last, [line]);
-    } else {
+        out.splice(first..last, line.into());
+    } else if let Some(line) = line.into() {
         let at = lines
             .iter()
             .position(|l| l.starts_with("name:"))
@@ -668,6 +679,19 @@ mod tests {
         }
         assert_eq!(names(&s), "");
         assert_eq!(names(&set_memory(&s, None, "x", &m(1e6)).unwrap()), "x");
+    }
+
+    #[test]
+    fn the_qrz_login_comes_and_goes() {
+        let text = "name: t\nmappings: []\n";
+        let q = Qrz {
+            username: "DL1ABC".into(),
+            password: "a \"b\" # {c}: \\ü".into(),
+        };
+        let s = set_qrz(text, Some(&q)).unwrap();
+        assert_eq!(Profile::from_yaml(&s).unwrap().qrz, Some(q));
+        assert_eq!(set_qrz(&s, None).unwrap(), text);
+        assert_eq!(set_qrz(text, None).unwrap(), text);
     }
 
     #[test]

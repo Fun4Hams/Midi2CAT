@@ -99,6 +99,16 @@ pub fn clean_call(call: &str) -> Result<String, String> {
     }
 }
 
+/// The call a callbook knows: `DL1ABC` for `EA8/DL1ABC/P`.
+pub fn base_call(call: &str) -> Result<String, String> {
+    let c = clean_call(call)?;
+    let own = |p: &&str| {
+        p.bytes().any(|b| b.is_ascii_digit()) && p.bytes().any(|b| b.is_ascii_alphabetic())
+    };
+    let base = c.split('/').filter(own).max_by_key(|p| p.len());
+    Ok(base.unwrap_or(&c).to_string())
+}
+
 /// A Maidenhead locator (4 to 8 characters), or empty.
 fn clean_grid(grid: &str) -> Result<String, String> {
     let g = grid.trim().to_ascii_uppercase();
@@ -625,6 +635,14 @@ mod tests {
         let n1mm = datagram(LogFormat::N1mm, &w);
         let len = w.adif.len();
         assert_eq!(n1mm, format!("<command:3>Log<parameters:{len}>{}", w.adif));
+    }
+
+    #[test]
+    fn calls_for_the_callbook() {
+        for c in ["dl1abc", "DL1ABC/P", "EA8/DL1ABC", "EA8/DL1ABC/QRP"] {
+            assert_eq!(base_call(c).unwrap(), "DL1ABC");
+        }
+        assert!(base_call("?").is_err());
     }
 
     #[test]

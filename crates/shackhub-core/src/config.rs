@@ -66,6 +66,9 @@ pub struct Profile {
     /// the band maps show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iaru_region: Option<u8>,
+    /// Login for looking up callsigns at QRZ.com.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qrz: Option<Qrz>,
     /// Which radio is connected to which port of an antenna switch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub antenna_ports: BTreeMap<String, AntennaPort>,
@@ -86,6 +89,17 @@ pub struct Profile {
     /// not in the file.
     #[serde(skip)]
     pub builtin_panel: Option<String>,
+}
+
+/// `qrz: { username: DL1ABC, password: "…" }`. Name and locator need a
+/// subscription there.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Qrz {
+    pub username: String,
+    /// Never serialized: no page needs it.
+    #[serde(skip_serializing)]
+    pub password: String,
 }
 
 /// A stored frequency: `FT8 20 m: { freq: 14074000, mode: DIGU, filter: 3000 }`.
