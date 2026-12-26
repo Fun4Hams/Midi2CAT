@@ -848,6 +848,19 @@ const panelEditor = (() => {
     foot.append(button("Duplicate", () => duplicate(id)), button(screen ? "Not on this screen" : "Remove", () => removeControl(id), screen ? "" : "danger"));
     s.append(foot);
   }
+  // What a control is found by: its name, its kind, what it is about, and
+  // other words people may use.
+  const ALSO = {
+    spectrum: "waterfall panorama dx cluster spots", band_map: "band plan", audio: "sound listen speaker receive", microphone: "mic transmit audio sound talk",
+    memories: "memory channels stored", rotator: "antenna compass azimuth", antenna_switch: "matrix", analog_meter: "needle s-meter swr power",
+    meter: "bar s-meter swr power", frequency: "vfo tune dial mhz", selector: "choice list", knob: "dial encoder", fader: "slider", led: "light lamp", display: "text",
+    log_qso: "wavelog logbook n1mm contact", send_spot: "dx cluster",
+  };
+  const wordsOf = ([title, c, map, show]) => {
+    const keys = [...Object.values(map?.[1] || {}).map((v) => (typeof v === "string" ? v : v?.key)), show?.key];
+    return [title, c.type.replace(/_/g, " "), ALSO[c.type], c.label, ...(c.choices || []), ...keys.map((k) => k?.replace(/^radio\.[^.]+\./, ""))]
+      .filter(Boolean).join(" ").toLowerCase();
+  };
   function drawPalette(s) {
     const { ready, plain } = palette();
     const away = Object.keys(controls()).filter((id) => !spots()[id]);
@@ -861,13 +874,42 @@ const panelEditor = (() => {
       s.append(box);
     }
     s.append(el("b", "", "Add a control"));
-    for (const [title, list] of [["Ready to use", ready], ["Empty, you choose what it does", plain]]) {
-      if (!list.length) continue;
-      s.append(el("p", "note", title));
-      const box = el("div", "pe-palette");
-      for (const item of list) box.append(button(item[0], () => insert(item)));
-      s.append(box);
-    }
+    const search = el("input", "pe-search"), none = el("p", "muted hidden", "No control fits. Try another word, or choose an empty one.");
+    Object.assign(search, { type: "search", placeholder: "Search controls", autocomplete: "off", spellcheck: false });
+    search.setAttribute("aria-label", "Search controls");
+    s.append(search, none);
+    const groups = [["Ready to use", ready], ["Empty, you choose what it does", plain]].filter(([, list]) => list.length).map(([title, list]) => {
+      const head = el("p", "note", title), box = el("div", "pe-palette");
+      const items = list.map((item) => {
+        const b = button(item[0], () => insert(item));
+        box.append(b);
+        return { b, item, words: wordsOf(item) };
+      });
+      s.append(head, box);
+      return { head, box, items };
+    });
+    let first = null;
+    const filter = () => {
+      const parts = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      first = null;
+      for (const g of groups) {
+        let some = false;
+        for (const { b, item, words } of g.items) {
+          const fits = parts.every((p) => words.includes(p));
+          b.classList.toggle("hidden", !fits);
+          if (fits) { some = true; first ??= item; }
+        }
+        g.head.classList.toggle("hidden", !some);
+        g.box.classList.toggle("hidden", !some);
+      }
+      none.classList.toggle("hidden", !!first);
+    };
+    search.addEventListener("input", filter);
+    search.addEventListener("keydown", (ev) => {
+      ev.stopPropagation(); // not for the panel
+      if (ev.key === "Escape") { search.value = ""; filter(); }
+      if (ev.key === "Enter" && search.value.trim() && first) { ev.preventDefault(); insert(first); }
+    });
     s.append(el("p", "note", "Drag a control to move it, also onto another one to take its place, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes, Ctrl or ⌘ with C, X, V and Z copy, cut, paste and undo."));
   }
 

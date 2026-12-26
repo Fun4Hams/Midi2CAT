@@ -491,6 +491,7 @@ a.button:hover { border-color: var(--muted); }
 .pe-head { display: flex; justify-content: space-between; align-items: center; }
 .pe-head b { text-transform: capitalize; }
 .pe-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pe-search { width: 100%; }
 .pe-palette { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 900px) {
   #tab-panels.editing .panel-work { grid-template-columns: minmax(0, 1fr); }

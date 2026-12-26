@@ -689,7 +689,8 @@ transmit; viewers can only watch. PTT transmits while you hold it, and lets go
 when you release it, leave the page or lose the connection.
 
 **Build your own.** **Edit** (for admins) opens the panel editor, **New
-panel** adds another panel. Add controls from the list, drag them into place
+panel** adds another panel. Add controls from the list (the field above it
+searches: `volume`, `waterfall`; Enter adds the first), drag them into place
 (others swap with them or make room) and pull the corner to resize. Click one
 to choose its label, color, what it does and what it shows; meters and
 displays show live values while you edit. Ctrl (⌘ on a Mac) with C, X, V and Z
