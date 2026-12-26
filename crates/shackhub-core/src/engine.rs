@@ -354,6 +354,14 @@ impl Engine {
                 state.set(format!("var.{name}"), Value::Text(first.clone()));
             }
         }
+        // The step size chosen on a web panel starts at "Auto".
+        if profile
+            .mappings
+            .iter()
+            .any(|m| matches!(&m.action, Action::Step { min_from: Some(k), .. } if k == "var.step"))
+        {
+            state.set("var.step", Value::Number(0.0));
+        }
         Self {
             bridges,
             keyed_since: HashMap::new(),
