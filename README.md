@@ -457,6 +457,12 @@ reports; ShackHub adds frequency, band, mode, power and the time in UTC.
 - **Open Wavelog** opens Wavelog's own entry page in a new tab with the call
   filled in.
 
+ShackHub can also ask QRZ.com itself, for what Wavelog does not know or when you
+log without Wavelog. Enter your login under **Settings → QRZ.com**, or as
+`qrz: { username: DL1ABC, password: "…" }` in the profile. QRZ.com gives most
+data only to accounts with an XML subscription. For a call such as
+`EA8/DL1ABC/P` only the name is filled in.
+
 Other logging programs, such as N1MM Logger+ and Log4OM, can get the QSO too,
 see [Send QSOs to a logging program](#send-qsos-to-a-logging-program).
 

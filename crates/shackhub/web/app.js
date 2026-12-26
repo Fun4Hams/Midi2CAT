@@ -2089,9 +2089,34 @@ $("#region").addEventListener("change", async () => {
   refreshProfile();
 });
 
+async function saveQrz(username, password) {
+  const m = $("#qrz-msg");
+  setMsg(m, true, username ? "Asking QRZ.com…" : "Removing…");
+  const r = await api("PUT", "/api/qrz", { username, password });
+  const ok = r.ok && r.data.ok;
+  setMsg(m, ok, r.data?.message || r.data || "No answer from ShackHub");
+  if (ok) await refreshProfile();
+  if (ok) drawQrz();
+}
+$("#qrz-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target, user = f.username.value.trim();
+  if (!user) return setMsg($("#qrz-msg"), false, "Enter the user name");
+  saveQrz(user, f.password.value);
+});
+$("#qrz-remove").addEventListener("click", () => saveQrz("", ""));
+function drawQrz() {
+  const f = $("#qrz-form"), q = app.profile?.qrz;
+  f.username.value = q?.username || "";
+  f.password.value = "";
+  f.password.placeholder = q ? "unchanged" : "";
+  $("#qrz-remove").classList.toggle("hidden", !q);
+}
+
 // The settings that are in the profile, once it is here.
 function fromProfile() {
   $("#region").value = app.profile?.iaru_region || 1;
+  if (!$("#qrz-form").contains(document.activeElement)) drawQrz();
   drawPorts();
 }
 // Antenna switch ports and their radios: those of the profile, and those on

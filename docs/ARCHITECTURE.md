@@ -302,6 +302,11 @@ has it already, so neither a crash nor an outage loses one. Each account sends
 one at a time and pauses 10 s, doubling to 5 min, while Wavelog does not
 answer. A QSO that Wavelog refuses stays in the list with the reason.
 
+`GET /api/callbook?call=` (operators and admins) asks QRZ.com's XML interface with
+the login in `qrz:`. The session key is kept until QRZ.com ends it, answers stay
+in memory, and a refused login is not tried again for 10 minutes. The password
+is never sent to a page. `PUT /api/qrz` tests a login before it saves it.
+
 `POST /api/qsos/{endpoint}` on a `logger` endpoint with `send_to` sends the QSO
 as one UDP datagram (N1MM's `<command:3>Log<parameters:n>` around ADIF, or the
 ADIF alone). There is no answer to wait for, so nothing is stored; only "no

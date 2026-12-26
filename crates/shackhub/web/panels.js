@@ -1503,15 +1503,31 @@ const panels = (() => {
     async function look(callbook) {
       clearTimeout(timer);
       const n = ++asked, t = target(), who = call();
-      if (!t || !complete(who) || editor) return;
+      if (!complete(who) || editor || !ctx.enabled) return;
+      if (!t) return callbook && askQrz(n, who, true);
       const q = new URLSearchParams({ account: t.account, radio: radio(), mode: mode.value, call: who, callbook });
       const r = await api("GET", `/api/qsos/${encodeURIComponent(t.endpoint)}/lookup?${q}`).catch(() => null);
       if (n !== asked || call() !== who || !e.isConnected) return;
-      if (!r?.ok) return tell(r?.data?.message || "No answer from ShackHub", true);
+      if (!r?.ok) {
+        tell(r?.data?.message || "No answer from ShackHub", true);
+        if (callbook) askQrz(n, who, false);
+        return;
+      }
       const k = r.data, band = String(state("rx1.band") ?? "");
       for (const f of ["name", "grid"]) if (!d.own[f] && k[f]) d.typed[f] = fields[f].value = k[f];
+      if (callbook) askQrz(n, who, false);
       tell([country(k.country), k.continent, k.worked_band_mode ? `worked on ${band} in this mode` : k.worked_band ? `worked on ${band}, new in this mode`
         : k.worked ? `worked before, new on ${band || "this band"}` : "not worked yet", k.confirmed && "confirmed", k.country && !k.country_confirmed && "country not confirmed yet"].filter(Boolean).join(" · "));
+    }
+    // QRZ.com itself, for what Wavelog did not know or without Wavelog.
+    async function askQrz(n, who, alone) {
+      const open = ["name", "grid"].filter((f) => !fields[f].value.trim());
+      if (!app.profile?.qrz || (!open.length && !alone)) return;
+      const r = await api("GET", "/api/callbook?call=" + encodeURIComponent(who)).catch(() => null);
+      if (n !== asked || call() !== who || !e.isConnected) return;
+      if (!r?.ok) return tell([!alone && says.textContent, r?.data?.message || "No answer from ShackHub"].filter(Boolean).join(" · "), alone);
+      for (const f of open) if (!d.own[f] && r.data[f]) d.typed[f] = fields[f].value = r.data[f];
+      if (alone) tell(r.data.name || r.data.grid || r.data.country ? r.data.country : "Not found at QRZ.com");
     }
     fields.call.addEventListener("input", () => {
       d.has = []; // another QSO
