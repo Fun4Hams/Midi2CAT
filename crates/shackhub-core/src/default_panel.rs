@@ -24,6 +24,18 @@ surfaces:
       volume: { type: fader, at: [0, 5], size: [9, 1], label: Volume }
       swr:    { type: meter, at: [9, 5], size: [3, 1], label: SWR, range: [1, 3], warn: 2 }
       drive:  { type: fader, at: [0, 6], size: [12, 1], label: Drive, unit: "%", range: [0, 100] }
+    layouts:
+      phone:
+        columns: 6
+        controls:
+          freq:   { at: [0, 0], size: [6, 2] }
+          mode:   { at: [0, 2], size: [3, 2] }
+          swr:    { at: [3, 2], size: [3, 2] }
+          smeter: { at: [0, 4], size: [6, 3] }
+          power:  { at: [0, 7], size: [3, 3] }
+          ptt:    { at: [3, 7], size: [3, 3] }
+          volume: { at: [0, 10], size: [6, 1] }
+          drive:  { at: [0, 11], size: [6, 1] }
 mappings:
   - input: { surface: "@P", control: freq }
     control: { kind: relative }
@@ -63,6 +75,7 @@ surfaces:
     kind: web
     controls:
       radio: { type: button, at: [9, 6], size: [3, 1], label: Radio }
+    layouts: { phone: { columns: 6, controls: { radio: { at: [3, 3], size: [3, 1] } } } }
 mappings:
   - input: { surface: "@P", control: radio }
     control: { kind: button }
@@ -143,14 +156,28 @@ pub fn add(profile: &mut Profile) {
     if selector.is_some() {
         if let Ok(button) = parse(RADIO_BUTTON) {
             if let (
-                Some(Surface::Web { controls, .. }),
-                Some(Surface::Web { controls: more, .. }),
+                Some(Surface::Web {
+                    controls, layouts, ..
+                }),
+                Some(Surface::Web {
+                    controls: more,
+                    layouts: places,
+                    ..
+                }),
             ) = (panel.surfaces.get_mut(&name), button.surfaces.get(&name))
             {
                 controls.extend(more.clone());
                 // Room for the button.
                 if let Some(c) = controls.get_mut("drive") {
                     c.size.0 = 9;
+                }
+                for (screen, l) in layouts.iter_mut() {
+                    if let Some(p) = places.get(screen) {
+                        l.controls.extend(p.controls.clone());
+                    }
+                    if let Some(c) = l.controls.get_mut("swr") {
+                        c.size.1 = 1;
+                    }
                 }
             }
             panel.mappings.extend(button.mappings);
@@ -213,6 +240,35 @@ mod tests {
         assert_eq!(v["mappings"], serde_json::json!([]));
         assert_eq!(v["builtin_panel"]["name"], "transceiver");
         assert_eq!(v["builtin_panel"]["mappings"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn nothing_overlaps_on_the_phone() {
+        for radios in ["sdr", "sdr two"] {
+            let list: Vec<String> = radios
+                .split(' ')
+                .map(|r| format!("{r}: {{ kind: tci, url: \"ws://x\" }}"))
+                .collect();
+            let p = with(&format!("endpoints: {{ {} }}", list.join(", ")));
+            p.validate().unwrap();
+            let Some(Surface::Web {
+                controls, layouts, ..
+            }) = p.surfaces.get("transceiver")
+            else {
+                panic!()
+            };
+            for (screen, l) in layouts {
+                assert_eq!(l.controls.len(), controls.len(), "{screen:?}");
+                let mut used = std::collections::BTreeSet::new();
+                for p in l.controls.values() {
+                    for x in p.at.0..p.at.0 + p.size.0 {
+                        for y in p.at.1..p.at.1 + p.size.1 {
+                            assert!(used.insert((x, y)), "{screen:?} {x},{y}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

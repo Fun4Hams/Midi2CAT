@@ -258,7 +258,35 @@ pub enum Surface {
         grid: PanelGrid,
         #[serde(default)]
         controls: BTreeMap<String, PanelControl>,
+        /// Other arrangements for small screens.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        layouts: BTreeMap<PanelScreen, PanelLayout>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelScreen {
+    Phone,
+    Tablet,
+}
+
+/// Where the controls are on one kind of screen. Controls that are not
+/// listed do not appear there.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelLayout {
+    pub columns: u16,
+    #[serde(default)]
+    pub controls: BTreeMap<String, PanelPlace>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelPlace {
+    pub at: (u16, u16),
+    #[serde(default = "one_cell")]
+    pub size: (u16, u16),
 }
 
 /// The grid a web panel is laid out on.
@@ -1252,11 +1280,37 @@ impl Profile {
 
     fn check_panels(&self, errors: &mut Vec<String>) {
         for (name, s) in &self.surfaces {
-            let Surface::Web { grid, controls, .. } = s else {
+            let Surface::Web {
+                grid,
+                controls,
+                layouts,
+                ..
+            } = s
+            else {
                 continue;
             };
             if !(1..=48).contains(&grid.columns) {
                 errors.push(format!("panel {name}: grid columns must be 1..48"));
+            }
+            for (screen, l) in layouts {
+                let screen = format!("panel {name}: {screen:?} layout").to_lowercase();
+                if !(1..=48).contains(&l.columns) {
+                    errors.push(format!("{screen}: columns must be 1..48"));
+                }
+                for (c, p) in &l.controls {
+                    if !controls.contains_key(c) {
+                        errors.push(format!("{screen}: the panel has no control '{c}'"));
+                    }
+                    if p.size.0 == 0
+                        || p.size.1 == 0
+                        || u32::from(p.at.0) + u32::from(p.size.0) > u32::from(l.columns)
+                    {
+                        errors.push(format!(
+                            "{screen}: control '{c}' does not fit into {} columns",
+                            l.columns
+                        ));
+                    }
+                }
             }
             for (c, p) in controls {
                 let label = format!("panel {name}: control '{c}'");

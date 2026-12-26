@@ -8,7 +8,7 @@
 <script>
   // Behind a reverse proxy on a subpath (/shackhub), relative links need the
   // trailing slash.
-  if (!location.pathname.endsWith("/") && !location.pathname.split("/").pop().includes("."))
+  if (!document.querySelector("base") && !location.pathname.endsWith("/") && !location.pathname.split("/").pop().includes("."))
     location.replace(location.pathname + "/" + location.search + location.hash);
 </script>
 </head>
@@ -61,6 +61,7 @@
 
   <!-- Panels -->
   <section id="tab-panels" class="tab">
+    <div id="panel-bar" class="panel-bar"></div>
     <div id="panel-names" class="toolbar hidden"></div>
     <div id="panel-note" class="panel-note hidden"></div>
     <div class="panel-work">

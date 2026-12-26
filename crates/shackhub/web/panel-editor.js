@@ -33,8 +33,11 @@ const panelEditor = (() => {
     while (taken.includes(n)) n = `${base}_${i++}`;
     return n;
   };
-  const cols = () => doc.surface.grid?.columns ?? 12;
+  let screen = ""; // "" = computer, "tablet" or "phone": which arrangement is edited
+  const cols = () => (screen ? doc.surface.layouts[screen].columns : doc.surface.grid?.columns ?? 12);
   const controls = () => (doc.surface.controls ||= {});
+  // Where the controls are on the screen being edited: { id: { at, size } }.
+  const spots = () => (screen ? (doc.surface.layouts[screen].controls ||= {}) : controls());
   const mapOf = (id) => doc.mappings.filter((m) => m.input.control === id);
   const showOf = (id) => doc.feedback.filter((f) => f.output.control === id);
 
@@ -100,7 +103,7 @@ const panelEditor = (() => {
   // Changes with the same `what` in a row (typing, dragging) undo together.
   function change(what, run) {
     if (what !== changing) {
-      undo.push(JSON.stringify([doc, selected]));
+      undo.push(JSON.stringify([doc, selected, screen]));
       if (undo.length > 100) undo.shift();
     }
     changing = what;
@@ -110,15 +113,29 @@ const panelEditor = (() => {
   }
   function back() {
     if (!undo.length) return;
-    [doc, selected] = JSON.parse(undo.pop());
+    [doc, selected, screen] = JSON.parse(undo.pop());
     changing = "";
     drawAll();
     preview(0);
   }
-  const overlaps = (id, [x, y], [w, h]) => Object.entries(controls()).some(([o, c]) => {
+  const overlaps = (id, [x, y], [w, h]) => Object.entries(spots()).some(([o, c]) => {
     const [cw, ch] = c.size || [1, 1];
     return o !== id && x < c.at[0] + cw && c.at[0] < x + w && y < c.at[1] + ch && c.at[1] < y + h;
   });
+  // Put a control into the first free spot: always on the computer's
+  // arrangement, and also on the one being edited.
+  function settle(id, c) {
+    const here = screen;
+    screen = "";
+    c.size = [Math.min(c.size[0], cols()), c.size[1]];
+    controls()[id] = { ...c, at: room(c.size) };
+    screen = here;
+    if (here) show(id, c.size);
+  }
+  function show(id, size) {
+    size = [Math.min(size[0], cols()), size[1]];
+    spots()[id] = { at: room(size), size };
+  }
   function room(size) {
     for (let y = 0; ; y++) for (let x = 0; x + size[0] <= cols(); x++) if (!overlaps(null, [x, y], size)) return [x, y];
   }
@@ -136,9 +153,8 @@ const panelEditor = (() => {
   function insert([title, c, map, show]) {
     change("add" + Date.now(), () => {
       c = copy(c);
-      c.size[0] = Math.min(c.size[0], cols());
       const id = free(slug(c.label || title) || "control", Object.keys(controls()));
-      controls()[id] = { ...c, at: room(c.size) };
+      settle(id, c);
       if (map) {
         map = copy(map);
         if (map[1].select) {
@@ -160,7 +176,9 @@ const panelEditor = (() => {
   }
   function removeControl(id) {
     change("remove" + id, () => {
+      if (screen) { delete spots()[id]; selected = null; return; }
       delete controls()[id];
+      for (const l of Object.values(doc.surface.layouts || {})) delete l.controls?.[id];
       setMap(id);
       setShow(id);
       selected = null;
@@ -168,13 +186,13 @@ const panelEditor = (() => {
     drawAll();
   }
   // A control with what it does and shows, to put it elsewhere.
-  const take = (id) => copy({ id, control: controls()[id], mappings: mapOf(id), feedback: showOf(id),
+  const take = (id) => copy({ id, control: { ...controls()[id], size: spots()[id]?.size }, mappings: mapOf(id), feedback: showOf(id),
     selectors: { ...(app.profile?.selectors || {}), ...(doc.selectors || {}) } });
   function put(t) {
     change("copy" + Date.now(), () => {
       const c = copy(t.control), n = free(t.id.replace(/_\d+$/, ""), Object.keys(controls()));
-      c.size = [Math.min(c.size?.[0] ?? 1, cols()), c.size?.[1] ?? 1];
-      controls()[n] = { ...c, at: room(c.size) };
+      c.size ||= [1, 1];
+      settle(n, c);
       for (const m of copy(t.mappings)) doc.mappings.push({ ...m, name: `${name} ${n}`, input: { ...m.input, ...input(n) } });
       for (const f of copy(t.feedback)) doc.feedback.push({ ...f, output: { ...f.output, ...input(n) } });
       // From a panel whose radio switch was never saved.
@@ -276,14 +294,14 @@ const panelEditor = (() => {
 
   // ---------------------------------------------------------- the grid
   function place(id) {
-    const { box } = views.get(id), c = controls()[id], [x, y] = c.at, [w, h] = c.size || [1, 1];
+    const { box } = views.get(id), c = spots()[id], [x, y] = c.at, [w, h] = c.size || [1, 1];
     box.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
   }
   function drawControl(id) {
     const c = controls()[id];
     const box = views.get(id)?.box ?? el("div", "pe-box");
     box.textContent = "";
-    const view = panels.build(id, c, mapOf(id), showOf(id));
+    const view = panels.build(id, { ...c, size: spots()[id].size }, mapOf(id), showOf(id));
     view.el.inert = true;
     if (c.color) view.el.style.setProperty("--c", c.color);
     view.show(shown[id] || {});
@@ -306,13 +324,13 @@ const panelEditor = (() => {
     views = new Map();
     grid.style.setProperty("--cols", cols());
     grid.classList.add("editing");
-    for (const id of Object.keys(controls())) grid.append(drawControl(id));
+    for (const id of Object.keys(spots())) grid.append(drawControl(id));
     const end = el("div", "pe-end"); // room to drag into
     end.style.gridRow = bottom() + 3;
     end.style.gridColumn = "1";
     grid.append(end);
   }
-  const bottom = () => Math.max(0, ...Object.values(controls()).map((c) => c.at[1] + (c.size?.[1] ?? 1)));
+  const bottom = () => Math.max(0, ...Object.values(spots()).map((c) => c.at[1] + (c.size?.[1] ?? 1)));
 
   const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
   const around = (list) => {
@@ -364,7 +382,7 @@ const panelEditor = (() => {
     }
     return out;
   }
-  const layout = () => Object.fromEntries(Object.entries(controls()).map(([o, c]) => [o, [...c.at, ...(c.size || [1, 1])]]));
+  const layout = () => Object.fromEntries(Object.entries(spots()).map(([o, c]) => [o, [...c.at, ...(c.size || [1, 1])]]));
   // The layout before the move that is going on, so that controls it only
   // passes over return to their place.
   let before = null;
@@ -379,7 +397,7 @@ const panelEditor = (() => {
     if (!moved.length) return true;
     change(what, () => {
       for (const o of moved) {
-        const [x, y, w, h] = next[o], c = controls()[o];
+        const [x, y, w, h] = next[o], c = spots()[o];
         c.at = [x, y];
         if (o === id) c.size = [w, h];
       }
@@ -396,7 +414,7 @@ const panelEditor = (() => {
     box.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0) return;
       if (selected !== id) select(id);
-      const c = controls()[id];
+      const c = spots()[id];
       from = { x: ev.clientX, y: ev.clientY, at: c.at, size: c.size || [1, 1], resize: ev.target.classList.contains("pe-grip"), what: "drag" + Date.now() };
       box.setPointerCapture(ev.pointerId);
     });
@@ -421,7 +439,7 @@ const panelEditor = (() => {
     box.addEventListener("focus", () => { if (selected !== id) select(id); });
     box.addEventListener("keydown", (ev) => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-      const c = controls()[id], size = c.size || [1, 1];
+      const c = spots()[id], size = c.size || [1, 1];
       if (d) {
         ev.preventDefault();
         if (ev.shiftKey) moveTo(id, c.at, [Math.min(size[0] + d[0], cols() - c.at[0]), size[1] + d[1]], "keys" + id);
@@ -430,6 +448,7 @@ const panelEditor = (() => {
     });
   }
   function select(id) {
+    if (id !== null && !spots()[id]) { screen = ""; drawAll(); }
     if (selected !== null) views.get(selected)?.box.classList.remove("selected");
     selected = id;
     changing = "";
@@ -509,7 +528,7 @@ const panelEditor = (() => {
   function sheet() {
     const s = $("#panel-sheet");
     s.textContent = "";
-    if (selected === null || !controls()[selected]) { drawPalette(s); return; }
+    if (selected === null || !spots()[selected]) { drawPalette(s); return; }
     const id = selected, c = controls()[id];
     const edit = (what, run) => change(`${what} ${id}`, () => { run(); drawControl(id); });
     const setOr = (o, k, v) => { if (v === undefined || v === "") delete o[k]; else o[k] = v; };
@@ -640,11 +659,21 @@ const panelEditor = (() => {
     }
     const foot = el("div", "actions");
     hint();
-    foot.append(button("Duplicate", () => duplicate(id)), button("Remove", () => removeControl(id), "danger"));
+    foot.append(button("Duplicate", () => duplicate(id)), button(screen ? "Not on this screen" : "Remove", () => removeControl(id), screen ? "" : "danger"));
     s.append(foot);
   }
   function drawPalette(s) {
     const { ready, plain } = palette();
+    const away = Object.keys(controls()).filter((id) => !spots()[id]);
+    if (away.length) {
+      s.append(el("b", "", `Not on the ${screen} yet`));
+      const box = el("div", "pe-palette");
+      for (const id of away) box.append(button(controls()[id].label || id, () => {
+        change("show" + id, () => { show(id, sizeOn(screen, controls()[id].size || [1, 1])); selected = id; });
+        drawAll();
+      }));
+      s.append(box);
+    }
     s.append(el("b", "", "Add a control"));
     for (const [title, list] of [["Ready to use", radios().length ? ready : []], ["Empty, you choose what it does", plain]]) {
       if (!list.length) continue;
@@ -654,6 +683,49 @@ const panelEditor = (() => {
       s.append(box);
     }
     s.append(el("p", "note", "Drag a control to move it, also onto another one to take its place, and its corner to resize it. Click one to change what it does. Keyboard: arrow keys move, Shift and arrow keys resize, Delete removes, Ctrl or ⌘ with C, X, V and Z copy, cut, paste and undo."));
+  }
+
+  // ---------------------------------------------------------- the screens
+  const COLUMNS = { phone: 6, tablet: 12 };
+  // A phone has half the columns, so controls get wider there.
+  function sizeOn(kind, [w, h]) {
+    if (kind !== "phone") return [w, h];
+    const part = w / (doc.surface.grid?.columns ?? 12);
+    return [part > 1 / 3 ? 6 : part > 1 / 6 ? 3 : 2, h];
+  }
+  function own(kind) {
+    change("screen" + kind, () => {
+      (doc.surface.layouts ||= {})[kind] = { columns: COLUMNS[kind], controls: {} };
+      screen = kind;
+      // In reading order.
+      const list = Object.entries(controls()).sort(([, a], [, b]) => a.at[1] - b.at[1] || a.at[0] - b.at[0]);
+      for (const [id, c] of list) show(id, sizeOn(kind, c.size || [1, 1]));
+    });
+  }
+  function screens() {
+    const box = el("span", "pe-screens");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Screen");
+    for (const [kind, title] of [["", "Computer"], ["tablet", "Tablet"], ["phone", "Phone"]]) {
+      const b = button(title, () => {
+        if (kind === screen) return;
+        changing = "";
+        if (kind && !doc.surface.layouts?.[kind]) own(kind);
+        screen = kind;
+        drawAll();
+      }, kind === screen ? "active" : "");
+      b.setAttribute("aria-pressed", kind === screen);
+      box.append(b);
+    }
+    if (screen) box.append(button("Same as computer", () => {
+      change("same" + Date.now(), () => {
+        delete doc.surface.layouts[screen];
+        if (!Object.keys(doc.surface.layouts).length) delete doc.surface.layouts;
+        screen = "";
+      });
+      drawAll();
+    }));
+    return box;
   }
 
   // ---------------------------------------------------------- the toolbar
@@ -670,7 +742,8 @@ const panelEditor = (() => {
     const undoB = button("Undo", back);
     undoB.id = "panel-undo";
     undoB.disabled = !undo.length;
-    b.append(title, button("Save", save, "primary"), undoB, button("Cancel", () => close()));
+    b.append(title, button("Save", save, "primary"), undoB, button("Cancel", () => close()), screens());
+    $("#panel").dataset.screen = screen;
     if (was) {
       const del = button("Delete panel", () => {
         if (del.dataset.sure) { remove(); return; }
@@ -687,7 +760,8 @@ const panelEditor = (() => {
   const say = (ok, t) => setMsg($("#panel-msg"), ok, t);
 
   function drawAll() {
-    if (selected !== null && !controls()[selected]) selected = null;
+    if (screen && !doc.surface.layouts?.[screen]) screen = "";
+    if (selected !== null && !spots()[selected]) selected = null;
     if (document.activeElement?.dataset?.bar) document.activeElement.blur();
     bar();
     drawGrid();
@@ -697,6 +771,7 @@ const panelEditor = (() => {
   function begin(n, d, from, like = n) {
     name = n;
     other = null;
+    screen = "";
     doc = d;
     was = from;
     selected = null;
@@ -710,6 +785,7 @@ const panelEditor = (() => {
   }
   function close(show) {
     doc = null;
+    delete $("#panel").dataset.screen;
     clearTimeout(previewTimer);
     views.clear();
     delete $("#panel-names").dataset.editing;

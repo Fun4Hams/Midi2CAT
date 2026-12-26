@@ -113,6 +113,9 @@ pub async fn serve(
     let (listen_tx, mut listen_rx) = watch::channel(listen);
     let app = Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
+        // One panel alone, for a bookmark on a tablet or phone.
+        .route("/panel/{name}", get(|| async { panel_page("../") }))
+        .route("/panel/{name}/", get(|| async { panel_page("../../") }))
         .route(
             "/app.js",
             get(|| async { static_file("text/javascript", APP_JS) }),
@@ -297,6 +300,11 @@ const PANEL_EDITOR_JS: &str = include_str!("../web/panel-editor.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 /// Command reference, built by tools/build_catalog.py.
 const COMMANDS_JSON: &str = include_str!("../web/commands.json");
+
+/// The page, with links relative to where it really is.
+fn panel_page(base: &str) -> impl IntoResponse {
+    Html(INDEX_HTML.replacen("<head>", &format!("<head>\n<base href=\"{base}\">"), 1))
+}
 
 fn static_file(mime: &'static str, body: &'static str) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, mime)], body)

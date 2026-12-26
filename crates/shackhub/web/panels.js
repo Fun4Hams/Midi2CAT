@@ -14,6 +14,10 @@ const panels = (() => {
   let noteTimer = 0;
   let editor = null; // the panel editor, while it uses the grid
   const views = new Map(); // control -> { el, show(s) }
+  // Opened as /panel/<name>: this panel alone, without the rest of the page.
+  const only = document.querySelector("base")
+    ? decodeURIComponent(location.pathname.replace(/\/$/, "").split("/").pop()) : null;
+  if (only) { name = only; document.body.classList.add("panel-only"); }
   const held = new Map(); // control -> function that lets go
 
   const el = (tag, cls, text) => {
@@ -43,6 +47,45 @@ const panels = (() => {
   const hasLight = (panel, control) => (panel.feedback || []).some((f) =>
     f.output.control === control && f.output.led && f.output.led.on_when);
   const transmits = (maps) => /\.tx\.(ptt|tune)"/.test(JSON.stringify(maps.map((m) => m.action ?? m)));
+
+  // ---------------------------------------------------------- the screen
+  function screenKind() {
+    if (innerWidth <= 600) return "phone"; // held sideways it has room for the wide one
+    return matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) <= 1100 ? "tablet" : "";
+  }
+  // Where the controls go on a kind of screen: { columns, controls: { id: { at, size } } }.
+  function layoutOf(surface, kind) {
+    const l = surface.layouts || {};
+    return l[kind] || { columns: surface.grid?.columns ?? 12, controls: surface.controls || {} };
+  }
+  window.addEventListener("resize", () => { if (online) draw(); });
+
+  const full = () => document.fullscreenElement || document.webkitFullscreenElement;
+  function fullScreen() {
+    const e = document.documentElement;
+    if (full()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else (e.requestFullscreen || e.webkitRequestFullscreen).call(e);
+  }
+  const canFull = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+  for (const t of ["fullscreenchange", "webkitfullscreenchange"]) {
+    document.addEventListener(t, () => {
+      document.body.classList.toggle("panel-only", !!only || (!!full() && visible));
+      document.body.classList.toggle("panel-full", !!full() && visible);
+      stayOn();
+    });
+  }
+  // Keep the screen of a panel that stands alone from going dark. Browsers
+  // allow it only over HTTPS and on the computer itself.
+  let awake = null;
+  async function stayOn() {
+    const want = !document.hidden && document.body.classList.contains("panel-only");
+    if (want && !awake && navigator.wakeLock) {
+      awake = await navigator.wakeLock.request("screen").catch(() => null);
+      awake?.addEventListener("release", () => { awake = null; });
+    } else if (!want) awake?.release();
+  }
+  document.addEventListener("visibilitychange", stayOn);
+  stayOn();
 
   // ---------------------------------------------------------- to the bridge
   function send(msg) {
@@ -455,13 +498,28 @@ const panels = (() => {
     if (color) v.el.style.setProperty("--c", color); else v.el.style.removeProperty("--c");
     v.show(s);
   }
+  // The thin line above a panel that stands alone.
+  function aloneBar(list) {
+    const b = $("#panel-bar"), title = list[name]?.surface.title || name || "ShackHub";
+    document.title = title;
+    b.textContent = "";
+    b.append(el("span", "", title));
+    if (canFull) {
+      const f = el("button", "small", "Full screen");
+      f.addEventListener("click", fullScreen);
+      b.append(f);
+    }
+    const a = el("a", "", "ShackHub");
+    a.href = "./#panels";
+    b.append(a);
+  }
   function draw() {
     if (editor) return;
     const list = all();
     const names = Object.keys(list);
-    if (!list[name]) { letGo(); name = names[0] ?? null; }
-    const me = app.me || {};
-    const key = JSON.stringify([name, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, names, me.auth, me.role, me.tx]);
+    if (!list[name] && !(only && names.length)) { letGo(); name = names[0] ?? null; }
+    const me = app.me || {}, kind = screenKind();
+    const key = JSON.stringify([name, kind, list[name]?.surface, list[name]?.mappings, list[name]?.feedback, names, me.auth, me.role, me.tx]);
     if (key === drawn) { for (const id of views.keys()) apply(id); return; }
     letGo();
     drawn = key;
@@ -469,14 +527,27 @@ const panels = (() => {
     const bar = $("#panel-names");
     bar.textContent = "";
     const admin = me.role === "admin";
-    bar.classList.toggle("hidden", names.length < 2 && !admin);
+    bar.classList.toggle("hidden", !names.length && !admin);
     if (names.length > 1) for (const n of names) {
       const b = el("button", n === name ? "primary" : "", list[n].surface.title || n);
       b.addEventListener("click", () => { letGo(); name = n; draw(); });
       bar.append(b);
     }
+    const tools = el("span", "panel-tools");
+    if (name && canFull) {
+      const b = el("button", "", "Full screen");
+      b.addEventListener("click", fullScreen);
+      tools.append(b);
+    }
+    if (name) {
+      const a = el("a", "button", "Open alone");
+      a.href = "panel/" + encodeURIComponent(name);
+      a.target = "_blank";
+      a.title = "This panel without the rest of the page, to bookmark on a tablet or phone";
+      tools.append(a);
+    }
+    bar.append(tools);
     if (admin) {
-      const tools = el("span", "panel-tools");
       if (name) {
         const b = el("button", "", "Edit");
         b.addEventListener("click", () => panelEditor.open(name, !!list[name].builtin));
@@ -485,8 +556,8 @@ const panels = (() => {
       const b = el("button", "", "New panel");
       b.addEventListener("click", () => panelEditor.create());
       tools.append(b);
-      bar.append(tools);
     }
+    if (only) aloneBar(list);
     const box = $("#panel");
     box.textContent = "";
     note();
@@ -500,13 +571,28 @@ const panels = (() => {
       return;
     }
     const panel = list[name];
-    box.style.setProperty("--cols", panel.surface.grid?.columns ?? 12);
+    if (!panel) { // an old bookmark
+      const e = el("p", "muted", `There is no panel “${name}” any more. `);
+      for (const n of names) {
+        const a = el("a", "", list[n].surface.title || n);
+        a.href = "panel/" + encodeURIComponent(n);
+        e.append(a, " ");
+      }
+      box.style.setProperty("--cols", 1);
+      box.append(e);
+      return;
+    }
+    const layout = layoutOf(panel.surface, kind);
+    box.style.setProperty("--cols", layout.columns);
+    box.style.setProperty("--rows", Math.max(1, ...Object.values(layout.controls).map((p) => p.at[1] + (p.size?.[1] ?? 1))));
     for (const [id, c] of Object.entries(panel.surface.controls || {})) {
+      const place = layout.controls[id];
+      if (!place) continue; // not on this screen
       const maps = mapped(panel, id);
       const ctx = { maps, light: hasLight(panel, id), ...rights(maps) };
-      const v = KINDS[c.type](id, c, ctx);
+      const v = KINDS[c.type](id, { ...c, size: place.size }, ctx);
       v.color = c.color;
-      const [x, y] = c.at, [w, h] = c.size || [1, 1];
+      const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
       if (!ctx.enabled && ["button", "switch", "knob", "fader"].includes(c.type)) {
@@ -521,7 +607,7 @@ const panels = (() => {
   }
 
   return {
-    hello(p) { shows = p; online = true; $("#panel").classList.remove("offline"); draw(); },
+    hello(p) { shows = p; online = true; $("#panel").classList.remove("offline"); note(); draw(); },
     update() { if (online) draw(); },
     show(panel, control, s) {
       (shows[panel] ||= {})[control] = s;
@@ -539,11 +625,17 @@ const panels = (() => {
     },
     // Without a connection nothing on the panel is true any more. The
     // bridge has let go of everything by itself.
-    offline() { online = false; letGo(); $("#panel").classList.add("offline"); },
+    offline() { online = false;
+      letGo();
+      $("#panel").classList.add("offline");
+      if (only) { $("#panel-note").textContent = "No connection to ShackHub. Trying again…"; $("#panel-note").classList.remove("hidden"); }
+    },
     // For the editor: draw a control that does nothing, and take over the grid.
     build(id, c, maps, feedback) {
       return KINDS[c.type](id, c, { maps, light: hasLight({ feedback }, id), enabled: true });
     },
+    layoutOf,
+    only,
     last: (panel, control) => (shows[panel] || {})[control] || {},
     names: () => Object.keys(all()),
     edit(e) { letGo(); editor = e; drawn = ""; views.clear(); clearTimeout(noteTimer); $("#panel-note").classList.add("hidden"); },
