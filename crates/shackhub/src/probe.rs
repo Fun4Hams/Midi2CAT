@@ -547,6 +547,7 @@ mod tests {
             poll_ms: 100,
             commands: vec![],
             audio: None,
+            audio_out: None,
         };
         let r = probe(&ep).await;
         assert!(r.ok, "{}", r.detail);
@@ -560,6 +561,7 @@ mod tests {
             poll_ms: 100,
             commands: vec![],
             audio: None,
+            audio_out: None,
         };
         let r = probe(&ep).await;
         assert!(!r.ok);

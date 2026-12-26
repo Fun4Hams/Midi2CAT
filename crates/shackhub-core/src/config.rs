@@ -395,6 +395,8 @@ pub enum PanelControlType {
     Spectrum,
     /// Plays a radio's receive audio in the browser.
     Audio,
+    /// Sends this browser's microphone to a radio.
+    Microphone,
     /// The list of memories.
     Memories,
     /// A compass that shows and turns a rotator.
@@ -415,6 +417,7 @@ impl PanelControlType {
                 | Self::AnalogMeter
                 | Self::AntennaSwitch
                 | Self::Audio
+                | Self::Microphone
         )
     }
 
@@ -433,7 +436,8 @@ impl PanelControlType {
             | Self::Meter
             | Self::AnalogMeter
             | Self::AntennaSwitch
-            | Self::Audio => false,
+            | Self::Audio
+            | Self::Microphone => false,
         }
     }
 }
@@ -570,6 +574,9 @@ pub enum Endpoint {
         /// (its USB port), by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audio: Option<String>,
+        /// The sound device that carries transmit audio to the radio.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_out: Option<String>,
     },
     /// Kenwood-style CAT (`FA00014074000;`) over TCP or serial.
     /// `dialect: zz` speaks the Thetis/PowerSDR `ZZ` command set.
@@ -589,6 +596,9 @@ pub enum Endpoint {
         /// (its USB port), by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audio: Option<String>,
+        /// The sound device that carries transmit audio to the radio.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_out: Option<String>,
     },
     /// 4O3A Antenna Genius antenna switch (TCP API, port 9007):
     /// `port.a.band` (band name, sets the band by hand), `port.a.rx`,
@@ -696,6 +706,9 @@ pub enum Endpoint {
         /// (its USB port), by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audio: Option<String>,
+        /// The sound device that carries transmit audio to the radio.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_out: Option<String>,
     },
     Mqtt {
         /// `mqtt://host:1883`

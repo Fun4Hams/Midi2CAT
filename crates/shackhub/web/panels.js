@@ -939,7 +939,10 @@ const panels = (() => {
     players.set(id, p);
     connect();
   }
-  const silence = (keep = () => false) => { for (const [id, p] of [...players]) if (!keep(id)) p.stop(); };
+  const silence = (keep = () => false) => {
+    for (const [id, p] of [...players]) if (!keep(id)) p.stop();
+    if (mic && !keep(mic.id)) mic.stop();
+  };
 
   function audio(id, c, ctx) {
     const e = el("div", "pc pc-audio"), b = el("button", "", "Listen"), info = el("span", "pc-value"), vol = el("input");
@@ -979,6 +982,136 @@ const panels = (() => {
       show() { players.get(id)?.check(); draw(); },
       watches: (k) => k.startsWith("var.") || /\.tx\.(ptt|tune)$/.test(k),
       again() { players.get(id)?.check(); draw(); },
+    };
+  }
+
+  // ---------------------------------------------------------- microphone
+  // One for the page. Its sound leaves the browser only while ShackHub says
+  // that it is on air; in between go signs of life.
+  let mic = null;
+  const CUT = `registerProcessor("cut", class extends AudioWorkletProcessor {
+    constructor() { super(); this.part = new Float32Array(Math.round(sampleRate / 50)); this.n = 0; }
+    process([[one]]) {
+      const len = one ? one.length : 128;
+      for (let i = 0; i < len; i++) {
+        this.part[this.n++] = one ? one[i] : 0;
+        if (this.n === this.part.length) { this.port.postMessage(this.part.slice()); this.n = 0; }
+      }
+      return true;
+    }
+  })`;
+  const NO_MIC = {
+    NotAllowedError: "The browser may not use the microphone. Allow it for this page, and in the computer's privacy settings",
+    NotFoundError: "This device has no microphone",
+    NotReadableError: "The microphone can't be opened. Does another program use it?",
+  };
+  async function microphoneOn(id, radio, changed) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return problem("Browsers allow the microphone only over HTTPS, or on the computer ShackHub runs on (http://localhost)");
+    }
+    const Context = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Context({ latencyHint: "interactive" }), gain = ctx.createGain();
+    let stream = null, quiet = 0, over = false;
+    const m = mic = {
+      id, radio: radio(), on: false, live: false, level: 0,
+      volume(v) { gain.gain.value = (v / 50) ** 2; },
+      check() {
+        const to = radio();
+        if (to === m.radio) return;
+        Object.assign(m, { radio: to, on: false, live: false });
+        if (!stream) return;
+        if (to) send({ t: "mic", radio: to }); else m.stop();
+      },
+      stop(why) {
+        if (over) return;
+        over = true;
+        mic = null;
+        if (stream) send({ t: "mic" });
+        stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+        ctx.close();
+        if (why) problem(why);
+        changed();
+      },
+    };
+    changed();
+    try {
+      ctx.resume();
+      // The radio has its own processing.
+      const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (over) return got.getTracks().forEach((t) => t.stop());
+      stream = got;
+      stream.getTracks().forEach((t) => { t.onended = () => m.stop("The microphone is gone"); });
+      const url = URL.createObjectURL(new Blob([CUT], { type: "text/javascript" }));
+      await ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+      if (over) return;
+      const cut = new AudioWorkletNode(ctx, "cut", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+      ctx.createMediaStreamSource(stream).connect(gain).connect(cut);
+      cut.port.onmessage = ({ data }) => {
+        if (over) return;
+        let top = 0;
+        for (const v of data) top = Math.max(top, Math.abs(v));
+        m.level = Math.max(top, m.level * 0.9);
+        const ws = app.ws;
+        if (ws?.readyState === 1 && m.live) {
+          // A slow network: a gap is better than a late release of PTT.
+          if (ws.bufferedAmount < 30000) {
+            const b = new DataView(new ArrayBuffer(4 + 2 * data.length));
+            b.setUint32(0, ctx.sampleRate, true);
+            data.forEach((v, i) => b.setInt16(4 + 2 * i, Math.max(-1, Math.min(1, v)) * 32767, true));
+            ws.send(b.buffer);
+          }
+        } else if (ws?.readyState === 1 && m.on && ++quiet % 10 === 0) ws.send(new ArrayBuffer(0));
+        changed(true);
+      };
+      send({ t: "mic", radio: m.radio });
+    } catch (e) {
+      m.stop(NO_MIC[e.name] || "The microphone does not work: " + e.message);
+    }
+  }
+
+  function microphone(id, c, ctx) {
+    const e = el("div", "pc pc-audio pc-mic"), b = el("button", "", "Turn on"), info = el("span", "pc-value"), vol = el("input");
+    const head = el("div", "pc-head"), row = el("div", "pc-sound"), side = el("div", "pc-gain"), level = el("i");
+    b.type = "button";
+    Object.assign(vol, { type: "range", min: 0, max: 100, step: 1 });
+    vol.setAttribute("aria-label", (c.label ?? id) + ": level");
+    vol.title = "Level of the microphone";
+    vol.value = loudness.get("mic." + id);
+    head.append(el("span", "pc-label", c.label ?? id), info);
+    side.append(vol, level);
+    row.append(b, side);
+    e.append(head, row);
+    const radio = () => ctx.key.replace(/\$(\w+)/g, (_, v) => app.state.get("var." + v) ?? "").match(/^radio\.([^.]+)\./)?.[1] ?? "";
+    const mine = () => (mic?.id === id ? mic : null);
+    function draw(justLevel) {
+      const m = mine(), top = m?.level ?? 0;
+      // -50 dB to full scale.
+      level.style.width = Math.max(0, Math.min(100, 100 + 40 * Math.log10(top || 1e-9))) + "%";
+      level.classList.toggle("over", top > 0.97);
+      if (justLevel) return;
+      m?.volume(Number(vol.value));
+      e.classList.toggle("on", !!m?.on);
+      e.classList.toggle("live", !!m?.live);
+      b.textContent = m ? "Turn off" : "Turn on";
+      b.setAttribute("aria-pressed", !!m);
+      info.textContent = !m ? "" : m.live ? "On air" : m.on ? "Ready" : "…";
+    }
+    b.addEventListener("click", () => {
+      if (editor) return;
+      const m = mine();
+      if (m) return m.stop();
+      mic?.stop();
+      if (!radio()) return problem("Choose the radio for this microphone");
+      microphoneOn(id, radio, (l) => views.get(id)?.changed?.(l));
+    });
+    vol.addEventListener("input", () => { loudness.set("mic." + id, vol.value); draw(); });
+    draw();
+    return {
+      el: e,
+      changed: draw,
+      show() { mine()?.check(); draw(); },
+      watches: (k) => k.startsWith("var."),
+      again() { mine()?.check(); draw(); },
     };
   }
 
@@ -1282,7 +1415,7 @@ const panels = (() => {
     };
   }
 
-  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, memories, rotator, antenna_switch: antennaSwitch, display, led };
+  const KINDS = { button, switch: button, knob: slider, fader: slider, meter, analog_meter: analog, frequency, selector, band_map: bandMap, spectrum, audio, microphone, memories, rotator, antenna_switch: antennaSwitch, display, led };
 
   // ---------------------------------------------------------- the keyboard
   // Controls can have keys of their own (`hotkey`, `key_up`, `key_down`).
@@ -1313,9 +1446,9 @@ const panels = (() => {
   });
 
   // ---------------------------------------------------------- drawing
-  function rights(maps) {
+  function rights(maps, type) {
     const me = app.me || {};
-    const tx = transmits(maps);
+    const tx = type === "microphone" || transmits(maps);
     if (!me.auth) return { tx, enabled: false, why: "Panels need a login" };
     if (me.role !== "operator" && me.role !== "admin") return { tx, enabled: false, why: "Your account may only watch" };
     if (tx && !me.tx) return { tx, enabled: false, why: "Your account may not transmit" };
@@ -1437,15 +1570,16 @@ const panels = (() => {
       const place = layout.controls[id];
       if (!place) continue; // not on this screen
       const maps = mapped(panel, id);
-      const ctx = { maps, steps, light: hasLight(panel, id), key: keyShown(maps, panel.feedback, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
+      const ctx = { maps, steps, light: hasLight(panel, id), key: keyShown(maps, panel.feedback, id), cell: cellOf(kind, layout.columns), ...rights(maps, c.type) };
       const v = KINDS[c.type](id, { ...c, size: place.size }, ctx);
       v.color = c.color;
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
       v.el.style.gridArea = `${y + 1} / ${x + 1} / span ${h} / span ${w}`;
       v.el.dataset.control = id;
-      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch"].includes(c.type)) {
+      if (!ctx.enabled && ["button", "switch", "knob", "fader", "selector", "band_map", "spectrum", "memories", "rotator", "antenna_switch", "microphone"].includes(c.type)) {
         v.el.classList.add("locked");
         v.el.title = ctx.why;
+        if (c.type === "microphone") v.el.querySelectorAll("button, input").forEach((x) => { x.disabled = true; });
         if (v.el.tagName === "BUTTON") v.el.disabled = true;
       }
       box.append(v.el);
@@ -1467,6 +1601,12 @@ const panels = (() => {
     state(key) {
       for (const v of views.values()) if (v.watches?.(key)) v.again();
     },
+    mic(m) {
+      if (!mic || m.radio !== mic.radio) return;
+      if (!m.on) return mic.stop(m.message);
+      Object.assign(mic, { on: true, live: m.live });
+      views.get(mic.id)?.changed?.();
+    },
     refused(control, message) {
       if (editor) return;
       const n = $("#panel-note");
@@ -1479,6 +1619,7 @@ const panels = (() => {
     // Without a connection nothing on the panel is true any more. The
     // bridge has let go of everything by itself.
     offline() { online = false;
+      mic?.stop();
       letGo();
       $("#panel").classList.add("offline");
       if (only) { $("#panel-note").textContent = "No connection to ShackHub. Trying again…"; $("#panel-note").classList.remove("hidden"); }
@@ -1494,6 +1635,6 @@ const panels = (() => {
     edit(e) { letGo(); silence(); editor = e; drawn = ""; views.clear(); clearTimeout(noteTimer); $("#panel-note").classList.add("hidden"); },
     editDone(show) { editor = null; if (show) name = show; draw(); },
     select(n) { if (!editor) { if (n !== name) silence(); name = n; draw(); } },
-    shown(on) { if (visible && !on) letGo(); visible = on; },
+    shown(on) { if (visible && !on) { letGo(); mic?.stop(); } visible = on; },
   };
 })();

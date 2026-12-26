@@ -2,8 +2,10 @@
 //! TCI client: WebSocket connection with automatic reconnect and
 //! coalescing of outgoing parameter changes.
 
+use crate::mic::Line;
 use crate::runtime::{EndpointCmd, Event};
 use futures_util::{SinkExt, StreamExt};
+use shackhub_core::audio::TxRequest;
 use shackhub_core::commands::CommandSpec;
 use shackhub_core::tci::TciCodec;
 use std::time::Duration;
@@ -40,13 +42,23 @@ pub async fn run(
                 let mut codec = TciCodec::with_commands(&name, &commands)
                     .unwrap_or_else(|_| TciCodec::new(&name));
                 let (mut tx, mut rx) = ws.split();
+                // The microphone on air.
+                let mut talk: Option<Line> = None;
                 loop {
                     tokio::select! {
                         msg = rx.next() => {
                             let text = match msg {
                                 Some(Ok(Message::Text(t))) => t.to_string(),
                                 Some(Ok(Message::Close(_))) | None => break,
-                                Some(Ok(_)) => continue, // binary frames carry IQ/audio: not used
+                                Some(Ok(Message::Binary(b))) => {
+                                    // The radio sets the pace of the
+                                    // transmit audio.
+                                    if let (Some(line), Some(r)) = (&talk, TxRequest::parse(&b)) {
+                                        if tx.send(Message::binary(line.answer(&r))).await.is_err() { break; }
+                                    }
+                                    continue;
+                                }
+                                Some(Ok(_)) => continue,
                                 Some(Err(e)) => { log(format!("connection error: {e}")); break; }
                             };
                             let _ = events.send(Event::Traffic(format!("[{name}] <- {text}")));
@@ -67,7 +79,7 @@ pub async fn run(
                             while let Ok(c) = cmds.try_recv() {
                                 batch.push(c);
                             }
-                            let lines = coalesce(&codec, batch);
+                            let lines = coalesce_talk(&codec, batch, &mut talk);
                             let mut failed = false;
                             for line in lines {
                                 let _ = events.send(Event::Traffic(format!("[{name}] -> {line}")));
@@ -86,6 +98,35 @@ pub async fn run(
         }
     }
 }
+
+/// Like `coalesce`. PTT for a microphone asks the radio to take the audio
+/// from this connection.
+fn coalesce_talk(
+    codec: &TciCodec,
+    mut batch: Vec<EndpointCmd>,
+    talk: &mut Option<Line>,
+) -> Vec<String> {
+    let mut new = None;
+    batch.retain_mut(|c| match c {
+        EndpointCmd::Talk(line) => {
+            new = Some(line.clone());
+            false
+        }
+        _ => true,
+    });
+    let mut out = coalesce(codec, batch);
+    if let Some(at) = out.iter().position(|l| l == PTT) {
+        *talk = new;
+        if talk.is_some() {
+            out[at] = "TRX:0,true,tci;".into();
+            // Speech needs no more. Counts for this connection only.
+            out.insert(at, "AUDIO_STREAM_CHANNELS:1;".into());
+        }
+    }
+    out
+}
+
+const PTT: &str = "TRX:0,true;";
 
 /// Encode a batch of commands, keeping only the newest value per key while
 /// preserving the order of first appearance.
@@ -127,6 +168,35 @@ mod tests {
         assert_eq!(
             coalesce(&codec, batch),
             vec!["VFO:0,0,7000009;", "RX_NR_ENABLE:0,true;"]
+        );
+    }
+
+    #[test]
+    fn ptt_with_and_without_a_microphone() {
+        let codec = TciCodec::new("sdr");
+        let set = |on| EndpointCmd::Set {
+            key: "radio.sdr.tx.ptt".into(),
+            value: Value::Bool(on),
+        };
+        let mut talk = None;
+        let mic = EndpointCmd::Talk(Line::default());
+        assert_eq!(
+            coalesce_talk(&codec, vec![mic, set(true)], &mut talk),
+            ["AUDIO_STREAM_CHANNELS:1;", "TRX:0,true,tci;"]
+        );
+        assert!(talk.is_some());
+        assert_eq!(
+            coalesce_talk(&codec, vec![set(false)], &mut talk),
+            ["TRX:0,false;"]
+        );
+        // Somebody else's PTT: the radio's own microphone.
+        assert_eq!(coalesce_talk(&codec, vec![set(true)], &mut talk), [PTT]);
+        assert!(talk.is_none());
+        // Pressed and released at once.
+        let mic = EndpointCmd::Talk(Line::default());
+        assert_eq!(
+            coalesce_talk(&codec, vec![mic, set(true), set(false)], &mut talk),
+            ["TRX:0,false;"]
         );
     }
 

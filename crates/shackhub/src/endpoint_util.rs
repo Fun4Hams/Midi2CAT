@@ -36,7 +36,8 @@ pub fn coalesce(cmds: impl IntoIterator<Item = EndpointCmd>) -> Batch {
             // Not used by the radio endpoints.
             EndpointCmd::Publish { .. }
             | EndpointCmd::Http { .. }
-            | EndpointCmd::Observe { .. } => {}
+            | EndpointCmd::Observe { .. }
+            | EndpointCmd::Talk(_) => {}
         }
     }
     let sets = order

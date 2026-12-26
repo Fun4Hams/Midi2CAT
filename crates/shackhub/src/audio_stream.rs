@@ -4,6 +4,7 @@
 //! a page listens.
 
 use crate::live_stream::{self, Feed, TciReader, TciSource, Watching};
+use crate::mic::Line;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, SampleFormat};
 use shackhub_core::audio::{AudioFrame, Packer};
@@ -78,23 +79,30 @@ impl TciReader<Packet> for Sound {
 
 // ------------------------------------------------------------ sound devices
 
-/// A sound device that can be listened to. `device` is what goes into the
+/// A sound device. `device` is what goes into the
 /// profile.
 #[derive(serde::Serialize, Debug, Clone, PartialEq)]
-pub struct Input {
+pub struct Offer {
     pub device: String,
     pub name: String,
 }
 
-/// The inputs a user can choose from. Takes a moment: not for async code.
-pub fn inputs() -> Vec<Input> {
-    let all: Vec<(String, String)> = devices()
+/// From a sound device to ShackHub, or the other way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Way {
+    In,
+    Out,
+}
+
+/// The devices a user can choose from. Takes a moment: not for async code.
+pub fn offers(way: Way) -> Vec<Offer> {
+    let all: Vec<(String, String)> = devices(way)
         .into_iter()
         .filter(|(_, id, _)| offered(id))
         .map(|(_, id, name)| (id, name))
         .collect();
     all.iter()
-        .map(|(id, name)| Input {
+        .map(|(id, name)| Offer {
             // Names survive another USB port, IDs often do not. But two
             // radios of the same make can have the same name.
             device: if all.iter().filter(|(_, n)| n == name).count() > 1 {
@@ -119,18 +127,21 @@ fn offered(id: &str) -> bool {
             .is_some_and(|card| !card.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-/// All inputs with ID and name.
-fn devices() -> Vec<(cpal::Device, String, String)> {
+/// All devices with ID and name.
+fn devices(way: Way) -> Vec<(cpal::Device, String, String)> {
     let host = cpal::default_host();
-    let Ok(all) = host.input_devices() else {
-        return Vec::new();
-    };
-    all.filter_map(|d| {
-        let id = d.id().ok()?.to_string();
-        let name = d.description().ok()?.name().trim().to_string();
-        Some((d, id, name))
-    })
-    .collect()
+    let all: Vec<cpal::Device> = match way {
+        Way::In => host.input_devices().map(Iterator::collect),
+        Way::Out => host.output_devices().map(Iterator::collect),
+    }
+    .unwrap_or_default();
+    all.into_iter()
+        .filter_map(|d| {
+            let id = d.id().ok()?.to_string();
+            let name = d.description().ok()?.name().trim().to_string();
+            Some((d, id, name))
+        })
+        .collect()
 }
 
 /// The device meant in the profile: by ID, by name, or by a part of the name
@@ -162,9 +173,9 @@ fn record(name: &str, feed: &Arc<Feed<String, Packet>>) {
     }
 }
 
-/// Listen until nobody wants to hear it any more, or the device fails.
-fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), String> {
-    let mut all = devices();
+/// The device with this name, and its ID.
+fn open(name: &str, way: Way) -> Result<(cpal::Device, String), String> {
+    let mut all = devices(way);
     let at = find(
         name,
         all.iter().map(|(_, id, name)| (id.as_str(), name.as_str())),
@@ -175,9 +186,12 @@ fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), Strin
         ));
     };
     let (device, id, _) = all.swap_remove(at);
-    drop(all);
-    let words = |e: cpal::Error| {
-        match e.kind() {
+    Ok((device, id))
+}
+
+/// What went wrong, for the user.
+fn words(name: &str, e: cpal::Error) -> String {
+    match e.kind() {
         ErrorKind::DeviceBusy => format!("Another program uses the sound device “{name}”"),
         ErrorKind::PermissionDenied => format!(
             "ShackHub may not use the sound device “{name}”. Allow it in the computer's privacy settings, under microphone"
@@ -185,15 +199,30 @@ fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), Strin
         ErrorKind::DeviceNotAvailable => format!("The sound device “{name}” is gone"),
         _ => format!("The sound device “{name}” does not work: {e}"),
     }
-    };
-    let config = device.default_input_config().map_err(words)?;
+}
+
+/// Lost a moment, or a hint: it goes on.
+fn harmless(e: &cpal::Error) -> bool {
+    [
+        ErrorKind::Xrun,
+        ErrorKind::RealtimeDenied,
+        ErrorKind::DeviceChanged,
+    ]
+    .contains(&e.kind())
+}
+
+/// The stream's settings and sample format, if ShackHub knows the format.
+fn setup(
+    name: &str,
+    id: &str,
+    config: &cpal::SupportedStreamConfig,
+) -> Result<(cpal::StreamConfig, SampleFormat), String> {
     let format = config.sample_format();
     if !readable(format) {
         return Err(format!(
-            "The sound device “{name}” uses a format ShackHub can't read ({format})"
+            "The sound device “{name}” uses a format ShackHub does not know ({format})"
         ));
     }
-    let mut packer = Packer::new(config.sample_rate(), config.channels() as usize);
     let mut setup = config.config();
     if id.starts_with("alsa:") {
         // Left to itself, ALSA may collect seconds of sound first.
@@ -201,6 +230,60 @@ fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), Strin
             setup.buffer_size = cpal::BufferSize::Fixed((setup.sample_rate / 50).clamp(min, max));
         }
     }
+    Ok((setup, format))
+}
+
+/// Send a microphone to a sound device until the line is closed.
+pub fn play(name: &str, line: &Line) -> Result<(), String> {
+    let (device, id) = open(name, Way::Out)?;
+    let words = |e| words(name, e);
+    let config = device.default_output_config().map_err(words)?;
+    let (setup, format) = setup(name, &id, &config)?;
+    let (rate, channels) = (setup.sample_rate, setup.channels.max(1) as usize);
+    let (failed_tx, failed) = mpsc::channel();
+    let from = line.clone();
+    let stream = device
+        .build_output_stream_raw(
+            setup,
+            format,
+            move |data, _| {
+                let size = format.sample_size();
+                let mut frames = data.bytes_mut().chunks_exact_mut(size * channels);
+                let count = frames.len();
+                from.fill(rate, count, |s| {
+                    for to in frames
+                        .next()
+                        .into_iter()
+                        .flat_map(|f| f.chunks_exact_mut(size))
+                    {
+                        write(format, s, to);
+                    }
+                });
+            },
+            move |e: cpal::Error| {
+                if !harmless(&e) {
+                    let _ = failed_tx.send(e);
+                }
+            },
+            Some(Duration::from_secs(3)),
+        )
+        .map_err(words)?;
+    stream.play().map_err(words)?;
+    while !line.closed() {
+        if let Ok(e) = failed.recv_timeout(Duration::from_millis(100)) {
+            return Err(words(e));
+        }
+    }
+    Ok(())
+}
+
+/// Listen until nobody wants to hear it any more, or the device fails.
+fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), String> {
+    let (device, id) = open(name, Way::In)?;
+    let words = |e| words(name, e);
+    let config = device.default_input_config().map_err(words)?;
+    let (setup, format) = setup(name, &id, &config)?;
+    let mut packer = Packer::new(config.sample_rate(), config.channels() as usize);
     let (failed_tx, failed) = mpsc::channel();
     let (heard_tx, heard) = mpsc::channel();
     let out = feed.clone();
@@ -215,13 +298,7 @@ fn record_once(name: &str, feed: &Arc<Feed<String, Packet>>) -> Result<(), Strin
                 let _ = heard_tx.send(sound);
             },
             move |e: cpal::Error| {
-                // Lost a moment, or a hint: it goes on.
-                let fine = [
-                    ErrorKind::Xrun,
-                    ErrorKind::RealtimeDenied,
-                    ErrorKind::DeviceChanged,
-                ];
-                if !fine.contains(&e.kind()) {
+                if !harmless(&e) {
                     let _ = failed_tx.send(e);
                 }
             },
@@ -279,6 +356,23 @@ fn samples(data: &cpal::Data) -> impl Iterator<Item = f32> + '_ {
         })
 }
 
+/// One sample from -1 to 1, the other way round.
+fn write(f: SampleFormat, s: f32, to: &mut [u8]) {
+    let s = s.clamp(-1.0, 1.0);
+    match f {
+        SampleFormat::U8 => to.copy_from_slice(&[(s * 127.0 + 128.0) as u8]),
+        SampleFormat::I16 => to.copy_from_slice(&((s * 32_767.0) as i16).to_ne_bytes()),
+        SampleFormat::U16 => to.copy_from_slice(&(((s + 1.0) * 32_767.5) as u16).to_ne_bytes()),
+        SampleFormat::I24 => to.copy_from_slice(&((s * 8_388_607.0) as i32).to_ne_bytes()),
+        SampleFormat::I32 => {
+            to.copy_from_slice(&((s as f64 * 2_147_483_647.0) as i32).to_ne_bytes())
+        }
+        SampleFormat::F32 => to.copy_from_slice(&s.to_ne_bytes()),
+        SampleFormat::F64 => to.copy_from_slice(&(s as f64).to_ne_bytes()),
+        _ => to.fill(0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +423,20 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(w.says.borrow().contains("no sound device “no such radio”"));
+    }
+
+    #[test]
+    fn samples_survive_every_format() {
+        use SampleFormat::*;
+        for f in [U8, I16, U16, I24, I32, F32, F64] {
+            for v in [-1.0f32, -0.5, 0.0, 0.25, 1.0] {
+                let mut b = vec![0; f.sample_size()];
+                write(f, v, &mut b);
+                let data = unsafe { cpal::Data::from_parts(b.as_mut_ptr().cast(), 1, f) };
+                let back = samples(&data).next().unwrap();
+                assert!((back - v).abs() < 0.02, "{f}: {v} became {back}");
+            }
+        }
     }
 
     #[test]

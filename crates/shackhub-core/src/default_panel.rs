@@ -126,6 +126,18 @@ feedback:
   - { key: "radio.@R.rx1.vfo.a.freq", output: { surface: "@P", control: audio } }
 "#;
 
+/// Added when a radio takes transmit audio, beside a shorter drive fader. Not
+/// on phones: browsers there have no microphone without HTTPS.
+const MICROPHONE: &str = r#"
+surfaces:
+  "@P":
+    kind: web
+    controls:
+      mic: { type: microphone, at: [3, 6], size: [3, 1], label: Microphone }
+feedback:
+  - { key: "radio.@R.tx.ptt", output: { surface: "@P", control: mic } }
+"#;
+
 /// Put the controls of `more` on the panel `name` too.
 fn merge(panel: &mut Profile, more: Profile, name: &str) {
     if let (
@@ -269,6 +281,25 @@ pub fn add(profile: &mut Profile) {
             merge(&mut panel, more, &name);
         }
     }
+    let talks = |r: &String| match profile.endpoints.get(r) {
+        Some(Endpoint::Tci { .. }) => true,
+        Some(
+            Endpoint::Rigctld { audio_out, .. }
+            | Endpoint::Kenwood { audio_out, .. }
+            | Endpoint::Icom { audio_out, .. },
+        ) => audio_out.is_some(),
+        _ => false,
+    };
+    if radios.iter().any(talks) {
+        if let Ok(more) = parse(MICROPHONE) {
+            if let Some(Surface::Web { controls, .. }) = panel.surfaces.get_mut(&name) {
+                if let Some(c) = controls.get_mut("drive") {
+                    c.size.0 = 3;
+                }
+            }
+            merge(&mut panel, more, &name);
+        }
+    }
     if !scope.is_empty() {
         if let Ok(more) = parse(SPECTRUM) {
             if let Some(Surface::Web { controls, .. }) = panel.surfaces.get_mut(&name) {
@@ -352,6 +383,7 @@ mod tests {
             "{ kind: rigctld, address: \"x:1\" }",
         );
         let usb = "{ kind: rigctld, address: \"x:1\", audio: \"USB Audio CODEC\" }";
+        let talk = "{ kind: rigctld, address: \"x:1\", audio_out: \"USB Audio CODEC\" }";
         for (radios, scope) in [
             (format!("a: {tci}"), Some("radio.a.")),
             (format!("a: {tci}, b: {tci}"), Some("radio.$panel_radio.")),
@@ -360,6 +392,7 @@ mod tests {
             (format!("a: {rig}, b: {rig}"), None),
             (format!("a: {usb}"), None),
             (format!("a: {rig}, b: {usb}"), None),
+            (format!("a: {talk}"), None),
         ] {
             let p = with(&format!("endpoints: {{ {radios} }}"));
             p.validate().unwrap();
@@ -377,8 +410,10 @@ mod tests {
                 .and_then(|f| f.key.clone());
             assert_eq!(key, scope.map(|r| format!("{r}rx1.vfo.a.freq")));
             assert_eq!(controls.contains_key("spectrum"), scope.is_some());
-            let sound = radios.contains("tci") || radios.contains("audio");
+            let sound = radios.contains("tci") || radios.contains("audio:");
             assert_eq!(controls.contains_key("audio"), sound);
+            let talks = radios.contains("tci") || radios.contains("audio_out");
+            assert_eq!(controls.contains_key("mic"), talks);
             let mut used = std::collections::BTreeSet::new();
             for (n, c) in controls {
                 assert!(c.at.0 + c.size.0 <= 12, "{n}");
@@ -389,7 +424,7 @@ mod tests {
                 }
             }
             for (screen, l) in layouts {
-                let all = controls.keys().filter(|c| *c != "spectrum");
+                let all = controls.keys().filter(|c| *c != "spectrum" && *c != "mic");
                 assert!(l.controls.keys().eq(all), "{screen:?}");
                 let mut used = std::collections::BTreeSet::new();
                 for p in l.controls.values() {
