@@ -179,8 +179,9 @@ const panels = (() => {
     };
   }
 
-  // Fader and knob: dragging moves from where it is, so that touching one
-  // by accident changes nothing.
+  // Fader and knob. A fader goes to where you click or tap; a knob, and a
+  // fader you take by its handle, moves from where it is.
+  const HANDLE = 12; // px, as in the stylesheet
   function slider(id, c, ctx) {
     const knob = c.type === "knob";
     const relative = ctx.maps.some((m) => m.control && m.control.kind === "relative");
@@ -222,6 +223,14 @@ const panels = (() => {
         if (ev.button !== 0) return;
         track.setPointerCapture(ev.pointerId);
         drag = { at: upright ? -ev.clientY : ev.clientX, pos: pos ?? 0, steps: 0 };
+        if (knob || relative) return;
+        const box = track.getBoundingClientRect();
+        const length = (upright ? box.height : box.width) - HANDLE;
+        const at = (upright ? box.bottom - ev.clientY : ev.clientX - box.left) - HANDLE / 2;
+        if (length <= 0 || (pos !== undefined && Math.abs(at - pos * length) <= HANDLE)) return;
+        drag.moved = true;
+        move(at / length);
+        drag.pos = pos;
       });
       track.addEventListener("pointermove", (ev) => {
         if (!drag) return;
@@ -233,7 +242,7 @@ const panels = (() => {
         }
         if (Math.abs(d) < 3 && !drag.moved) return;
         drag.moved = true;
-        const length = knob ? 200 : upright ? track.clientHeight : track.clientWidth;
+        const length = knob ? 200 : (upright ? track.clientHeight : track.clientWidth) - HANDLE;
         move(drag.pos + d / Math.max(60, length));
       });
       for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) {
