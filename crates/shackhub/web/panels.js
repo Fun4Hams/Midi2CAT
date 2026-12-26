@@ -806,10 +806,12 @@ const panels = (() => {
       line.width = line.width; fall.width = fall.width;
       marker(); scale();
     }
-    // As round as the pixels allow.
+    // The step chosen on this panel; none, or "Auto": 0.
+    const chosen = () => (ctx.steps && Number(app.state.get(STEP_KEY))) || 0;
+    // To the chosen step, or as round as the pixels allow.
     const under = (ev) => {
       const r = box.getBoundingClientRect(), per = (view[1] - view[0]) / r.width;
-      const step = [10, 50, 100, 500, 1000, 5000].find((s) => s >= per) ?? 10000;
+      const step = chosen() || ([10, 50, 100, 500, 1000, 5000].find((s) => s >= per) ?? 10000);
       return Math.round((view[0] + (ev.clientX - r.left) * per) / step) * step;
     };
     const say = () => { value.textContent = hover !== null ? `${mhz(hover, 5)} MHz` : ""; };
@@ -826,7 +828,8 @@ const panels = (() => {
         if (ev.key === "+" || ev.key === "-") { ev.preventDefault(); zoom(ev.key === "+" ? -1 : 1); }
         if (!n || at === undefined) return;
         ev.preventDefault();
-        tune(Math.round(at / 100 + n) * 100);
+        const step = chosen() || 100;
+        tune(Math.round(at / step + n) * step);
       });
     }
     const self = {
@@ -1304,13 +1307,15 @@ const panels = (() => {
       return;
     }
     const layout = layoutOf(panel.surface, kind);
+    const steps = Object.keys(panel.surface.controls || {}).some((id) => mapped(panel, id)
+      .some((m) => m.action?.set?.key === STEP_KEY || m.action?.cycle?.key === STEP_KEY));
     box.style.setProperty("--cols", layout.columns);
     box.style.setProperty("--rows", Math.max(1, ...Object.values(layout.controls).map((p) => p.at[1] + (p.size?.[1] ?? 1))));
     for (const [id, c] of Object.entries(panel.surface.controls || {})) {
       const place = layout.controls[id];
       if (!place) continue; // not on this screen
       const maps = mapped(panel, id);
-      const ctx = { maps, light: hasLight(panel, id), key: keyShown(maps, panel.feedback, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
+      const ctx = { maps, steps, light: hasLight(panel, id), key: keyShown(maps, panel.feedback, id), cell: cellOf(kind, layout.columns), ...rights(maps) };
       const v = KINDS[c.type](id, { ...c, size: place.size }, ctx);
       v.color = c.color;
       const [x, y] = place.at, [w, h] = place.size || [1, 1];
