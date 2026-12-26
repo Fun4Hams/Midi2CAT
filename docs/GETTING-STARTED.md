@@ -87,7 +87,14 @@ The key field suggests the keys your radio has; the **Commands** tab lists
 them all with a description. Buttons get an LED that follows the radio,
 faders with a motor follow it too. **Save mapping**, and try it.
 
-## 7. Start automatically
+## 7. Operate from the browser
+
+**Panels** shows a ready-made control panel for your radio. Add an account
+under **Settings → Accounts** first: the controls need a login, and PTT an
+account that may transmit. **Edit** makes the panel your own, see
+[Web panels](../README.md#web-panels).
+
+## 8. Start automatically
 
 ```sh
 shackhub service install

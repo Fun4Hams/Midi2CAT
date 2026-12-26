@@ -128,6 +128,11 @@ async fn run(
                     if streams.unwatched(&source) {
                         let _ = tx.send(Message::text(format!("iq_stop:{receiver};"))).await;
                         let _ = tx.close().await;
+                        // Read on until the radio has closed too. Leaving with
+                        // unread data resets the connection, and the stop
+                        // could get lost (seen on Windows).
+                        let end = async { while let Some(Ok(_)) = rx.next().await {} };
+                        let _ = timeout(Duration::from_secs(1), end).await;
                         return;
                     }
                     let quiet = heard.elapsed() > Duration::from_secs(4);

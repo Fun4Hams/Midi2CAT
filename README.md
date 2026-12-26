@@ -22,8 +22,9 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > bridge's default topic is now `shackhub` (set `topic: midi2cat` to keep
 > the old one).
 
-> **Status:** 1.0. Everything below works and is tested with Thetis, an
-> FTX-1 and the Behringer X-Touch One and Universal. The profile format is
+> **Status:** 1.1, with [web panels](#web-panels). ShackHub is tested with
+> Thetis, an FTX-1 and the Behringer X-Touch One and Universal; rotators and
+> antenna switches so far with simulated devices only. The profile format is
 > stable (`version: 1`); later releases update older profiles by themselves.
 > New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
@@ -46,7 +47,11 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 - **CAT hub:** WSJT-X, Log4OM, fldigi and other Hamlib programs connect to
   ShackHub (rigctld protocol) and share the radios with the controllers.
 - **Safety:** momentary-only PTT and tune, TX timeout, drive ceiling, TX
-  interlock across radios; no automation can transmit.
+  interlock across radios, lock between PTT and antenna switches; no
+  automation can transmit.
+- **Web panels:** your own control panel in the browser, on a PC, tablet or
+  phone, with meters, spectrum and waterfall, band map, memories, rotator and
+  antenna switch.
 - **Web UI:** devices with connection state, MIDI-learn, live monitor,
   state view, profile editor, command reference, accounts with roles.
 - **Runs** on macOS, Windows, Linux and Raspberry Pi, with autostart.
@@ -60,11 +65,6 @@ those are not tested on hardware yet. Reports welcome.
 
 ## What's next
 
-- **1.1: web panels.** Build your own control panel in the web UI with
-  buttons, switches, knobs, faders, displays, meters (bar and analog), a
-  frequency display, band map (per IARU region), memories and a spectrum /
-  waterfall. Panels work like a controller, behind the same logins and
-  TX safety rules, on PCs, tablets and old phones.
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
 - **1.2: receive audio.** Listen to a radio in the web UI, over TCI
@@ -448,49 +448,8 @@ While `shackhub run` is running, open <http://127.0.0.1:8737/>.
 
 - **Overview:** connections of surfaces and endpoints, the radio's
   frequency, mode and TX state, recent messages.
-- **Panels:** operate the radio in the browser: frequency, band, mode, PTT, volume,
-  drive and meters, on a PC, tablet or phone. ShackHub shows a ready-made
-  panel for your radio; with several radios, you choose between them there.
-  Choosing a band returns to the frequency and mode you last used on it.
-  Turn the mouse wheel over a digit, or swipe it up and down, to tune by that
-  digit; + and − use the step of the mode, or a digit you clicked. PTT transmits while you hold it, and lets go
-  when you release it, leave the page or lose the connection. The controls
-  need a login (**Settings → Accounts**), and PTT an account that may
-  transmit.
-  **Edit** (for admins) opens the panel editor: add controls from the list,
-  drag them into place (others swap with them or make room), pull the corner
-  to resize, and click one to choose its
-  label, color, what it does and what it shows. Nothing changes until you
-  press **Save**. Ctrl (⌘ on a Mac) with C, X, V and Z copies, cuts, pastes
-  and undoes, also from one panel to another. Meters and displays show live values
-  while you edit. **New panel** adds another one.
-  A **band map** shows the segments of the band plan, your place on the band
-  and your memories: click or tap to tune. Set your IARU region once under
-  **Settings**. **Memories** stores frequency, mode and filter under a name
-  and recalls them on any of your radios. A **rotator** control is a compass
-  for a rotctld rotator: click or drag to a direction and let go to turn
-  there; **Stop** stops. An **antenna switch** shows radios against
-  antennas, for any number of both; a click connects. An antenna goes to one
-  radio at a time, and nothing is switched while that radio transmits. It
-  works with an Antenna Genius, or over MQTT or HTTP with any other switch:
-  `examples/antenna-switch-mqtt.yaml` is a 4x4 one. The radio isn't keyed
-  either while its antenna is being switched. For switches you work from a
-  controller or an automation, name the ports and their radios under
-  **Settings → Antenna switches and PTT**. A **spectrum** with waterfall
-  shows the signals around your frequency, for radios connected over TCI
-  (such as Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads
-  the signal only while a page shows it, at the sample rate set in the SDR
-  software. Add them all from the editor's list.
-  Buttons can have a key on the keyboard, for example the space bar for PTT:
-  it works while the panel is on screen and you are not typing in a field.
-  **Phone** and **Tablet** in the editor give those screens an arrangement of
-  their own, with fewer controls if you like; **Same as computer** drops it.
-  **Open alone** shows a panel at its own address, `/panel/<name>`, without
-  the rest of the page: bookmark it on an old phone or tablet and use that as
-  a small control unit. **Full screen** hides the browser as well (iPhones do
-  not allow it). The screen stays on only over HTTPS; otherwise set that in
-  the device. Panels are stored in the
-  profile, see [web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
+- **Panels:** operate the radio in the browser and build your own control
+  panels, see [Web panels](#web-panels).
 - **Devices:** your controllers and radios, each with its connection state
   and, when it is not connected, the reason (for example the MIDI ports that
   were found, or the host address to set on an X-Touch in Xctl mode).
@@ -587,6 +546,77 @@ location /shackhub/ {
 Caddy: `handle_path /shackhub/* { reverse_proxy 127.0.0.1:8737 }`. Keep
 ShackHub on `127.0.0.1` then, so only the proxy reaches it, and add accounts:
 the proxy makes the UI reachable from wherever the proxy is.
+
+## Web panels
+
+A control panel in the browser, on a PC, a tablet or an old phone. It works
+like a controller: same mappings, same TX safety rules.
+
+![A panel with frequency, meters, PTT, rotator, spectrum and waterfall, band map, memories and antenna switch](docs/images/panel.png)
+
+ShackHub shows a ready-made panel for your radio in the **Panels** tab. The
+controls need a login (**Settings → Accounts**), and PTT an account that may
+transmit; viewers can only watch. PTT transmits while you hold it, and lets go
+when you release it, leave the page or lose the connection.
+
+**Build your own.** **Edit** (for admins) opens the panel editor, **New
+panel** adds another panel. Add controls from the list, drag them into place
+(others swap with them or make room) and pull the corner to resize. Click one
+to choose its label, color, what it does and what it shows; meters and
+displays show live values while you edit. Ctrl (⌘ on a Mac) with C, X, V and Z
+copies, cuts, pastes and undoes, also from one panel to another. Nothing
+changes until you press **Save**.
+
+| | |
+|---|---|
+| ![The panel editor with a selected meter](docs/images/panel-editor.png) | <img src="docs/images/panel-phone.png" alt="The same panel with its phone layout" width="260"> |
+| **Editor:** drag, resize, and choose what a control does and shows. | **Phone:** an arrangement of its own, opened alone. |
+
+**The controls:**
+
+- **Buttons, switches, knobs, faders, displays, LEDs, meters** (bar or
+  needle) for any key. A button can have a key on the keyboard, for example
+  the space bar for PTT; it works while the panel is on screen and you are not
+  typing in a field.
+- **Frequency:** turn the mouse wheel over a digit, or swipe it up and down, to
+  tune by that digit. + and − use the step of the mode, or a digit you
+  clicked.
+- **Selector:** band, mode, radio or anything else with several choices.
+  Choosing a band returns to the frequency and mode you last used on it.
+- **Spectrum** with waterfall, for radios connected over TCI (such as
+  Thetis): click a signal to tune, **+** and **−** zoom. ShackHub reads the
+  signal only while a page shows it, at the sample rate set in the SDR
+  software.
+- **Band map:** the segments of the band plan, your place on the band and your
+  memories; click or tap to tune. Set your IARU region once under
+  **Settings**.
+- **Memories:** stores frequency, mode and filter under a name and recalls
+  them on any of your radios.
+- **Rotator:** a compass for a rotctld rotator. Click or drag to a direction
+  and let go to turn there; **Stop** stops.
+- **Antenna switch:** radios against antennas, for any number of both; a click
+  connects. An antenna goes to one radio at a time. It works with an Antenna
+  Genius, or over MQTT or HTTP with any other switch;
+  `examples/antenna-switch-mqtt.yaml` is a 4x4 one.
+
+**Antenna switches and PTT.** ShackHub doesn't switch an antenna port while
+its radio transmits, and doesn't key the radio while its port is being
+switched. Radios set in a panel's antenna switch count by themselves; for
+switches you work from a controller or an automation, name the ports and their
+radios under **Settings → Antenna switches and PTT**. A radio's own PTT
+(microphone, foot switch) can't be blocked from here, so keep the switch's own
+lockout.
+
+**Phones and tablets.** **Phone** and **Tablet** in the editor give those
+screens an arrangement of their own, with fewer controls if you like. **Open
+alone** shows a panel at its own address, `/panel/<name>`, without the rest of
+the page: bookmark it on an old phone and use that as a small control unit.
+**Full screen** hides the browser as well (iPhones do not allow it). The
+screen stays on only over HTTPS; otherwise set that in the device. To reach
+ShackHub from another device, see **Settings → Web UI access**.
+
+Panels are stored in the profile, see
+[web panels](docs/ARCHITECTURE.md#36-feedback-state--midi).
 
 ## Start automatically
 

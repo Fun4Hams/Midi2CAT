@@ -657,7 +657,7 @@ profile, which take precedence. Unknown incoming commands are kept as
   `--listen` (which wins) change it; Settings → Web UI access saves the profile
   setting and moves the running server (`GET`/`PUT /api/server`). A busy port
   is refused before saving; if the new address cannot be bound, the server
-  goes back to the old one. A password is still open.
+  goes back to the old one.
 
 ## 8. Code layout (Rust workspace)
 
@@ -695,6 +695,9 @@ Main dependencies: `tokio`, `midir`, `serialport`/`tokio-serial`,
 4. Web UI with MIDI-learn, bundled profile templates, accounts, release
    builds for macOS, Windows, Linux and Raspberry Pi, tray icon and installers.
    *Done.* Still open: signed macOS and Windows installers.
+5. Web panels: panel engine and access rights, editor, phone and tablet
+   layouts, band map, memories, rotator, antenna switch with its lock against
+   PTT, spectrum and waterfall over TCI. *Done.* Next: receive audio.
 
 ## 10. Questions answered, and open ones
 
