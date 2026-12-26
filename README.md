@@ -608,7 +608,8 @@ listens to MQTT or HTTP, a 4x4 for example, goes in like this:
 1. **Devices → Add radio or service**, type **Antenna switch over MQTT or
    HTTP**. Enter the address of your MQTT broker (`mqtt://…`) or of the switch
    itself (`http://…`).
-2. Name the antennas and pick the radio on each port.
+2. Set the number of transceivers and of antennas; any size works, such as 2x6
+   or 6x4. Pick the transceiver on each port and name the antennas.
 3. Enter what the switch listens to. `{port}` and `{antenna}` stand for the
    numbers, so with the topic `shack/antenna/{port}/set` ShackHub sends `3` to
    `shack/antenna/1/set` to connect port 1 to antenna 3, and `0` to disconnect
