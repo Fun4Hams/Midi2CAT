@@ -22,9 +22,11 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
 > bridge's default topic is now `shackhub` (set `topic: midi2cat` to keep
 > the old one).
 
-> **Status:** 1.1, with [web panels](#web-panels). ShackHub is tested with
-> Thetis, an FTX-1 and the Behringer X-Touch One and Universal; rotators and
-> antenna switches so far with simulated devices only. The profile format is
+> **Status:** 1.2, with receive and transmit audio, QSO logging and DX
+> cluster spots in [web panels](#web-panels). ShackHub is tested with
+> Thetis, an FTX-1 and the Behringer X-Touch One and Universal; rotators,
+> antenna switches and transmit audio through a USB sound device so far with
+> simulated devices only. The profile format is
 > stable (`version: 1`); later releases update older profiles by themselves.
 > New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
@@ -51,8 +53,9 @@ with a web UI: live monitor, MIDI-learn, state view and profile editor.
   interlock across radios, lock between PTT and antenna switches; no
   automation can transmit.
 - **Web panels:** your own control panel in the browser, on a PC, tablet or
-  phone, with meters, spectrum and waterfall, receive and transmit audio, band map,
-  memories, rotator and antenna switch.
+  phone, with meters, spectrum and waterfall, receive and transmit audio,
+  band map, memories, rotator, antenna switch, QSO logging and DX cluster
+  spots.
 - **Web UI:** devices with connection state, MIDI-learn, live monitor,
   state view, profile editor, command reference, accounts with roles.
 - **Runs** on macOS, Windows, Linux and Raspberry Pi, with autostart.
@@ -682,6 +685,8 @@ like a controller: same mappings, same TX safety rules.
 
 ![A panel with frequency, meters, PTT, rotator, spectrum and waterfall, band map, memories and antenna switch](docs/images/panel.png)
 
+![A panel to operate with: spots in the spectrum, receive audio, microphone, Log QSO and Send spot](docs/images/panel-operate.png)
+
 ShackHub shows a ready-made panel for your radio in the **Panels** tab, with
 spectrum and waterfall if the radio is connected over TCI. It is there as long
 as you have no panel of your own. The controls need a login (**Settings → Accounts**), and PTT an account that may
@@ -738,6 +743,7 @@ changes until you press **Save**.
   connects. An antenna goes to one radio at a time. Add the switch under
   **Devices** first, see [Antenna switches](#antenna-switches).
 - **Log QSO:** logs a contact in Wavelog, N1MM Logger+, Log4OM and others, see [Log a QSO](#log-a-qso).
+- **Send spot:** sends a spot to a DX cluster, see [Send spots](#send-spots).
 
 ### Receive audio
 
