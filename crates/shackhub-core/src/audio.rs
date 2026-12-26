@@ -240,24 +240,25 @@ impl TxBuffer {
         if !(8_000..=192_000).contains(&rate) || data.len() > rate as usize {
             return false;
         }
+        let new = data.as_chunks::<2>().0.iter();
+        self.add(rate, new.map(|b| i16::from_le_bytes(*b) as f32 / 32_768.0));
+        true
+    }
+
+    /// Add samples.
+    pub fn add(&mut self, rate: u32, new: impl Iterator<Item = f32>) {
         if rate != self.rate {
             *self = TxBuffer {
                 rate,
                 ..Default::default()
             };
         }
-        let new = data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| i16::from_le_bytes(*b) as f32 / 32_768.0);
         self.samples.extend(new);
         let keep = |s: f64| (s * rate as f64) as usize;
         if self.samples.len() > keep(self.lead + SPARE) {
             let skip = self.samples.len() - keep(self.lead);
             self.samples.drain(..skip);
         }
-        true
     }
 
     /// The next sample at the rate `rate`.

@@ -29,6 +29,7 @@ mod live_stream;
 mod logger_client;
 mod mic;
 mod mqtt_client;
+mod opus;
 mod probe;
 mod rigctld_client;
 mod rigctld_server;

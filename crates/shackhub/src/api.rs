@@ -35,6 +35,7 @@ use crate::audio_stream::Source;
 use crate::auth::{self, Auth, Who};
 use crate::endpoint_util::json_to_value;
 use crate::hub::Hub;
+use crate::opus::Compressor;
 use crate::runtime::{Event, PanelMessage};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
@@ -1253,21 +1254,30 @@ async fn audio_source(api: &Api, endpoint: &str, receiver: u32) -> Result<Source
     }
 }
 
+#[derive(serde::Deserialize)]
+struct AudioQuery {
+    #[serde(default)]
+    codec: String,
+}
+
 /// A receiver's audio: binary messages with the sample rate and 16 bit
-/// samples, see `shackhub_core::audio::Packer`. Text says why nothing comes.
+/// samples, see `shackhub_core::audio::Packer`, or with `?codec=opus` as in
+/// `opus.rs`. Text says why nothing comes.
 async fn audio(
     State(api): State<Api>,
     Path((endpoint, rx)): Path<(String, u32)>,
+    Query(q): Query<AudioQuery>,
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
     if !(1..=8).contains(&rx) {
         return Err(StatusCode::NOT_FOUND);
     }
+    let opus = (q.codec == "opus").then(Compressor::new).flatten();
     let token = auth::token_of(&headers);
     Ok(upgrade
         .max_message_size(1024)
-        .on_upgrade(move |socket| audio_session(api, socket, token, endpoint, rx - 1)))
+        .on_upgrade(move |socket| audio_session(api, socket, token, endpoint, rx - 1, opus)))
 }
 
 async fn audio_session(
@@ -1276,6 +1286,7 @@ async fn audio_session(
     token: Option<String>,
     endpoint: String,
     receiver: u32,
+    mut opus: Option<Compressor>,
 ) {
     let source = match audio_source(&api, &endpoint, receiver).await {
         Ok(s) => s,
@@ -1290,7 +1301,19 @@ async fn audio_session(
     loop {
         let message = tokio::select! {
             packet = watching.items.recv() => match packet {
-                Ok(p) => Message::Binary(p.to_vec().into()),
+                Ok(p) => match &mut opus {
+                    None => Message::Binary(p.to_vec().into()),
+                    Some(c) => {
+                        let mut all = Vec::new();
+                        c.push(&p, |m| all.push(m));
+                        for m in all {
+                            if socket.send(Message::Binary(m.into())).await.is_err() {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
+                },
                 Err(broadcast::error::RecvError::Closed) => return,
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
             },

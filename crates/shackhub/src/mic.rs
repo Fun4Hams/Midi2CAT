@@ -7,6 +7,7 @@
 //! key the radio (CAT proxy, MQTT, the API) keep the audio they bring. When
 //! the page or its sound goes away on air, PTT is released.
 
+use crate::opus::Reader;
 use shackhub_core::audio::{TxBuffer, TxRequest};
 use shackhub_core::config::{Endpoint, Profile};
 use shackhub_core::engine::Effect;
@@ -75,6 +76,7 @@ struct LineState {
     live: bool,
     closed: bool,
     sound: TxBuffer,
+    reader: Reader,
 }
 
 impl std::fmt::Debug for Line {
@@ -111,6 +113,7 @@ impl Line {
         l.live = on;
         // Nothing said before may go on air.
         l.sound = TxBuffer::default();
+        l.reader = Reader::default();
     }
 
     fn close(&self) {
@@ -229,10 +232,10 @@ impl Mics {
     /// Sound from a page; an empty packet is a sign of life.
     pub fn sound(&mut self, client: u64, packet: &[u8], now: f64) {
         for m in self.0.values_mut().filter(|m| m.client == client) {
-            let mut l = m.line.0.lock().unwrap();
+            let l = &mut *m.line.0.lock().unwrap();
             // On air only sound counts: without it the radio would transmit
             // nothing.
-            if m.live.is_none() || (l.live && l.sound.push(packet)) {
+            if m.live.is_none() || (l.live && l.reader.read(packet, &mut l.sound)) {
                 m.heard = now;
             }
         }

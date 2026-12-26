@@ -68,8 +68,8 @@ those are not tested on hardware yet. Reports welcome.
 
 - Hardware tests of the controller profiles not yet tested, and signed
   installers for macOS and Windows.
-- 1.2: Opus audio, which needs far less bandwidth, for remote operation, and
-  HTTPS, which phones and tablets need to use their microphone.
+- 1.2: HTTPS, which phones and tablets need to use their microphone, and
+  browsers for Opus audio.
 - Later: Rhai scripts (`script:` in a profile only logs a note today).
 
 Radio drivers are not ShackHub's focus: for a
@@ -652,6 +652,15 @@ Talk into the microphone of the computer you have the panel open on. The
   released after at most two seconds.
 - Your microphone is not used when another page or program (WSJT-X, MQTT)
   keys the radio.
+
+### Audio over a slow connection
+
+Over HTTPS, audio is compressed with Opus in both directions: about 26 kbit/s
+instead of 390 (receive) and 770 (transmit). This needs Chrome or Edge 94,
+Firefox 130 (not on Android) or Safari 26, or newer; others get the
+uncompressed sound. Without HTTPS browsers offer no Opus. On the ShackHub
+computer itself the sound stays uncompressed; add `?opus` to the address
+(`http://localhost:8737/?opus`) to hear the difference.
 
 ### Antenna switches
 

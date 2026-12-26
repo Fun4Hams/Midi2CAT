@@ -31,6 +31,7 @@ image = { version = "0.25", default-features = false, optional = true }
 ab_glyph = { version = "0.2", optional = true }
 epaint_default_fonts = { version = "0.38", optional = true }
 cpal = "0.18"
+ropus = "0.14"
 
 # Tray icon (feature "tray"). Windows and macOS need an event loop on the
 # main thread (tao); Linux uses the D-Bus tray protocol (ksni), no GTK.
